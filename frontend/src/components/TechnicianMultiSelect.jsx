@@ -64,13 +64,19 @@ function triggerVisible(trigger) {
 // Where the floating list goes: below the button when it fits, otherwise on the side with more room, never past
 // the screen edges. The list is rendered into <body> (a portal) with position: fixed, so a table or modal that
 // scrolls or clips its content (overflow: auto) cannot cut it off.
-function panelPosition(trigger) {
+// Rough height of the full list (rows of ~30px, the "add" button and padding), to know whether it fits below
+const PANEL_ROW_HEIGHT = 30;
+const PANEL_CHROME_HEIGHT = 56;
+
+function panelPosition(trigger, rowCount) {
   const rect = trigger.getBoundingClientRect();
   const viewportH = window.innerHeight;
   const viewportW = window.innerWidth;
   const below = viewportH - rect.bottom - PANEL_GAP - VIEWPORT_MARGIN;
   const above = rect.top - PANEL_GAP - VIEWPORT_MARGIN;
-  const openUp = below < Math.min(PANEL_MAX_HEIGHT, 200) && above > below;
+  // open upward when the whole list would not fit below but more of it fits above (a low row on the screen)
+  const needed = Math.min(PANEL_MAX_HEIGHT, rowCount * PANEL_ROW_HEIGHT + PANEL_CHROME_HEIGHT);
+  const openUp = below < needed && above > below;
   const maxHeight = Math.max(120, Math.min(PANEL_MAX_HEIGHT, openUp ? above : below));
   const width = Math.max(rect.width, PANEL_MIN_WIDTH);
   const left = Math.min(Math.max(VIEWPORT_MARGIN, rect.left), viewportW - width - VIEWPORT_MARGIN);
@@ -103,6 +109,12 @@ export default function TechnicianMultiSelect({ value, onChange, disabled }) {
 
   const close = useCallback(() => setOpen(false), []);
 
+  const selectedNames = parseNames(value);
+  // names saved on the bill that are not on the technician list (typed by hand before the list, or spelled
+  // differently): shown ticked at the top so they can be seen and unticked
+  const unlistedNames = selectedNames.filter((name) => !technicians.some((t) => t.name === name));
+  const rowCount = technicians.length + unlistedNames.length;
+
   // Floating list: placed before paint, moved along when the page or the table scrolls or the window resizes,
   // and closed once its button has scrolled out of sight
   const place = useCallback(() => {
@@ -112,8 +124,8 @@ export default function TechnicianMultiSelect({ value, onChange, disabled }) {
       setOpen(false);
       return;
     }
-    setPosition(panelPosition(trigger));
-  }, []);
+    setPosition(panelPosition(trigger, rowCount));
+  }, [rowCount]);
 
   useLayoutEffect(() => {
     if (!open) return undefined;
@@ -147,8 +159,6 @@ export default function TechnicianMultiSelect({ value, onChange, disabled }) {
     };
   }, [open, close]);
 
-  const selectedNames = parseNames(value);
-
   const toggleName = (name) => {
     const next = selectedNames.includes(name)
       ? selectedNames.filter((n) => n !== name)
@@ -175,6 +185,13 @@ export default function TechnicianMultiSelect({ value, onChange, disabled }) {
   const options = (
     <>
       <div className="tech-multiselect-options">
+        {unlistedNames.map((name) => (
+          <label key={`unlisted-${name}`} className="tech-multiselect-option" title="ชื่อนี้อยู่ในบิลแต่ไม่อยู่ในรายชื่อช่าง">
+            <input type="checkbox" checked onChange={() => toggleName(name)} />
+            {name}
+            <span className="tech-multiselect-unlisted">ไม่อยู่ในรายชื่อ</span>
+          </label>
+        ))}
         {technicians.map((t) => (
           <label key={t.id} className="tech-multiselect-option">
             <input
