@@ -3,6 +3,7 @@ import client from "../api/client";
 import TechnicianMultiSelect from "./TechnicianMultiSelect";
 import PaymentBreakdown from "./PaymentBreakdown";
 import PaymentSplitEditor, { initialSelection, selectionToPayload, formatMoney } from "./PaymentSplitEditor";
+import useRealtimeEvent from "../hooks/useRealtimeEvent";
 import { paymentMethodClass, summarizeByMethod } from "../utils/paymentMethods";
 
 function formatDateTh(dateStr) {
@@ -45,21 +46,49 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
   const [payError, setPayError] = useState("");
   const captureRef = useRef(null);
 
-  const fetchDetail = useCallback(async () => {
+  const fetchDetail = useCallback(async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const response = await client.get('/receipts/by-date', { params: { date } });
       setReceipts(response.data.data || []);
     } catch (err) {
-      setError(err.response?.data?.error || 'โหลดรายละเอียดไม่สำเร็จ');
+      if (!silent) setError(err.response?.data?.error || 'โหลดรายละเอียดไม่สำเร็จ');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [date]);
 
   useEffect(() => {
     if (date) fetchDetail();
   }, [date, fetchDetail]);
+
+  // A bill closed by the LINE bot (or changed on another screen) while this day is open is reloaded in place. Not in
+  // the middle of an edit here: a reload would wipe what is being typed, so it waits until the edit is over.
+  const pendingReloadRef = useRef(false);
+  const busy = Boolean(payEditing) || savingId !== null || moving;
+  const editingInModal = () => {
+    const el = document.activeElement;
+    return Boolean(el && captureRef.current?.closest('.ds-modal')?.contains(el)
+      && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+  };
+  useRealtimeEvent(['receipt:created', 'receipt:updated', 'receipt:deleted'], () => {
+    if (!date) return;
+    if (busy || editingInModal()) {
+      pendingReloadRef.current = true;
+      return;
+    }
+    fetchDetail({ silent: true });
+  });
+  useEffect(() => {
+    if (!date || busy || !pendingReloadRef.current) return undefined;
+    // the edit just ended: reload once focus has left the field (its own save goes first)
+    const timer = setTimeout(() => {
+      if (editingInModal()) return;
+      pendingReloadRef.current = false;
+      fetchDetail({ silent: true });
+    }, 500);
+    return () => clearTimeout(timer);
+  });
 
   if (!date) return null;
 

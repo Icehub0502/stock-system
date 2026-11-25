@@ -9,7 +9,7 @@ const { Server } = require('socket.io');
 // reference ที่ realtime.js ถืออยู่ไม่ใช่ตัวที่ export จริง (isAllowedOrigin เป็น
 // undefined ตลอดแม้เรียกตอน runtime) corsOrigins.js ไม่พึ่ง app.js เลยจึงตัดวงจรนี้
 const { isAllowedOrigin } = require('./corsOrigins');
-const { verifyToken } = require('./middleware/auth');
+const { verifyToken, roleRank, ROLE_RANK } = require('./middleware/auth');
 const pool = require('./db/pool');
 
 let io = null;
@@ -53,7 +53,10 @@ function initRealtime(httpServers) {
   io.of('/rt').on('connection', (socket) => {
     const shopId = Number(socket.data.user?.shop_id) || 1;
     socket.join(`shop:${shopId}`);
-    if (['office', 'sales'].includes(socket.data.user?.role)) socket.join(`office:${shopId}`);
+    // office and up (manager, accountant, owner, dev too): the daily summary and receipt pages are theirs, and they
+    // used to miss these events, so a bill the LINE bot closed stayed "not paid" on an open page until a reload.
+    // Technician accounts (the job-board screens) stay out.
+    if (roleRank(socket.data.user?.role) >= ROLE_RANK.office) socket.join(`office:${shopId}`);
   });
 
   // จอบอร์ดสาธารณะ: เลือกร้านด้วย ?shop=<รหัสร้าน> ตอนเชื่อมต่อ (ไม่ใส่ = ร้านที่ 1)

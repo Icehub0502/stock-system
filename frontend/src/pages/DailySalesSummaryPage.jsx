@@ -4,6 +4,7 @@ import client from "../api/client";
 import DailySummaryDetailModal from "../components/DailySummaryDetailModal";
 import PaymentBreakdown from "../components/PaymentBreakdown";
 import { methodsFromObject } from "../utils/paymentMethods";
+import useRealtimeEvent from "../hooks/useRealtimeEvent";
 
 const THAI_MONTHS = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -45,9 +46,10 @@ export default function DailySalesSummaryPage() {
   const [expandedMonths, setExpandedMonths] = useState(null);
   // วันที่กางดูยอดแยกช่องทางชำระอยู่ (กดที่แถววันที่ = เปิดรายละเอียดบิล ส่วนแถบยอดแสดงใต้แถวเสมอ)
 
-  const fetchSummary = async () => {
+  // silent: a refresh pushed by another screen or the LINE bot (no spinner, the list stays where it is)
+  const fetchSummary = async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const [dailyRes, monthlyRes] = await Promise.all([
         client.get('/receipts/daily-summary'),
         client.get('/receipts/monthly-summary'),
@@ -64,6 +66,10 @@ export default function DailySalesSummaryPage() {
   useEffect(() => {
     fetchSummary();
   }, []);
+
+  // A bill closed by the LINE bot (or saved on another screen) shows up here without a reload: before, a page left
+  // open kept showing the bill unpaid ("ไม่ระบุ") although the bot had answered that it was paid
+  useRealtimeEvent(['receipt:created', 'receipt:updated', 'receipt:deleted'], () => fetchSummary({ silent: true }));
 
   // Arriving here right after printing a receipt (see ReceiptListPage) —
   // jump straight into that date's detail so office can fill in the

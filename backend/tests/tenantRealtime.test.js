@@ -43,6 +43,18 @@ describe('realtime rooms are per shop', () => {
     expect(boardEmit).toHaveBeenCalledWith('board:changed', { jobDate: '2026-01-01' });
   });
 
+  test('office and up join the office room (the manager reads the daily summary); a technician does not', () => {
+    const rooms = (role) => {
+      const socket = { data: { user: { id: 1, role, shop_id: 2 } }, join: jest.fn() };
+      rt.listeners('connection').forEach((listener) => listener(socket));
+      return socket.join.mock.calls.map(([room]) => room);
+    };
+    for (const role of ['office', 'sales', 'manager', 'accountant', 'owner', 'dev']) {
+      expect(rooms(role)).toEqual(['shop:2', 'office:2']);
+    }
+    expect(rooms('technician')).toEqual(['shop:2']);
+  });
+
   test('an event without a shop id is dropped, never broadcast', () => {
     const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
     realtime.emitReceiptEvent('receipt:updated', { receiptId: 1, actorId: 2 });
