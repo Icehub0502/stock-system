@@ -150,8 +150,7 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
 
         return (
           <div className="doc-page" key={pageIndex} style={docThemeStyle(header.accent_color)}>
-            {/* a replacement bill (data.reissue) is not an original: it stands for an old-system bill that was lost */}
-            <div className="doc-original-tag">{data.reissue ? '(ออกแทนบิลเดิม)' : '(ต้นฉบับ)'}</div>
+            <div className="doc-original-tag">(ต้นฉบับ)</div>
 
             <header className="doc-header">
               <div className="doc-header-top">
@@ -245,21 +244,14 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
 
             <div className="doc-remark-row"><b>หมายเหตุ :</b> {highlightDeposit(remark) || ''}</div>
 
-            {data.reissue ? (
-              <div className="doc-payment-methods">
-                <span className="doc-payment-label">ชำระโดย :</span>
-                <span>ชำระเงินแล้วตามบิลเดิม ไม่ต้องชำระซ้ำ</span>
-              </div>
-            ) : (
-              <div className="doc-payment-methods">
-                <span className="doc-payment-label">ชำระโดย :</span>
-                {PAYMENT_METHODS.map((method) => (
-                  <span className="doc-payment-option" key={method}>
-                    <span className="doc-checkbox" /> {method}
-                  </span>
-                ))}
-              </div>
-            )}
+            <div className="doc-payment-methods">
+              <span className="doc-payment-label">ชำระโดย :</span>
+              {PAYMENT_METHODS.map((method) => (
+                <span className="doc-payment-option" key={method}>
+                  <span className="doc-checkbox" /> {method}
+                </span>
+              ))}
+            </div>
 
             <SignatureBlock sellerName={header.company_name} customerName={customer.customer_name} docDateText={docDateText} signatureDataUrl={data.customer_signature} />
           </div>

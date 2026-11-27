@@ -572,8 +572,6 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId, reissu
     remark,
     total_amount: calculateTotal(),
     discount: 0,
-    reissue,
-    original_ref: originalRef,
   };
 
   const showToast = (type, message) => {

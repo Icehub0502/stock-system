@@ -57,8 +57,6 @@ export default function ReceiptPrintModal({ receiptId, reissueId, onClose, onPri
   const previewData = {
     receipt_no: reissueId ? receipt.reissue_no : receipt.receipt_no,
     receipt_date: reissueId ? receipt.issue_date : receipt.receipt_date,
-    reissue: Boolean(reissueId),
-    original_ref: receipt.original_ref,
     warranty_label: receipt.warranty_label,
     pic: receipt.pic || '',
     customer: {
