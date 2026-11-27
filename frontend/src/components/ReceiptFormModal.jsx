@@ -738,7 +738,7 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId, reissu
                     />
                     {fieldErrors.original_ref && <div className="field-error">{fieldErrors.original_ref}</div>}
                   </div>
-                  <p className="vh-muted">บิลนี้พิมพ์ว่า &quot;ออกแทนบิลเดิม · ชำระเงินแล้ว&quot; ไม่ขึ้นในสรุปยอดและไม่นับเป็นยอดขาย ประกันพิมพ์ในบิลได้ แต่ไม่เข้าทะเบียนประกัน</p>
+                  <p className="vh-muted">ข้อความนี้เก็บไว้ในระบบเพื่อค้นหา ไม่พิมพ์ลงบิล บิลนี้ไม่ขึ้นในสรุปยอดและไม่นับเป็นยอดขาย ประกันพิมพ์ในบิลได้ แต่ไม่เข้าทะเบียนประกัน</p>
                 </div>
               )}
 

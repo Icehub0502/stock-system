@@ -159,7 +159,6 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
 
                 <div className="doc-title-block">
                   <h1>{header.title || 'ใบเสร็จรับเงิน/ใบรับประกันสินค้า'}</h1>
-                  {data.reissue && <div className="doc-reissue-stamp">ออกแทนบิลเดิม · ชำระเงินแล้ว</div>}
                   <div className="doc-infobox">
                     <div className="doc-meta-row doc-meta-primary"><span>เลขที่เอกสาร :</span><strong>{receipt_no || '-'}</strong></div>
                     <div className="doc-meta-row"><span>วันที่ :</span><strong>{receipt_date ? formatThaiDate(receipt_date) : '-'}</strong></div>
@@ -244,7 +243,6 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
               })()}
             </div>
 
-            {data.reissue && <div className="doc-remark-row"><b>อ้างอิงบิลเดิม :</b> {data.original_ref || '-'}</div>}
             <div className="doc-remark-row"><b>หมายเหตุ :</b> {highlightDeposit(remark) || ''}</div>
 
             {data.reissue ? (
