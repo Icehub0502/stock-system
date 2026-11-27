@@ -86,16 +86,18 @@ async function insertClaimItems(conn, claimId, items) {
     const name = String(it?.product_name ?? '').trim().slice(0, 255);
     if (!name) continue;
     const price = Number(it.unit_price);
+    const full = Number(it.full_price);
     const w = itemWarranty(it);
     await conn.execute(
-      `INSERT INTO claim_items (claim_id, product_name, quantity, unit_price, warranty_name, warranty_year, warranty_month, warranty_km)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [claimId, name, wholeNumber(it.quantity, 1000000) || 1, Number.isFinite(price) && price > 0 ? price : 0, w.name, w.year, w.month, w.km]
+      `INSERT INTO claim_items (claim_id, product_name, quantity, unit_price, full_price, warranty_name, warranty_year, warranty_month, warranty_km)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [claimId, name, wholeNumber(it.quantity, 1000000) || 1, Number.isFinite(price) && price > 0 ? price : 0,
+        Number.isFinite(full) && full > 0 && full < 100000000 ? full : null, w.name, w.year, w.month, w.km]
     );
   }
 }
 
-const ITEM_COLUMNS = 'id, product_name, quantity, unit_price, warranty_name, warranty_year, warranty_month, warranty_km';
+const ITEM_COLUMNS = 'id, product_name, quantity, unit_price, full_price, warranty_name, warranty_year, warranty_month, warranty_km';
 
 async function receiptBelongsToCar(conn, receiptId, vehicleId, shopId) {
   if (!receiptId) return true;
@@ -822,11 +824,20 @@ router.post('/:id/parts/deduct', async (req, res) => {
   }
 });
 
-// The receipt line of a free part says so, so the customer sees why it is 0
-const FREE_ITEM_SUFFIX = ' (เคลม ไม่คิดเงิน)';
-const receiptItemName = (it) => (Number(it.unit_price) > 0
-  ? it.product_name
-  : `${String(it.product_name).slice(0, 255 - FREE_ITEM_SUFFIX.length)}${FREE_ITEM_SUFFIX}`);
+// The receipt line of a part says why its price is what it is: a free part "(เคลม ไม่คิดเงิน)", a part charged only a
+// difference "(ราคาเต็ม 6,000 เก็บส่วนต่าง)" (its full price is above what is charged); the price column is what is charged.
+const money = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+function receiptItemName(it) {
+  const price = Number(it.unit_price);
+  const full = Number(it.full_price);
+  const fullNote = full > price ? `ราคาเต็ม ${money(full)} ` : '';
+  let note = '';
+  if (price <= 0) note = `${fullNote}เคลม ไม่คิดเงิน`;
+  else if (fullNote) note = `${fullNote}เก็บส่วนต่าง`;
+  if (!note) return it.product_name;
+  const suffix = ` (${note})`;
+  return `${String(it.product_name).slice(0, 255 - suffix.length)}${suffix}`;
+}
 
 // POST /claims/:id/charge-receipt : the customer's receipt for this case, an ordinary receipt dated today, so it reaches
 // the daily sales, the owner's figures and the payment summary like every other bill (the daily list marks it as a

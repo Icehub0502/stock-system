@@ -68,6 +68,7 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
         product_name: it.product_name,
         quantity: it.quantity,
         unitPrice: String(it.unit_price),
+        fullPrice: it.full_price ? String(Number(it.full_price)) : '',
         ...warrantyOf(it),
       };
     });
@@ -171,6 +172,11 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
     setItems((prev) => (prev[key] ? { ...prev, [key]: { ...prev[key], unitPrice: value } } : prev));
   }
 
+  // the full price of a part when the customer pays only a difference (the price above is what is charged)
+  function changeFullPrice(key, value) {
+    setItems((prev) => (prev[key] ? { ...prev, [key]: { ...prev[key], fullPrice: value } } : prev));
+  }
+
   function removeItem(key) {
     setItems((prev) => {
       const next = { ...prev };
@@ -228,6 +234,7 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
           product_name: it.product_name,
           quantity: it.quantity,
           unit_price: Number(it.unitPrice) || 0,
+          full_price: Number(it.fullPrice) > 0 ? Number(it.fullPrice) : null,
           ...warrantyOf(it),
         })),
     };
@@ -376,7 +383,10 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
           {itemsList.length > 0 && (
             <div className="jdp-selected-list">
               <div className="jdp-selected-list-title">อะไหล่ที่เปลี่ยน ({itemsList.reduce((s, [, it]) => s + it.quantity, 0)} ชิ้น)</div>
-              <p className="vh-muted">อะไหล่ที่เคลมให้ลูกค้าฟรี เว้นราคาไว้ ใส่ราคาเฉพาะชิ้นที่ไม่เกี่ยวกับรายการที่ซ่อมและต้องเก็บเงิน</p>
+              <p className="vh-muted">
+                อะไหล่ที่เคลมให้ลูกค้าฟรี เว้นช่อง &quot;เก็บ&quot; ไว้ ใส่ราคาเฉพาะชิ้นที่ต้องเก็บเงิน
+                ถ้าเก็บแค่ส่วนต่าง ใส่ราคาเต็มในช่อง &quot;เต็ม&quot; และส่วนต่างในช่อง &quot;เก็บ&quot; (เข้ายอดขายเฉพาะที่เก็บ)
+              </p>
               {itemsList.map(([key, item]) => (
                 <div className="jdp-selected-row" key={key}>
                   <span className="jdp-selected-name">{item.product_name}</span>
@@ -386,13 +396,26 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
                       <span>{item.quantity}</span>
                       <button type="button" onClick={() => changeQty(key, 1)} aria-label="เพิ่มจำนวน">+</button>
                     </div>
-                    <label className="jdp-selected-price">
-                      <span>฿</span>
+                    <label className="jdp-selected-price claim-full-price" title="ราคาเต็ม (ไม่บังคับ)">
+                      <span>เต็ม ฿</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="-"
+                        aria-label={`ราคาเต็มของ ${item.product_name}`}
+                        value={item.fullPrice || ''}
+                        onChange={(e) => changeFullPrice(key, e.target.value)}
+                      />
+                    </label>
+                    <label className="jdp-selected-price" title="ราคาที่เก็บจากลูกค้า">
+                      <span>เก็บ ฿</span>
                       <input
                         type="number"
                         min="0"
                         step="0.01"
                         placeholder="ฟรี (เคลม)"
+                        aria-label={`ราคาที่เก็บของ ${item.product_name}`}
                         value={Number(item.unitPrice) ? item.unitPrice : ''}
                         onChange={(e) => changePrice(key, e.target.value)}
                       />
@@ -401,7 +424,10 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
                   </div>
                 </div>
               ))}
-              <div className="jdp-selected-total">ค่าใช้จ่ายอะไหล่รวม {itemsTotal.toLocaleString('th-TH')} บาท</div>
+              {itemsList.some(([, it]) => Number(it.fullPrice) > 0 && Number(it.fullPrice) <= (Number(it.unitPrice) || 0)) && (
+                <p className="warranty-orphan-warn" role="alert">ราคาเต็มต้องมากกว่าที่เก็บ ไม่อย่างนั้นใบเสร็จจะไม่เขียนว่าเก็บส่วนต่าง</p>
+              )}
+              <div className="jdp-selected-total">ค่าใช้จ่ายอะไหล่รวม (ที่เก็บ) {itemsTotal.toLocaleString('th-TH')} บาท</div>
             </div>
           )}
 

@@ -120,7 +120,12 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
               <h4>อะไหล่ในเคส</h4>
               {data.items.length === 0 ? <p className="cp-note">เคสนี้ยังไม่มีรายการอะไหล่</p> : data.items.map((it) => (
                 <div className="cp-row" key={it.id}>
-                  <span>{it.product_name} × {it.quantity}</span>
+                  <span>
+                    {it.product_name} × {it.quantity}
+                    {Number(it.full_price) > Number(it.unit_price) && (
+                      <em className="cp-full-price"> · ราคาเต็ม ฿{formatMoney(it.full_price)}{Number(it.unit_price) > 0 ? ' เก็บส่วนต่าง' : ''}</em>
+                    )}
+                  </span>
                   <b>{Number(it.unit_price) > 0 ? `฿${formatMoney(it.quantity * it.unit_price)}` : 'ไม่คิดเงิน'}</b>
                 </div>
               ))}

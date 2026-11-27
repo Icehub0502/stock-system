@@ -85,6 +85,9 @@ async function migrateClaimCases(conn) {
   await addColumn(conn, 'claim_items', 'warranty_year', 'INT DEFAULT 0');
   await addColumn(conn, 'claim_items', 'warranty_month', 'INT DEFAULT 0');
   await addColumn(conn, 'claim_items', 'warranty_km', 'INT DEFAULT 0');
+  // The full price of a part when the customer pays only a difference (unit_price is what is charged), e.g. an OEM rack
+  // of 6,000 swapped for a rebuilt one already paid 4,500 charges 1,500. Printed on the receipt line; NULL = no full price.
+  await addColumn(conn, 'claim_items', 'full_price', 'DECIMAL(12, 2) DEFAULT NULL');
 
   await conn.query(`
     CREATE TABLE IF NOT EXISTS claim_follow_ups (

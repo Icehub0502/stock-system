@@ -216,6 +216,32 @@ describe('/api/claims — what a case takes out of stock and what the customer p
     expect(receipt.items[1]).toMatchObject({ warranty_name: null });
   });
 
+  test('a part charged only a difference keeps its full price, printed on the receipt line; sales get the difference', async () => {
+    const id = await makeClaim([
+      { product_name: 'แร็ค OEM', quantity: 1, unit_price: 1500, full_price: 6000 },
+      { product_name: 'ลูกหมากคันชักนอก L+R', quantity: 1, unit_price: 0, full_price: 800 },
+      // a full price not above what is charged says nothing; nonsense is dropped
+      { product_name: 'ค่าแรง', quantity: 1, unit_price: 300, full_price: 300 },
+      { product_name: 'อื่น', quantity: 1, unit_price: 100, full_price: 'abc' },
+    ]);
+    const saved = (await as(officeToken, request(app).get(`/api/claims/${id}`))).body.data.items;
+    expect(saved.map((it) => (it.full_price === null ? null : Number(it.full_price)))).toEqual([6000, 800, 300, null]);
+    expect((await parts(id)).body.data.charge_total).toBe(1900);
+
+    const res = await charge(id, { payment_method: 'เงินสด' });
+    expect(res.status).toBe(201);
+    expect(res.body.total_amount).toBe(1900);
+    receiptIds.push(res.body.receipt_id);
+    const items = (await as(officeToken, request(app).get(`/api/receipts/${res.body.receipt_id}`))).body.data.items;
+    expect(items.map((it) => it.product_name_snapshot)).toEqual([
+      'แร็ค OEM (ราคาเต็ม 6,000 เก็บส่วนต่าง)',
+      'ลูกหมากคันชักนอก L+R (ราคาเต็ม 800 เคลม ไม่คิดเงิน)',
+      'ค่าแรง',
+      'อื่น',
+    ]);
+    expect(items.map((it) => Number(it.amount))).toEqual([1500, 0, 300, 100]);
+  });
+
   test('a rack replaced on a come-back job can take a warranty number, and it shows on the case receipt', async () => {
     const id = await makeClaim([{ product_name: 'แร็ค OEM', quantity: 1, unit_price: 1500 }]);
     const [j] = await pool.query(

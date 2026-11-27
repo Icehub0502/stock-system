@@ -7041,6 +7041,10 @@ a.dash-stat-card.dash-stat-link { text-decoration: none; color: inherit; display
 .rework-case-option { background: #fff; border: 2px solid #111; border-radius: 8px; color: #111; cursor: pointer; }
 /* a long parts list stays in a short box, so a tapped part and the list of chosen parts are on screen together */
 .case-form .jdp-item-grid { max-height: 260px; overflow-y: auto; }
+/* the optional full price of a part charged only a difference: quieter than what is charged */
+.claim-full-price { background: #f9fafb; color: #6b7280; }
+.claim-full-price input { background: transparent; }
+.cp-full-price { font-style: normal; color: #6b7280; font-size: 0.85em; }
 @media (max-width: 640px) {
   .case-form .jdp-selected-price { height: 42px; }
   .case-form .jdp-selected-price input { background: transparent; }
