@@ -147,6 +147,8 @@ describe('/api/claims — what a case takes out of stock and what the customer p
 
     expect((await charge(id, { payment_method: 'เงินสด' })).status).toBe(409);
     expect((await parts(id)).body.data.receipt).toMatchObject({ id: res.body.receipt_id, payment_method: 'เงินสด' });
+    // the job page of a come-back reads the case to show the receipt is issued
+    expect((await as(officeToken, request(app).get(`/api/claims/${id}`))).body.data.charge_receipt_no).toBe(res.body.receipt_no);
   });
 
   test('a case where everything is free gets a receipt for 0, marked as a claim on the day list', async () => {
@@ -244,6 +246,7 @@ describe('/api/claims — what a case takes out of stock and what the customer p
     await pool.query('DELETE FROM receipt_items WHERE receipt_id = ?', [first.body.receipt_id]);
     await pool.query('DELETE FROM receipts WHERE id = ?', [first.body.receipt_id]);
     expect((await parts(id)).body.data.receipt).toBeNull();
+    expect((await as(officeToken, request(app).get(`/api/claims/${id}`))).body.data.charge_receipt_no).toBeNull();
     const second = await charge(id, { payment_method: 'คลิก' });
     expect(second.status).toBe(201);
     receiptIds.push(second.body.receipt_id);

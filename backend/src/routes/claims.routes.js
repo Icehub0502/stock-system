@@ -501,12 +501,15 @@ router.get('/:id', async (req, res) => {
       `SELECT cl.*, c.customer_name, c.phone,
               v.brand, v.model, v.color, v.license_plate, v.province, v.mileage,
               r.receipt_no AS source_receipt_no,
+              cr.receipt_no AS charge_receipt_no,
               j.job_no, j.queue_no, j.mileage_in, j.technician,
               u.full_name AS created_by_name
        FROM claims cl
        JOIN customers c ON cl.customer_id = c.id
        JOIN vehicles v ON cl.vehicle_id = v.id
        LEFT JOIN receipts r ON r.id = cl.source_receipt_id AND r.shop_id = cl.shop_id
+       -- the customer's receipt of the case, if it was issued and not deleted since
+       LEFT JOIN receipts cr ON cr.id = cl.charge_receipt_id AND cr.shop_id = cl.shop_id
        LEFT JOIN jobs j ON j.id = (SELECT MAX(j2.id) FROM jobs j2 WHERE j2.claim_id = cl.id AND j2.shop_id = cl.shop_id)
        LEFT JOIN users u ON u.id = cl.created_by AND u.shop_id = cl.shop_id
        WHERE cl.id = ? AND cl.shop_id = ?`,
