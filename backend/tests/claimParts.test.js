@@ -122,7 +122,6 @@ describe('/api/claims — what a case takes out of stock and what the customer p
     };
     const before = await today();
 
-    expect((await charge(id, {})).status).toBe(400);
     expect((await charge(id, { payment_method: 'ไม่มีช่องทางนี้' })).status).toBe(400);
     const res = await charge(id, { payment_method: 'เงินสด' });
     expect(res.status).toBe(201);
@@ -177,6 +176,22 @@ describe('/api/claims — what a case takes out of stock and what the customer p
     const caseIds = new Set(caseReceipts.map((r) => Number(r.id)));
     expect(day.filter((r) => !caseIds.has(Number(r.id))).every((r) => r.claim_no === null)).toBe(true);
     expect((await charge(free, {})).status).toBe(409);
+  });
+
+  test('like a bill, the receipt can be issued without a payment method: waiting for payment until bot 3 closes it', async () => {
+    const id = await makeClaim([{ product_name: 'แร็ค OEM', quantity: 1, unit_price: 1500 }]);
+    const res = await charge(id, {});
+    expect(res.status).toBe(201);
+    expect(res.body.payment_method).toBeNull();
+    receiptIds.push(res.body.receipt_id);
+    const kase = (await as(officeToken, request(app).get(`/api/claims/${id}`))).body.data;
+    expect(kase).toMatchObject({ charge_receipt_no: res.body.receipt_no, charge_payment_method: null, paid_at: null });
+    const list = (await as(officeToken, request(app).get('/api/receipts')).query({ q: res.body.receipt_no })).body.data;
+    expect(list.find((r) => r.id === res.body.receipt_id).is_paid).toBe(0);
+    // once the bill is closed it reads as paid
+    await pool.query('UPDATE claims SET paid_at = NOW() WHERE id = ?', [id]);
+    const after = (await as(officeToken, request(app).get('/api/receipts')).query({ q: res.body.receipt_no })).body.data;
+    expect(after.find((r) => r.id === res.body.receipt_id).is_paid).toBe(1);
   });
 
   test('"ไม่คิดเงิน" is kept for free claim receipts and cannot be a shop payment method', () => {

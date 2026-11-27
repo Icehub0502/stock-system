@@ -21,7 +21,9 @@ const { syncJobOnQuotationStatusChange, closeWaitingJobs } = require('../utils/j
 const { LINE_MESSAGE_DEFAULTS } = require('../utils/lineMessageDefaults');
 const {
   applyReceiptSplits, parseSplitsFromText, fillPaymentMethods, getShopPaymentMethods, localizeParsedPayment, DEFAULT_PAYMENT_METHODS,
+  NO_CHARGE_METHOD,
 } = require('../utils/paymentMethods');
+const { issueClaimReceipt, loadChargeReceipt } = require('../utils/claimReceipt');
 const { DEFAULT_SHOP_ID } = require('../middleware/auth');
 
 // บอทไลน์ยังผูกกับร้านที่ 1 ร้านเดียว (token ของบอทอยู่ใน .env ไม่ใช่ต่อร้าน) — ทุก query ในไฟล์นี้
@@ -1257,6 +1259,78 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
   }
 }
 
+// Bot 3 closing the bill of a come-back job ("ลูกค้าเก่าแก้งาน"): such a job has a claim case instead of a quotation,
+// so closeQuotationByQueue finds nothing and the bot tries this. Like a bill, the card decides: the job of that queue
+// number on the date in the message (today without one) that has a case not closed yet. Its customer receipt (issued on
+// the job page without a payment method, or issued here when it was not) gets the payment method and the amount paid
+// (computeReceiptAmount, as for a bill), and the case is marked paid (claims.paid_at), so the same message sent again
+// finds nothing. A case with nothing to charge keeps "ไม่คิดเงิน".
+// Returns the same shape as closeQuotationByQueue, the case number standing for the bill number.
+async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID } = {}) {
+  const jobDate = parsed.quotation_date || todayStr();
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const [rows] = await conn.execute(
+      `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, v.license_plate
+       FROM jobs j
+       JOIN claims cl ON cl.id = j.claim_id AND cl.shop_id = j.shop_id
+       LEFT JOIN customers c ON c.id = cl.customer_id
+       LEFT JOIN vehicles v ON v.id = cl.vehicle_id
+       WHERE j.shop_id = ? AND j.job_date = ? AND j.queue_no = ? AND cl.paid_at IS NULL
+       ORDER BY j.id DESC`,
+      [shopId, jobDate, parsed.queue_no]
+    );
+    const cases = [...new Map(rows.map((r) => [r.id, r])).values()];
+    if (cases.length !== 1) {
+      await conn.commit();
+      return cases.length === 0
+        ? { matchCount: 0, quotation_date: jobDate }
+        : { matchCount: cases.length, candidates: cases.map((r) => ({ quotation_no: r.claim_no, customer_name: r.customer_name })) };
+    }
+    const kase = cases[0];
+
+    let receipt = await loadChargeReceipt(conn, kase.charge_receipt_id, shopId);
+    if (!receipt) {
+      const issued = await issueClaimReceipt(conn, shopId, kase.id);
+      if (issued.status) {
+        await conn.commit();
+        return { matchCount: 1, warning: 'no_items', quotation_no: kase.claim_no };
+      }
+      receipt = { id: issued.receiptId, receipt_no: issued.receiptNo, total_amount: issued.total, payment_method: issued.paymentMethod };
+    }
+
+    let amount = Number(receipt.total_amount);
+    if (receipt.payment_method !== NO_CHARGE_METHOD) {
+      amount = computeReceiptAmount(null, parsed.paid_amount, receipt.total_amount);
+      await conn.execute(
+        'UPDATE receipts SET payment_method = ?, total_amount = ? WHERE id = ? AND shop_id = ?',
+        [parsed.payment_method || null, amount, receipt.id, shopId]
+      );
+      await applyReceiptSplits(conn, receipt.id, parsedSplits(parsed), amount, { strict: false, methods: parsedMethods(parsed) });
+    }
+    await conn.execute('UPDATE claims SET paid_at = NOW() WHERE id = ? AND shop_id = ?', [kase.id, shopId]);
+    await conn.commit();
+    emitReceiptEvent('receipt:updated', { shopId, receiptId: receipt.id, actorId: null });
+    return {
+      matchCount: 1,
+      quotation_no: kase.claim_no,
+      customer_name: kase.customer_name,
+      license_plate: kase.license_plate,
+      receiptNo: receipt.receipt_no,
+      amount,
+    };
+  } catch (err) {
+    if (conn) {
+      try { await conn.rollback(); } catch (rollbackErr) { console.error('Rollback error:', rollbackErr); }
+    }
+    throw err;
+  } finally {
+    if (conn) conn.release();
+  }
+}
+
 // ── Phase D ของแผนงาน 3 บอท: บอท 2 รับข้อความ "คิว N" ตามด้วยรายการอะไหล่+ราคา
 // (บรรทัดละ 1 รายการ พาร์สด้วย parseItemSectionLines ตัวเดียวกับที่บอท 1 ใช้ในส่วน
 // "รายการ:" ของเทมเพลตเต็ม) แล้วบันทึก "ทับ" quotation_items ของใบเสนอราคาที่ตรงเลข
@@ -1633,6 +1707,7 @@ module.exports.replyWithToken = replyWithToken;
 module.exports.pushWithToken = pushWithToken;
 module.exports.updateQuotationItemsByQueue = updateQuotationItemsByQueue; // Phase D — บอท 2 บันทึกรายการอะไหล่ที่พนักงานพิมพ์มา
 module.exports.closeQuotationByQueue = closeQuotationByQueue; // Phase E — บอท 3 ปิดบิลด้วยตรรกะเดียวกับบอท 1
+module.exports.closeClaimByQueue = closeClaimByQueue; // bot 3 closes a come-back job's bill when no quotation matches
 module.exports.DEFAULT_BLANK_TEMPLATE = DEFAULT_BLANK_TEMPLATE; // ให้ settings.routes.js คืนเป็นค่า default ตอนยังไม่มีใครแก้ไข/ปุ่ม "คืนค่าเริ่มต้น"
 module.exports.renderTemplate = renderTemplate; // ให้บอท 2/3 + เทสต์ ประกอบ placeholder เองได้เหมือนกัน
 module.exports.getMessageTemplate = getMessageTemplate; // ให้บอท 2/3 อ่านข้อความที่เจ้าของร้านแก้ไว้ (หรือค่าเริ่มต้น) ของตัวเองได้

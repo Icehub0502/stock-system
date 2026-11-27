@@ -201,14 +201,18 @@ router.get('/', async (req, res) => {
       // เฉพาะตอนบอทไลน์ยืนยันจ่ายเงินจริง) เพื่อรู้สถานะที่แท้จริง ใบที่ไม่มี
       // ใบเสนอราคาต้นทาง (สร้างตรงจากปุ่ม "สร้างบิลใหม่" หน้าเว็บ) ถือว่าจ่ายแล้วเสมอ
       // เพราะเป็นการออกบิลหน้าเคาน์เตอร์ตอนรับเงิน
+      // The receipt of a claim case is issued on the job page without a payment method and paid when bot 3 closes the
+      // case (claims.paid_at): until then, with no method on it, it is waiting for payment like a bill.
       `SELECT r.id, r.receipt_no, r.receipt_date, r.total_amount, r.remark, r.printed_at,
               c.customer_name, c.customer_code,
               v.brand, v.model, v.color, v.license_plate,
-              (q.id IS NULL OR q.closed_at IS NOT NULL) AS is_paid
+              ((q.id IS NULL OR q.closed_at IS NOT NULL)
+                AND (cl.id IS NULL OR cl.paid_at IS NOT NULL OR r.payment_method IS NOT NULL)) AS is_paid
        FROM receipts r
        JOIN customers c ON r.customer_id = c.id
        LEFT JOIN vehicles v ON r.vehicle_id = v.id
        LEFT JOIN quotations q ON q.converted_receipt_id = r.id
+       LEFT JOIN claims cl ON cl.charge_receipt_id = r.id AND cl.shop_id = r.shop_id
        ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY r.receipt_date DESC, r.created_at DESC
        ${hasFilter ? '' : 'LIMIT 200'}`,

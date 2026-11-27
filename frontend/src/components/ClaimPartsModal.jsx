@@ -91,12 +91,14 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
     const free = !(Number(data.charge_total) > 0);
     const question = free
       ? 'ออกใบเสร็จให้ลูกค้า ยอด ฿0 (ไม่คิดเงิน)? บิลนี้จะขึ้นในสรุปยอดวันนี้เป็นบิลเคลม'
-      : `ออกใบเสร็จ ฿${formatMoney(data.charge_total)} ช่องทาง ${method}? ยอดนี้จะเข้ายอดขายวันนี้`;
+      : method
+        ? `ออกใบเสร็จ ฿${formatMoney(data.charge_total)} ช่องทาง ${method}? ยอดนี้จะเข้ายอดขายวันนี้`
+        : `ออกใบเสร็จ ฿${formatMoney(data.charge_total)} โดยยังไม่ระบุช่องทาง? ช่องทางจะลงเองตอนปิดบิลที่บอท 3`;
     if (!window.confirm(question)) return;
     setBusy(true);
     setError('');
     try {
-      const res = await client.post(`/claims/${claimId}/charge-receipt`, free ? {} : { payment_method: method });
+      const res = await client.post(`/claims/${claimId}/charge-receipt`, free || !method ? {} : { payment_method: method });
       await changed();
       // the receipt is for the customer: open it to print straight away
       setPrintId(res.data.receipt_id);
@@ -175,7 +177,7 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
               {data.receipt ? (
                 <>
                   <div className="cp-row">
-                    <span>ใบเสร็จ <b>{data.receipt.receipt_no}</b> · {data.receipt.payment_method || 'ไม่ระบุช่องทาง'}</span>
+                    <span>ใบเสร็จ <b>{data.receipt.receipt_no}</b> · {data.receipt.payment_method || 'รอชำระ (ปิดบิลที่บอท 3)'}</span>
                     <b>฿{formatMoney(data.receipt.total_amount)}</b>
                   </div>
                   {Number(data.receipt.total_amount) !== Number(data.charge_total) && (
@@ -193,13 +195,13 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
                 <div className="cp-charge">
                   <p>ยอดที่เก็บจากลูกค้า <b>฿{formatMoney(data.charge_total)}</b> ยังไม่เข้ายอดขาย</p>
                   <p className="cp-note">ใบเสร็จจะมีทุกรายการในเคส รายการเคลมฟรีแสดง 0 บาท พร้อมประกันที่เลือกไว้ในเคส</p>
-                  <label htmlFor="cp-method">ช่องทางชำระ</label>
+                  <label htmlFor="cp-method">ช่องทางชำระ (ไม่บังคับ)</label>
                   <select id="cp-method" value={method} onChange={(e) => setMethod(e.target.value)}>
-                    <option value="">-- เลือกช่องทาง --</option>
+                    <option value="">-- ยังไม่ระบุ (ปิดบิลที่บอท 3) --</option>
                     {paymentMethods.map((m) => <option key={m} value={m}>{m}</option>)}
                   </select>
-                  <button type="button" className="btn-primary" onClick={issueReceipt} disabled={busy || !method}>ออกใบเสร็จ เข้ายอดขายวันนี้</button>
-                  {!method && <p className="cp-note">เลือกช่องทางชำระก่อน จึงจะออกใบเสร็จได้</p>}
+                  <button type="button" className="btn-primary" onClick={issueReceipt} disabled={busy}>ออกใบเสร็จ เข้ายอดขายวันนี้</button>
+                  {!method && <p className="cp-note">ไม่ต้องเลือกช่องทางก็ได้ ปิดบิลที่บอท 3 เหมือนบิลปกติ แล้วช่องทางจะลงในใบเสร็จเอง</p>}
                 </div>
               ) : (
                 <div className="cp-charge">

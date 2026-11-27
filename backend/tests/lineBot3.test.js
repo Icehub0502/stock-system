@@ -98,6 +98,41 @@ async function seedBill(shop, { queueNo, date = today, plate = `T${crypto.random
   return { quotationId: quotation.insertId, customerId: customer.insertId, vehicleId: vehicle.insertId, plate };
 }
 
+// A come-back job on the queue board: a claim case instead of a quotation (parts: [name, price])
+async function seedClaimJob(shop, { queueNo, date = today, parts = [['แร็ค OEM', 1500], ['ลูกหมาก L+R', 0]] } = {}) {
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const [customer] = await pool.query(
+    "INSERT INTO customers (shop_id, customer_code, customer_name, phone) VALUES (?, ?, ?, '0822222222')",
+    [shop.shopId, `B3C-${suffix}`, `Claim ${suffix}`]
+  );
+  const plate = `C${suffix.slice(0, 6)}`;
+  const [vehicle] = await pool.query(
+    "INSERT INTO vehicles (shop_id, customer_id, brand, model, license_plate, mileage) VALUES (?, ?, 'Toyota', 'Altis', ?, 0)",
+    [shop.shopId, customer.insertId, plate]
+  );
+  const [claim] = await pool.query(
+    "INSERT INTO claims (shop_id, claim_no, customer_id, vehicle_id, claim_date, case_type, status) VALUES (?, ?, ?, ?, ?, 'rework', 'open')",
+    [shop.shopId, `CLM-${suffix}`, customer.insertId, vehicle.insertId, isoDate(date)]
+  );
+  for (const [name, price] of parts) {
+    await pool.query('INSERT INTO claim_items (claim_id, product_name, quantity, unit_price) VALUES (?, ?, 1, ?)', [claim.insertId, name, price]);
+  }
+  await pool.query(
+    "INSERT INTO jobs (shop_id, job_no, queue_no, job_date, customer_id, vehicle_id, claim_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'repairing')",
+    [shop.shopId, `JC-${suffix}`, queueNo, isoDate(date), customer.insertId, vehicle.insertId, claim.insertId]
+  );
+  return { claimId: claim.insertId, claimNo: `CLM-${suffix}`, plate };
+}
+
+async function claimState(claimId) {
+  const [[row]] = await pool.query(
+    `SELECT cl.paid_at, cl.charge_receipt_id, r.receipt_no, r.payment_method, r.total_amount, r.shop_id AS receipt_shop_id
+     FROM claims cl LEFT JOIN receipts r ON r.id = cl.charge_receipt_id WHERE cl.id = ?`,
+    [claimId]
+  );
+  return row;
+}
+
 async function billState(quotationId) {
   const [[row]] = await pool.query(
     `SELECT q.closed_at, q.converted_receipt_id, r.shop_id AS receipt_shop_id, r.payment_method, r.total_amount
@@ -109,6 +144,7 @@ async function billState(quotationId) {
 
 async function cleanShop(shop) {
   await pool.query('DELETE FROM jobs WHERE shop_id = ?', [shop.shopId]);
+  await pool.query('DELETE FROM claims WHERE shop_id = ?', [shop.shopId]);
   await pool.query('UPDATE quotations SET converted_receipt_id = NULL WHERE shop_id = ?', [shop.shopId]);
   await pool.query('DELETE ri FROM receipt_items ri JOIN receipts r ON r.id = ri.receipt_id WHERE r.shop_id = ?', [shop.shopId]);
   await pool.query('DELETE qi FROM quotation_items qi JOIN quotations q ON q.id = qi.quotation_id WHERE q.shop_id = ?', [shop.shopId]);
@@ -351,6 +387,66 @@ describe('bot 3 webhook', () => {
         await pool.query('UPDATE jobs SET job_date = ? WHERE id = ?', [isoDate(today), row.id]);
         const list = await request(app).get(`/api/jobs/${row.id}/quotations`).set(as(shopB.managerToken));
         expect(list.body.data.map((q) => q.id)).toContain(bill.quotationId);
+      });
+    });
+
+    describe('a come-back job (claim case, no quotation)', () => {
+      test('its receipt issued on the job page without a method gets the payment, and the case is closed once', async () => {
+        const job = await seedClaimJob(shopA, { queueNo: '31' });
+        const res = await request(app).post(`/api/claims/${job.claimId}/charge-receipt`).set(as(shopA.token)).send({});
+        expect(res.status).toBe(201);
+
+        const reply = await say(groupA, closeText('31', { method: 'เงินสด', paid: 1500 }));
+        expect(reply).toContain('ปิดบิล');
+        expect(reply).toContain(job.plate);
+        expect(reply).toContain(res.body.receipt_no);
+        const state = await claimState(job.claimId);
+        expect(state.paid_at).not.toBeNull();
+        expect(state.charge_receipt_id).toBe(res.body.receipt_id);
+        expect(state.payment_method).toBe('เงินสด');
+        expect(Number(state.total_amount)).toBe(1500);
+
+        // sent again: already closed, nothing is overwritten
+        expect(await say(groupA, closeText('31', { method: 'โอน', paid: 1500 }))).not.toContain(res.body.receipt_no);
+        expect((await claimState(job.claimId)).payment_method).toBe('เงินสด');
+      });
+
+      test('a case whose receipt was not issued yet gets one when the bill is closed, with every part', async () => {
+        const job = await seedClaimJob(shopB, { queueNo: '32' });
+        const reply = await say(groupB, closeText('32', { method: 'โอน', paid: 1500 }));
+        expect(reply).toContain('ปิดบิล');
+        const state = await claimState(job.claimId);
+        expect(state.receipt_shop_id).toBe(shopB.shopId);
+        expect(state.payment_method).toBe('โอน');
+        expect(Number(state.total_amount)).toBe(1500);
+        const [items] = await pool.query('SELECT product_name_snapshot, amount FROM receipt_items WHERE receipt_id = ? ORDER BY id', [state.charge_receipt_id]);
+        expect(items.map((i) => i.product_name_snapshot)).toEqual(['แร็ค OEM', 'ลูกหมาก L+R (เคลม ไม่คิดเงิน)']);
+      });
+
+      test('only the card of that day and that branch: another day, the other branch, a bill with the number are left alone', async () => {
+        const yesterdayJob = await seedClaimJob(shopA, { queueNo: '33', date: yesterday });
+        const otherBranch = await seedClaimJob(shopB, { queueNo: '33' });
+        expect(await say(groupA, closeText('33'))).not.toContain('ปิดบิลเรียบร้อย');
+        expect((await claimState(yesterdayJob.claimId)).paid_at).toBeNull();
+        expect((await claimState(otherBranch.claimId)).paid_at).toBeNull();
+
+        // with the date typed, yesterday's card closes
+        await say(groupA, closeText('33', { date: yesterday }));
+        expect((await claimState(yesterdayJob.claimId)).paid_at).not.toBeNull();
+
+        // a bill (quotation) on a card is still closed first, the claim path is only for cards without one
+        const bill = await seedBill(shopA, { queueNo: '34', jobQueueNo: '34' });
+        await say(groupA, closeText('34'));
+        expect((await billState(bill.quotationId)).closed_at).not.toBeNull();
+      });
+
+      test('a free case keeps "ไม่คิดเงิน"', async () => {
+        const job = await seedClaimJob(shopA, { queueNo: '35', parts: [['ลูกหมาก L+R', 0]] });
+        await say(groupA, closeText('35', { method: 'เงินสด', paid: 0 }));
+        const state = await claimState(job.claimId);
+        expect(state.paid_at).not.toBeNull();
+        expect(state.payment_method).toBe('ไม่คิดเงิน');
+        expect(Number(state.total_amount)).toBe(0);
       });
     });
 

@@ -13,6 +13,7 @@
 //    ต่อท้าย ใช้ closeQuotationByQueue ตัวเดียวกับบอท 1 (ดู lineWebhook.routes.js)
 //    แบบ exactDate: หาเฉพาะบิลของวันที่พิมพ์มา (ไม่พิมพ์ = วันนี้) ไม่ค้นย้อนหลัง เพราะเลขคิวเริ่มใหม่ทุกวัน
 //    ส่งซ้ำแล้วไปเจอคิวเลขเดียวกันของวันก่อนจะเขียนทับใบเสร็จของลูกค้าอีกคน
+//    งานแก้/เคลม (ลูกค้าเก่าแก้งาน) ไม่มีใบเสนอราคา ไม่เจอบิลเมื่อไหร่จึงลองหาเคสเคลมของการ์ดคิวนั้นต่อ (closeClaimByQueue)
 //
 // .env ที่ต้องมี: LINE_BOT3_CHANNEL_SECRET, LINE_BOT3_CHANNEL_ACCESS_TOKEN (แยกจาก
 // ของบอท 1 — คนละ LINE Official Account) เว้นว่างทั้งคู่ = ปิดฟีเจอร์ (webhook ตอบ 503)
@@ -22,6 +23,7 @@ const {
   isProcessed,
   markProcessed,
   closeQuotationByQueue,
+  closeClaimByQueue,
   replyWithToken,
   getMessageTemplate,
   renderTemplate,
@@ -97,7 +99,12 @@ async function handleClose(token, event, parsed, shopId) {
   }
 
   try {
-    const result = await closeQuotationByQueue(parsed, { shopId, exactDate: true });
+    let result = await closeQuotationByQueue(parsed, { shopId, exactDate: true });
+    // no bill on that card: a come-back job has a claim case instead, closed the same way (its receipt gets the payment)
+    if (result.matchCount === 0) {
+      const claimResult = await closeClaimByQueue(parsed, { shopId });
+      if (claimResult.matchCount > 0) result = claimResult;
+    }
     if (result.matchCount === 0) {
       await reply('bot3_close_not_found', { queue_no: queueNo, date: thaiShortDate(result.quotation_date) });
     } else if (result.matchCount > 1) {

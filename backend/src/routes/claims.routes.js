@@ -6,8 +6,8 @@ const { ownsRow } = require('../utils/tenant');
 const { emitJobEvent, emitReceiptEvent, emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { deductStock } = require('../utils/stockDeduct');
 const { positionLabel } = require('../utils/stockPositions');
-const { getShopPaymentMethods, NO_CHARGE_METHOD } = require('../utils/paymentMethods');
-const { generateReceiptNo, generateCarSequenceNo } = require('./quotations.routes');
+const { getShopPaymentMethods } = require('../utils/paymentMethods');
+const { ITEM_COLUMNS, issueClaimReceipt, loadChargeReceipt } = require('../utils/claimReceipt');
 
 const router = express.Router();
 router.use(authenticate);
@@ -97,7 +97,6 @@ async function insertClaimItems(conn, claimId, items) {
   }
 }
 
-const ITEM_COLUMNS = 'id, product_name, quantity, unit_price, full_price, warranty_name, warranty_year, warranty_month, warranty_km';
 
 async function receiptBelongsToCar(conn, receiptId, vehicleId, shopId) {
   if (!receiptId) return true;
@@ -503,7 +502,7 @@ router.get('/:id', async (req, res) => {
       `SELECT cl.*, c.customer_name, c.phone,
               v.brand, v.model, v.color, v.license_plate, v.province, v.mileage,
               r.receipt_no AS source_receipt_no,
-              cr.receipt_no AS charge_receipt_no,
+              cr.receipt_no AS charge_receipt_no, cr.payment_method AS charge_payment_method,
               j.job_no, j.queue_no, j.mileage_in, j.technician,
               u.full_name AS created_by_name
        FROM claims cl
@@ -727,15 +726,6 @@ router.post('/:id/issue-document', async (req, res) => {
 
 // ── parts and money of a case ──────────────────────────────────────────
 
-async function loadChargeReceipt(conn, chargeReceiptId, shopId) {
-  if (!chargeReceiptId) return null;
-  const [[receipt]] = await conn.execute(
-    'SELECT id, receipt_no, total_amount, payment_method FROM receipts WHERE id = ? AND shop_id = ?',
-    [chargeReceiptId, shopId]
-  );
-  return receipt || null; // a receipt deleted later leaves the case free to issue a new one
-}
-
 // GET /claims/:id/parts : the parts on the case, what it took out of stock, and the receipt for what the customer pays
 router.get('/:id/parts', async (req, res) => {
   try {
@@ -824,88 +814,31 @@ router.post('/:id/parts/deduct', async (req, res) => {
   }
 });
 
-// The receipt line of a part says why its price is what it is: a free part "(เคลม ไม่คิดเงิน)", a part charged only a
-// difference "(ราคาเต็ม 6,000 เก็บส่วนต่าง)" (its full price is above what is charged); the price column is what is charged.
-const money = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
-function receiptItemName(it) {
-  const price = Number(it.unit_price);
-  const full = Number(it.full_price);
-  const fullNote = full > price ? `ราคาเต็ม ${money(full)} ` : '';
-  let note = '';
-  if (price <= 0) note = `${fullNote}เคลม ไม่คิดเงิน`;
-  else if (fullNote) note = `${fullNote}เก็บส่วนต่าง`;
-  if (!note) return it.product_name;
-  const suffix = ` (${note})`;
-  return `${String(it.product_name).slice(0, 255 - suffix.length)}${suffix}`;
-}
-
-// POST /claims/:id/charge-receipt : the customer's receipt for this case, an ordinary receipt dated today, so it reaches
-// the daily sales, the owner's figures and the payment summary like every other bill (the daily list marks it as a
-// claim). It lists every part of the case with its warranty: the parts charged at their price, the free ones at 0.
-// A case with nothing to charge still gets one, for 0, recorded as NO_CHARGE_METHOD instead of a payment method.
-// It takes a car sequence number like every receipt: at start-up db/init.js treats a receipt without one as an old bill
-// and numbers it, which fails on a duplicate and stops the server from starting.
+// POST /claims/:id/charge-receipt { payment_method? } : the customer's receipt for this case (see utils/claimReceipt.js).
+// The payment method is optional, like a bill approved on the web: when it is not given, the LINE bot 3 fills it in
+// when staff close the case's bill there ("คิว N … ชำระเงินเรียบร้อย", closeClaimByQueue). One given must be the shop's.
 router.post('/:id/charge-receipt', async (req, res) => {
-  const requestedMethod = req.body?.payment_method;
+  const requested = req.body?.payment_method;
   let conn;
   try {
-    const methods = await getShopPaymentMethods(pool, req.shopId);
+    let paymentMethod = null;
+    if (requested !== undefined && requested !== null && requested !== '') {
+      const methods = await getShopPaymentMethods(pool, req.shopId);
+      if (!methods.includes(requested)) return res.status(400).json({ error: 'ช่องทางชำระไม่ถูกต้อง' });
+      paymentMethod = requested;
+    }
     conn = await pool.getConnection();
     await conn.beginTransaction();
-    const [[kase]] = await conn.execute(
-      'SELECT id, claim_no, customer_id, vehicle_id, charge_receipt_id FROM claims WHERE id = ? AND shop_id = ? FOR UPDATE',
-      [req.params.id, req.shopId]
-    );
-    if (!kase) {
+    const issued = await issueClaimReceipt(conn, req.shopId, req.params.id, { paymentMethod });
+    if (issued.status) {
       await conn.rollback();
-      return res.status(404).json({ error: 'ไม่พบเคส' });
+      return res.status(issued.status).json({ error: issued.error });
     }
-    if (await loadChargeReceipt(conn, kase.charge_receipt_id, req.shopId)) {
-      await conn.rollback();
-      return res.status(409).json({ error: 'เคสนี้ออกใบเสร็จไปแล้ว' });
-    }
-    const [items] = await conn.execute(
-      `SELECT ${ITEM_COLUMNS} FROM claim_items WHERE claim_id = ? ORDER BY id`,
-      [kase.id]
-    );
-    if (items.length === 0) {
-      await conn.rollback();
-      return res.status(400).json({ error: 'เคสนี้ยังไม่มีรายการอะไหล่ ใส่รายการในเคสก่อนออกใบเสร็จ' });
-    }
-    const total = items.reduce((sum, it) => sum + Number(it.quantity) * Number(it.unit_price), 0);
-    let paymentMethod = NO_CHARGE_METHOD;
-    if (total > 0) {
-      if (!methods.includes(requestedMethod)) {
-        await conn.rollback();
-        return res.status(400).json({ error: 'กรุณาเลือกช่องทางชำระ' });
-      }
-      paymentMethod = requestedMethod;
-    }
-    const [[job]] = await conn.execute(
-      'SELECT mileage_in, technician FROM jobs WHERE claim_id = ? AND shop_id = ? ORDER BY id DESC LIMIT 1',
-      [kase.id, req.shopId]
-    );
-    const remark = total > 0 ? `ค่าอะไหล่เคลม ${kase.claim_no}` : `เคลม ${kase.claim_no} ไม่คิดเงิน`;
-    const receiptNo = await generateReceiptNo(conn, req.shopId);
-    const carSequenceNo = await generateCarSequenceNo(conn, req.shopId);
-    const [receipt] = await conn.execute(
-      `INSERT INTO receipts (shop_id, receipt_no, receipt_date, customer_id, vehicle_id, mileage, remark, payment_method, technician_name, total_amount, car_sequence_no)
-       VALUES (?, ?, CURDATE(), ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [req.shopId, receiptNo, kase.customer_id, kase.vehicle_id, job?.mileage_in || 0, remark, paymentMethod, job?.technician || null, total, carSequenceNo]
-    );
-    for (const it of items) {
-      const amount = Number(it.quantity) * Number(it.unit_price);
-      await conn.execute(
-        `INSERT INTO receipt_items (receipt_id, service_item_id, product_name_snapshot, qty, price, amount, warranty_name, warranty_year, warranty_month, warranty_km)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [receipt.insertId, receiptItemName(it), it.quantity, it.unit_price, amount,
-          it.warranty_name || null, it.warranty_year || 0, it.warranty_month || 0, it.warranty_km || 0]
-      );
-    }
-    await conn.execute('UPDATE claims SET charge_receipt_id = ? WHERE id = ? AND shop_id = ?', [receipt.insertId, kase.id, req.shopId]);
     await conn.commit();
-    emitReceiptEvent('receipt:created', { shopId: req.shopId, receiptId: receipt.insertId, actorId: req.user.id });
-    res.status(201).json({ success: true, receipt_id: receipt.insertId, receipt_no: receiptNo, total_amount: total });
+    emitReceiptEvent('receipt:created', { shopId: req.shopId, receiptId: issued.receiptId, actorId: req.user.id });
+    res.status(201).json({
+      success: true, receipt_id: issued.receiptId, receipt_no: issued.receiptNo, total_amount: issued.total, payment_method: issued.paymentMethod,
+    });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     console.error('Error issuing the claim charge receipt:', err);

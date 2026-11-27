@@ -88,6 +88,9 @@ async function migrateClaimCases(conn) {
   // The full price of a part when the customer pays only a difference (unit_price is what is charged), e.g. an OEM rack
   // of 6,000 swapped for a rebuilt one already paid 4,500 charges 1,500. Printed on the receipt line; NULL = no full price.
   await addColumn(conn, 'claim_items', 'full_price', 'DECIMAL(12, 2) DEFAULT NULL');
+  // When the LINE bot 3 closed the case's bill ("คิว N … ชำระเงินเรียบร้อย"), like quotations.closed_at: the receipt is
+  // issued on the job page without a payment method, and the bot fills it in. A closed case is not closed again.
+  await addColumn(conn, 'claims', 'paid_at', 'DATETIME DEFAULT NULL');
 
   await conn.query(`
     CREATE TABLE IF NOT EXISTS claim_follow_ups (
