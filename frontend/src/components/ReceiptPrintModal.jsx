@@ -4,7 +4,10 @@ import ReceiptPrintTemplate from "./ReceiptPrintTemplate";
 import PrintPortal from "./PrintPortal";
 import useFitToWidth from "../hooks/useFitToWidth";
 
-export default function ReceiptPrintModal({ receiptId, onClose, onPrinted }) {
+// reissueId: print a replacement bill (GET /receipt-reissues/:id) instead of a receipt
+export default function ReceiptPrintModal({ receiptId, reissueId, onClose, onPrinted }) {
+  const docId = reissueId || receiptId;
+  const apiPath = reissueId ? `/receipt-reissues/${reissueId}` : `/receipts/${receiptId}`;
   const [receipt, setReceipt] = useState(null);
   const [loading, setLoading] = useState(true);
   // Shrink the A4 preview to fit the modal on phones (see useFitToWidth). Only
@@ -12,10 +15,12 @@ export default function ReceiptPrintModal({ receiptId, onClose, onPrinted }) {
   const { containerRef: previewRef, scale: previewScale } = useFitToWidth([receipt]);
 
   useEffect(() => {
-    if (receiptId) {
-      loadReceipt(receiptId);
+    if (docId) {
+      loadReceipt();
     }
-  }, [receiptId]);
+    // apiPath follows docId
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docId]);
 
   // `window.print()` doesn't return a promise — 'afterprint' is the standard
   // browser signal that the print dialog closed (whether printed or
@@ -23,20 +28,20 @@ export default function ReceiptPrintModal({ receiptId, onClose, onPrinted }) {
   useEffect(() => {
     const handleAfterPrint = async () => {
       try {
-        await client.patch(`/receipts/${receiptId}/mark-printed`);
+        await client.patch(`${apiPath}/mark-printed`);
       } catch (err) {
         console.error('Error marking receipt as printed:', err);
       }
-      if (onPrinted) onPrinted(receiptId, receipt?.receipt_date);
+      if (onPrinted) onPrinted(docId, receipt?.receipt_date);
     };
     window.addEventListener('afterprint', handleAfterPrint);
     return () => window.removeEventListener('afterprint', handleAfterPrint);
-  }, [receiptId, receipt, onPrinted]);
+  }, [docId, apiPath, receipt, onPrinted]);
 
-  const loadReceipt = async (id) => {
+  const loadReceipt = async () => {
     setLoading(true);
     try {
-      const response = await client.get(`/receipts/${id}`);
+      const response = await client.get(apiPath);
       setReceipt(response.data.data);
     } catch (err) {
       console.error('Error loading receipt for print:', err);
@@ -50,8 +55,10 @@ export default function ReceiptPrintModal({ receiptId, onClose, onPrinted }) {
   if (!receipt && loading) return null;
 
   const previewData = {
-    receipt_no: receipt.receipt_no,
-    receipt_date: receipt.receipt_date,
+    receipt_no: reissueId ? receipt.reissue_no : receipt.receipt_no,
+    receipt_date: reissueId ? receipt.issue_date : receipt.receipt_date,
+    reissue: Boolean(reissueId),
+    original_ref: receipt.original_ref,
     warranty_label: receipt.warranty_label,
     pic: receipt.pic || '',
     customer: {

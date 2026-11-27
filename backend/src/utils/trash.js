@@ -27,6 +27,7 @@ const ENTITIES = {
   jobs: { type: 'งาน/คิว', label: (r) => [r.job_no, r.queue_no ? `คิว ${r.queue_no}` : ''].filter(Boolean).join(' ') },
   quotations: { type: 'ใบเสนอราคา', label: (r) => r.quotation_no },
   receipts: { type: 'ใบเสร็จ', label: (r) => r.receipt_no },
+  receipt_reissues: { type: 'บิลออกแทน', label: (r) => r.reissue_no },
   claims: { type: 'เคลม', label: (r) => r.claim_no },
   warranties: { type: 'การรับประกัน', label: (r) => r.warranty_name },
   technicians: { type: 'ช่าง', label: (r) => r.name },

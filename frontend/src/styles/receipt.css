@@ -1421,6 +1421,20 @@
 .doc-header + .doc-partyinfo { margin-top: 10px; }
 .doc-partyinfo + .doc-items { margin-top: 3px; }
 
+/* a replacement bill for a lost old-system bill: says so above the document number (printed too) */
+.doc-reissue-stamp {
+  display: inline-block;
+  margin: 2px 0 4px;
+  padding: 2px 10px;
+  border: 2px solid #b91c1c;
+  border-radius: 4px;
+  color: #b91c1c;
+  font-size: 13px;
+  font-weight: 700;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
 .doc-original-tag {
   position: absolute;
   top: 2mm; right: 12mm;

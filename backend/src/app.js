@@ -31,6 +31,7 @@ const productCostRoutes = require('./routes/productCostRoutes');
 const quotationCustomerRoutes = require('./routes/quotation-customers.routes');
 const quotationRoutes = require('./routes/quotations.routes');
 const receiptsRoutes = require('./routes/receipts.routes');
+const receiptReissuesRoutes = require('./routes/receiptReissues.routes');
 const customersRoutes = require('./routes/customers.routes');
 const vehiclesRoutes = require('./routes/vehicles.routes');
 const vehicleHistoryRoutes = require('./routes/vehicleHistory.routes');
@@ -151,6 +152,7 @@ function createApp() {
   app.use('/api/customers', customersRoutes);
   app.use('/api/quotations', quotationRoutes);
   app.use('/api/receipts', receiptsRoutes);
+  app.use('/api/receipt-reissues', receiptReissuesRoutes);
   app.use('/api/vehicles', vehiclesRoutes);
   app.use('/api/vehicle-history', vehicleHistoryRoutes);
   app.use('/api/manager', managerRoutes);

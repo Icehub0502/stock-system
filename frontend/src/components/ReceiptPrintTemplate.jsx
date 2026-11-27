@@ -150,7 +150,8 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
 
         return (
           <div className="doc-page" key={pageIndex} style={docThemeStyle(header.accent_color)}>
-            <div className="doc-original-tag">(ต้นฉบับ)</div>
+            {/* a replacement bill (data.reissue) is not an original: it stands for an old-system bill that was lost */}
+            <div className="doc-original-tag">{data.reissue ? '(ออกแทนบิลเดิม)' : '(ต้นฉบับ)'}</div>
 
             <header className="doc-header">
               <div className="doc-header-top">
@@ -158,6 +159,7 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
 
                 <div className="doc-title-block">
                   <h1>{header.title || 'ใบเสร็จรับเงิน/ใบรับประกันสินค้า'}</h1>
+                  {data.reissue && <div className="doc-reissue-stamp">ออกแทนบิลเดิม · ชำระเงินแล้ว</div>}
                   <div className="doc-infobox">
                     <div className="doc-meta-row doc-meta-primary"><span>เลขที่เอกสาร :</span><strong>{receipt_no || '-'}</strong></div>
                     <div className="doc-meta-row"><span>วันที่ :</span><strong>{receipt_date ? formatThaiDate(receipt_date) : '-'}</strong></div>
@@ -242,16 +244,24 @@ export default function ReceiptPrintTemplate({ data, header: headerOverride }) {
               })()}
             </div>
 
+            {data.reissue && <div className="doc-remark-row"><b>อ้างอิงบิลเดิม :</b> {data.original_ref || '-'}</div>}
             <div className="doc-remark-row"><b>หมายเหตุ :</b> {highlightDeposit(remark) || ''}</div>
 
-            <div className="doc-payment-methods">
-              <span className="doc-payment-label">ชำระโดย :</span>
-              {PAYMENT_METHODS.map((method) => (
-                <span className="doc-payment-option" key={method}>
-                  <span className="doc-checkbox" /> {method}
-                </span>
-              ))}
-            </div>
+            {data.reissue ? (
+              <div className="doc-payment-methods">
+                <span className="doc-payment-label">ชำระโดย :</span>
+                <span>ชำระเงินแล้วตามบิลเดิม ไม่ต้องชำระซ้ำ</span>
+              </div>
+            ) : (
+              <div className="doc-payment-methods">
+                <span className="doc-payment-label">ชำระโดย :</span>
+                {PAYMENT_METHODS.map((method) => (
+                  <span className="doc-payment-option" key={method}>
+                    <span className="doc-checkbox" /> {method}
+                  </span>
+                ))}
+              </div>
+            )}
 
             <SignatureBlock sellerName={header.company_name} customerName={customer.customer_name} docDateText={docDateText} signatureDataUrl={data.customer_signature} />
           </div>

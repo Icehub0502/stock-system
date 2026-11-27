@@ -7025,6 +7025,13 @@ a.dash-stat-card.dash-stat-link { text-decoration: none; color: inherit; display
 .job-card-rework-btn { background: #ffedd5; color: #9a3412; border-color: #fdba74; font-weight: 600; }
 .rework-panel-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .rework-cancel { margin-top: 16px; }
+/* replacement bills (ออกบิลแทนบิลเดิม) on the receipts page */
+.reissue-ref-card { border: 1px solid #f59e0b; background: #fffbeb; }
+.receipt-view-tabs { display: flex; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.receipt-view-tabs button { padding: 6px 14px; border: 1px solid #d1d5db; border-radius: 999px; background: #fff; cursor: pointer; font-weight: 600; }
+.receipt-view-tabs button.active { background: #111; border-color: #111; color: #fff; }
+.reissue-note { margin: 0 0 10px; color: #6b7280; font-size: 0.88rem; }
+.status-badge-reissue { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
 /* the customer receipt of a come-back job: amber until it is issued, green after */
 .rework-receipt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 14px; padding: 10px 14px; border: 1px solid #f59e0b; border-radius: 10px; background: #fef3c7; color: #92400e; }
 .rework-receipt.is-issued { border-color: #86efac; background: #f0fdf4; color: #166534; }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import client from "../api/client";
 import ReceiptFormModal from "../components/ReceiptFormModal";
 import ReceiptPrintModal from "../components/ReceiptPrintModal";
+import ReceiptReissueList from "../components/ReceiptReissueList";
 import { buildArchiveGroups, formatDateTh, formatMonthTh, formatYearTh } from "../utils/dateGroups";
 import useRealtimeEvent from "../hooks/useRealtimeEvent";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -26,6 +27,11 @@ export default function ReceiptListPage() {
     setShowFormModal(true);
   }, [location.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editingReceiptId, setEditingReceiptId] = useState(null);
+  // "receipts" or "reissues" (replacement bills for lost old-system bills, which are not sales)
+  const [view, setView] = useState("receipts");
+  const [showReissueForm, setShowReissueForm] = useState(false);
+  const [reissueReloadKey, setReissueReloadKey] = useState(0);
+  const [reissuePrintId, setReissuePrintId] = useState(null);
   const [selectedReceiptForPrint, setSelectedReceiptForPrint] = useState(null);
 
   // ค้นหา/กรองวันที่ทำที่ backend ตรงๆ (ดู GET /receipts) แทนกรองแค่ 200 แถวล่าสุด
@@ -152,6 +158,7 @@ export default function ReceiptListPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {view === "receipts" && (
           <input
             type="date"
             className="search-input"
@@ -159,7 +166,8 @@ export default function ReceiptListPage() {
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value)}
           />
-          {dateFilter && (
+          )}
+          {view === "receipts" && dateFilter && (
             <button type="button" className="btn btn-secondary" onClick={() => setDateFilter("")}>
               ล้างวันที่
             </button>
@@ -169,9 +177,33 @@ export default function ReceiptListPage() {
               + สร้างบิลใหม่
             </button>
           )}
+          {mayEdit && (
+            <button type="button" className="btn btn-secondary" onClick={() => setShowReissueForm(true)}>
+              + ออกบิลแทนบิลเดิม
+            </button>
+          )}
         </div>
       </div>
 
+      <div className="receipt-view-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={view === "receipts"} className={view === "receipts" ? "active" : ""} onClick={() => setView("receipts")}>
+          ใบเสร็จ
+        </button>
+        <button type="button" role="tab" aria-selected={view === "reissues"} className={view === "reissues" ? "active" : ""} onClick={() => setView("reissues")}>
+          บิลออกแทนบิลเดิม
+        </button>
+      </div>
+
+      {view === "reissues" ? (
+        <ReceiptReissueList
+          search={search}
+          reloadKey={reissueReloadKey}
+          canDelete={canDelete}
+          printId={reissuePrintId}
+          onPrintDone={() => setReissuePrintId(null)}
+        />
+      ) : (
+      <>
       {error && <div className="error-message">{error}</div>}
 
       {loading ? (
@@ -283,6 +315,21 @@ export default function ReceiptListPage() {
             </tbody>
           </table>
         </div>
+      )}
+      </>
+      )}
+
+      {showReissueForm && (
+        <ReceiptFormModal
+          reissue
+          onClose={() => setShowReissueForm(false)}
+          onSuccess={(created) => {
+            setShowReissueForm(false);
+            setView("reissues");
+            setReissueReloadKey((k) => k + 1);
+            if (created?.reissue_id) setReissuePrintId(created.reissue_id);
+          }}
+        />
       )}
 
       {showFormModal && (

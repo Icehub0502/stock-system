@@ -563,46 +563,22 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
-  const { customer_id, newCustomer, vehicle_id, receipt_date, mileage, remark, payment_method, technician_name, items, newVehicle } = req.body;
-  const toNumber = (value) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : null;
-  };
-
-  let selectedCustomerId = customer_id ? toNumber(customer_id) : null;
-  let selectedVehicleId = vehicle_id ? toNumber(vehicle_id) : null;
-
-  const formatValidation = (errs) => ({ success: false, errors: errs.map(([field, msg]) => ({ field, message: msg })) });
-
-  if ((!selectedCustomerId && (!newCustomer || !newCustomer.customer_name)) || !receipt_date || !items || !Array.isArray(items) || items.length === 0) {
-    return res.status(400).json(formatValidation([['general', 'กรุณากรอกข้อมูลบิลให้ครบถ้วน']]));
-  }
-
+// The items of a receipt form, checked and cleaned (shared with the replacement bill, receiptReissues.routes.js).
+// Returns { items } or { errors: [[field, message]] }. A price may be negative (a discount line), zero or blank (a
+// set-expanded component already covered by the set's combined price): only a missing name/service or a quantity that
+// is not a positive number is refused. A blank price becomes 0.
+function normalizeReceiptItems(items) {
+  if (!Array.isArray(items) || items.length === 0) return { errors: [['general', 'กรุณากรอกข้อมูลบิลให้ครบถ้วน']] };
   const invalidItems = findInvalidItems(items);
   if (invalidItems.length > 0) {
-    return res.status(400).json(formatValidation([['items', `จำนวนของรายการ "${invalidItems[0].product_name_snapshot || '-'}" ไม่ถูกต้อง กรุณาตรวจสอบ`]]));
+    return { errors: [['items', `จำนวนของรายการ "${invalidItems[0].product_name_snapshot || '-'}" ไม่ถูกต้อง กรุณาตรวจสอบ`]] };
   }
-
-  const validItems = Array.isArray(items)
-    ? items.filter((item) => {
-        const productName = item.product_name_snapshot?.toString().trim();
-        const hasName = Boolean(productName);
-        const hasService = Boolean(item.service_item_id);
-        const qty = Number(item.qty || 0);
-        // price can be negative (a discount line), zero, or blank (a
-        // set-expanded component already covered by the set's combined
-        // price) — only a missing name/service or a non-positive qty is
-        // invalid. A blank price is coerced to 0 below, not dropped.
-        return (hasName || hasService) && qty > 0;
-      })
-    : [];
-
-  if (validItems.length === 0) {
-    return res.status(400).json(formatValidation([['items', 'กรุณาเพิ่มรายการสินค้า/บริการอย่างน้อยหนึ่งรายการ']]));
-  }
-
-  const normalizedItems = validItems.map((item) => ({
+  const validItems = items.filter((item) => {
+    const hasName = Boolean(item.product_name_snapshot?.toString().trim());
+    return (hasName || Boolean(item.service_item_id)) && Number(item.qty || 0) > 0;
+  });
+  if (validItems.length === 0) return { errors: [['items', 'กรุณาเพิ่มรายการสินค้า/บริการอย่างน้อยหนึ่งรายการ']] };
+  const normalized = validItems.map((item) => ({
     service_item_id: item.service_item_id || null,
     product_name_snapshot: item.product_name_snapshot ? item.product_name_snapshot.toString().trim() : null,
     qty: Number(item.qty || 0),
@@ -612,69 +588,95 @@ router.post('/', async (req, res) => {
     warranty_month: Number(item.warranty_month || 0),
     warranty_km: Number(item.warranty_km || 0),
   }));
-
-  if (normalizedItems.some((item) => !item.product_name_snapshot || item.qty <= 0)) {
-    return res.status(400).json(formatValidation([['items', 'กรุณากรอกข้อมูลรายการสินค้า/บริการให้ครบถ้วน']]));
+  if (normalized.some((item) => !item.product_name_snapshot || item.qty <= 0)) {
+    return { errors: [['items', 'กรุณากรอกข้อมูลรายการสินค้า/บริการให้ครบถ้วน']] };
   }
+  return { items: normalized };
+}
+
+const formatValidation = (errs) => ({ success: false, errors: errs.map(([field, msg]) => ({ field, message: msg })) });
+
+// The customer and the car of a receipt form, inside the caller's transaction: the ones picked (checked to be this
+// shop's, the car this customer's), or new ones created from newCustomer / newVehicle (a new customer whose phone is
+// already known is the existing one). Also checks the items' catalog entries belong to this shop.
+// Returns { customerId, vehicleId } or { status, body } to answer with (the caller rolls back).
+async function resolveReceiptParties(conn, shopId, { customer_id, newCustomer, vehicle_id, newVehicle, mileage, items }) {
+  const toNumber = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+  let customerId = customer_id ? toNumber(customer_id) : null;
+  let vehicleId = vehicle_id ? toNumber(vehicle_id) : null;
+
+  if (!(await ownsAll(conn, 'service_items', items.map((i) => i.service_item_id), shopId))) {
+    return { status: 400, body: formatValidation([['items', 'พบรายการสินค้า/บริการที่ไม่อยู่ในร้านนี้']]) };
+  }
+
+  if (!customerId) {
+    const { customer_name, phone } = newCustomer;
+    const normalizedNewPhone = normalizePhone(phone);
+    // เช็คเบอร์ซ้ำก่อนสร้างลูกค้าใหม่ (เหมือนที่บอทไลน์ทำ) — กันสร้างลูกค้าซ้ำซ้อน
+    // ถ้าเบอร์นี้เคยมีอยู่แล้วในระบบ (เช่น เคยสร้างผ่านไลน์มาก่อน) ใช้คนเดิมแทน
+    const [existingByPhone] = normalizedNewPhone
+      ? await conn.execute('SELECT id FROM customers WHERE shop_id = ? AND phone = ? LIMIT 1', [shopId, normalizedNewPhone])
+      : [[]];
+    if (existingByPhone.length > 0) {
+      customerId = existingByPhone[0].id;
+    } else {
+      const customerCode = await generateCustomerCode(conn, shopId);
+      const [customerResult] = await conn.execute(
+        'INSERT INTO customers (shop_id, customer_code, customer_name, phone) VALUES (?, ?, ?, ?)',
+        [shopId, customerCode, customer_name, normalizedNewPhone]
+      );
+      customerId = customerResult.insertId;
+    }
+  } else {
+    const [customerRows] = await conn.execute('SELECT id FROM customers WHERE id = ? AND shop_id = ?', [customerId, shopId]);
+    if (customerRows.length === 0) return { status: 400, body: formatValidation([['customer_id', 'ไม่พบลูกค้าที่เลือก']]) };
+  }
+
+  if (!vehicleId) {
+    if (!newVehicle || !newVehicle.brand || !newVehicle.model) {
+      return { status: 400, body: { error: 'กรุณาเลือกหรือกรอกข้อมูลรถ' } };
+    }
+    const [vehicleResult] = await conn.execute(
+      `INSERT INTO vehicles (shop_id, customer_id, brand, model, color, license_plate, mileage)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [shopId, customerId, newVehicle.brand, newVehicle.model, newVehicle.color || null, newVehicle.license_plate || null, Number(mileage) || 0]
+    );
+    vehicleId = vehicleResult.insertId;
+  } else {
+    const [vehicleRows] = await conn.execute(
+      'SELECT id FROM vehicles WHERE id = ? AND customer_id = ? AND shop_id = ?',
+      [vehicleId, customerId, shopId]
+    );
+    if (vehicleRows.length === 0) return { status: 400, body: formatValidation([['vehicle_id', 'ไม่พบรถที่เลือกสำหรับลูกค้านี้']]) };
+  }
+  return { customerId, vehicleId };
+}
+
+router.post('/', async (req, res) => {
+  const { customer_id, newCustomer, vehicle_id, receipt_date, mileage, remark, payment_method, technician_name, items, newVehicle } = req.body;
+
+  if ((!customer_id && (!newCustomer || !newCustomer.customer_name)) || !receipt_date) {
+    return res.status(400).json(formatValidation([['general', 'กรุณากรอกข้อมูลบิลให้ครบถ้วน']]));
+  }
+  const checked = normalizeReceiptItems(items);
+  if (checked.errors) return res.status(400).json(formatValidation(checked.errors));
+  const normalizedItems = checked.items;
 
   let conn;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
-    if (!(await ownsAll(conn, 'service_items', normalizedItems.map((i) => i.service_item_id), req.shopId))) {
+    const parties = await resolveReceiptParties(conn, req.shopId, { customer_id, newCustomer, vehicle_id, newVehicle, mileage, items: normalizedItems });
+    if (parties.status) {
       await conn.rollback();
-      return res.status(400).json(formatValidation([['items', 'พบรายการสินค้า/บริการที่ไม่อยู่ในร้านนี้']]));
+      return res.status(parties.status).json(parties.body);
     }
-
-    if (!selectedCustomerId) {
-      const { customer_name, phone } = newCustomer;
-      const normalizedNewPhone = normalizePhone(phone);
-      // เช็คเบอร์ซ้ำก่อนสร้างลูกค้าใหม่ (เหมือนที่บอทไลน์ทำ) — กันสร้างลูกค้าซ้ำซ้อน
-      // ถ้าเบอร์นี้เคยมีอยู่แล้วในระบบ (เช่น เคยสร้างผ่านไลน์มาก่อน) ใช้คนเดิมแทน
-      const [existingByPhone] = normalizedNewPhone
-        ? await conn.execute('SELECT id FROM customers WHERE shop_id = ? AND phone = ? LIMIT 1', [req.shopId, normalizedNewPhone])
-        : [[]];
-      if (existingByPhone.length > 0) {
-        selectedCustomerId = existingByPhone[0].id;
-      } else {
-        const customerCode = await generateCustomerCode(conn, req.shopId);
-        const [customerResult] = await conn.execute(
-          `INSERT INTO customers (shop_id, customer_code, customer_name, phone) VALUES (?, ?, ?, ?)`,
-          [req.shopId, customerCode, customer_name, normalizedNewPhone]
-        );
-        selectedCustomerId = customerResult.insertId;
-      }
-    } else {
-      const [customerRows] = await conn.execute('SELECT id FROM customers WHERE id = ? AND shop_id = ?', [selectedCustomerId, req.shopId]);
-      if (customerRows.length === 0) {
-        await conn.rollback();
-        return res.status(400).json(formatValidation([['customer_id', 'ไม่พบลูกค้าที่เลือก']]));
-      }
-    }
-
-    if (!selectedVehicleId) {
-      if (!newVehicle || !newVehicle.brand || !newVehicle.model) {
-        await conn.rollback();
-        return res.status(400).json({ error: 'กรุณาเลือกหรือกรอกข้อมูลรถ' });
-      }
-      const [vehicleResult] = await conn.execute(
-        `INSERT INTO vehicles (shop_id, customer_id, brand, model, color, license_plate, mileage)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [req.shopId, selectedCustomerId, newVehicle.brand, newVehicle.model, newVehicle.color || null, newVehicle.license_plate || null, Number(mileage) || 0]
-      );
-      selectedVehicleId = vehicleResult.insertId;
-    }
-    else {
-      const [vehicleRows] = await conn.execute(
-        'SELECT id FROM vehicles WHERE id = ? AND customer_id = ? AND shop_id = ?',
-        [selectedVehicleId, selectedCustomerId, req.shopId]
-      );
-      if (vehicleRows.length === 0) {
-        await conn.rollback();
-        return res.status(400).json(formatValidation([['vehicle_id', 'ไม่พบรถที่เลือกสำหรับลูกค้านี้']]));
-      }
-    }
+    const selectedCustomerId = parties.customerId;
+    const selectedVehicleId = parties.vehicleId;
 
     const receipt_no = await generateReceiptNo(conn, req.shopId);
     const car_sequence_no = await generateCarSequenceNo(conn, req.shopId);
@@ -731,8 +733,6 @@ router.put('/:id', requireManager, async (req, res) => {
 
   let selectedCustomerId = customer_id ? toNumber(customer_id) : null;
   let selectedVehicleId = vehicle_id ? toNumber(vehicle_id) : null;
-
-  const formatValidation = (errs) => ({ success: false, errors: errs.map(([field, msg]) => ({ field, message: msg })) });
 
   if (!receiptId) {
     return res.status(400).json(formatValidation([['general', 'รหัสใบเสร็จไม่ถูกต้อง']]));
@@ -950,3 +950,7 @@ router.delete('/:id', requireManager, async (req, res) => {
 
 module.exports = router;
 module.exports.loadMethodBreakdown = loadMethodBreakdown; // owner overview sums it over several shops
+// the replacement bill (receiptReissues.routes.js) checks its items and finds its customer and car the same way
+module.exports.normalizeReceiptItems = normalizeReceiptItems;
+module.exports.resolveReceiptParties = resolveReceiptParties;
+module.exports.formatValidation = formatValidation;

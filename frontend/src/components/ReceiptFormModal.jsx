@@ -10,8 +10,12 @@ import FormModalShell from "./FormModalShell";
 import { todayStr, formatMoney } from "../utils/format";
 import { RACK_KEYWORDS, BALL_JOINT_KEYWORDS, ALL_WARRANTY_KEYWORDS, applyWarrantyToItems, findMatchingWarrantyId, fillChosenWarranties } from "../utils/warrantyKeywords";
 
-export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
+// reissue: a replacement bill for an old-system bill that was lost (POST /receipt-reissues). The work was paid
+// before, so it has no payment and never counts as a sale; it is dated today and says which old bill it replaces.
+// onSuccess gets the server's answer, so the page can open the new bill to print.
+export default function ReceiptFormModal({ onClose, onSuccess, receiptId, reissue = false }) {
   const [receiptNo, setReceiptNo] = useState('');
+  const [originalRef, setOriginalRef] = useState('');
   const [receiptDate, setReceiptDate] = useState(todayStr());
   const [pic, setPic] = useState('');
   const [customerQuery, setCustomerQuery] = useState('');
@@ -202,6 +206,11 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
 
   const fetchReceiptNo = async () => {
     try {
+      if (reissue) {
+        const response = await client.get('/receipt-reissues/next-no');
+        setReceiptNo(response.data.reissue_no || '');
+        return;
+      }
       const response = await client.get('/receipts/next-no');
       setReceiptNo(response.data.receipt_no || '');
     } catch (err) {
@@ -563,6 +572,8 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
     remark,
     total_amount: calculateTotal(),
     discount: 0,
+    reissue,
+    original_ref: originalRef,
   };
 
   const showToast = (type, message) => {
@@ -578,6 +589,12 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
 
     if (customerMode === 'existing' && !customer?.id) {
       setError('กรุณาเลือกลูกค้าก่อน');
+      return;
+    }
+
+    if (reissue && !originalRef.trim()) {
+      setError('กรุณาระบุว่าออกแทนบิลไหน');
+      setFieldErrors((prev) => ({ ...prev, original_ref: 'เช่น ระบบเก่า ทำเมื่อเดือนไหน งานอะไร' }));
       return;
     }
 
@@ -651,6 +668,12 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
         } : null,
       };
 
+      if (reissue) {
+        const res = await client.post('/receipt-reissues', { ...payload, original_ref: originalRef.trim() });
+        showToast('success', 'ออกบิลแทนสำเร็จ');
+        onSuccess(res.data);
+        return;
+      }
       if (receiptId) {
         await client.put(`/receipts/${receiptId}`, payload);
         showToast('success', 'แก้ไขบิลสำเร็จ');
@@ -678,8 +701,10 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
 
   return (
     <FormModalShell
-      title={receiptId ? 'แก้ไขใบเสร็จรับเงิน / ใบรับประกัน' : 'สร้างใบเสร็จรับเงิน / ใบรับประกัน'}
-      subtitle="กรอกข้อมูลลูกค้า รถ และรายการสินค้า/บริการอย่างรวดเร็ว"
+      title={reissue ? 'ออกบิลแทนบิลเดิม (ไม่เข้ายอดขาย)' : receiptId ? 'แก้ไขใบเสร็จรับเงิน / ใบรับประกัน' : 'สร้างใบเสร็จรับเงิน / ใบรับประกัน'}
+      subtitle={reissue
+        ? 'สำหรับลูกค้าที่บิลจากระบบเก่าหาย ใส่ราคาจริงที่ลูกค้าจ่ายไปแล้ว บิลนี้ลงวันที่วันนี้ และไม่นับเป็นยอดขาย'
+        : 'กรอกข้อมูลลูกค้า รถ และรายการสินค้า/บริการอย่างรวดเร็ว'}
       onClose={onClose}
       error={error}
       toast={toast}
@@ -695,7 +720,27 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
                 pic={pic}
                 onDateChange={setReceiptDate}
                 onPicChange={setPic}
+                dateLocked={reissue}
               />
+
+              {reissue && (
+                <div className="info-card reissue-ref-card">
+                  <div className="info-card-title">ออกแทนบิลไหน</div>
+                  <div className="form-group">
+                    <label htmlFor="reissue-original-ref">อ้างอิงบิลเดิม (จำเป็น)</label>
+                    <input
+                      id="reissue-original-ref"
+                      type="text"
+                      maxLength={255}
+                      value={originalRef}
+                      onChange={(e) => setOriginalRef(e.target.value)}
+                      placeholder="เช่น ระบบเก่า ทำเมื่อ ก.ย. 68 เปลี่ยนแร็คบิว"
+                    />
+                    {fieldErrors.original_ref && <div className="field-error">{fieldErrors.original_ref}</div>}
+                  </div>
+                  <p className="vh-muted">บิลนี้พิมพ์ว่า &quot;ออกแทนบิลเดิม · ชำระเงินแล้ว&quot; ไม่ขึ้นในสรุปยอดและไม่นับเป็นยอดขาย ประกันพิมพ์ในบิลได้ แต่ไม่เข้าทะเบียนประกัน</p>
+                </div>
+              )}
 
               <div className="receipt-section-grid">
                 <CustomerSection
@@ -808,7 +853,7 @@ export default function ReceiptFormModal({ onClose, onSuccess, receiptId }) {
 
               <div className="modal-footer no-print">
                 <button type="submit" className="btn btn-primary" disabled={loading}>
-                  {loading ? 'กำลังบันทึก...' : 'บันทึกบิล'}
+                  {loading ? 'กำลังบันทึก...' : reissue ? 'ออกบิลแทน' : 'บันทึกบิล'}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={requestClose}>
                   ยกเลิก
