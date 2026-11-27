@@ -4,7 +4,7 @@ import TechnicianMultiSelect from "./TechnicianMultiSelect";
 import PaymentBreakdown from "./PaymentBreakdown";
 import PaymentSplitEditor, { initialSelection, selectionToPayload, formatMoney } from "./PaymentSplitEditor";
 import useRealtimeEvent from "../hooks/useRealtimeEvent";
-import { paymentMethodClass, summarizeByMethod } from "../utils/paymentMethods";
+import { NO_CHARGE_METHOD, paymentMethodClass, summarizeByMethod } from "../utils/paymentMethods";
 
 function formatDateTh(dateStr) {
   const d = new Date(dateStr);
@@ -420,8 +420,12 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                   <tbody>
                     {receipts.map((r, idx) => {
                       const chips = paymentChips(r);
+                      // the customer receipt of a claim case is a yellow row; a free one has no payment or amount to edit
+                      // here (changing it would turn a free claim into money taken), only on the receipt itself
+                      const freeClaim = Boolean(r.claim_no) && r.payment_method === NO_CHARGE_METHOD;
+                      const rowClass = [selectedIds.has(r.id) && 'is-selected-row', r.claim_no && 'ds-claim-row'].filter(Boolean).join(' ');
                       return (
-                        <tr key={r.id} className={selectedIds.has(r.id) ? 'is-selected-row' : ''}>
+                        <tr key={r.id} className={rowClass}>
                           <td className="daily-summary-checkbox-cell ds-col-check">
                             <input type="checkbox" checked={selectedIds.has(r.id)} onChange={() => toggleSelected(r.id)} />
                           </td>
@@ -429,6 +433,7 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                           <td data-label="บิล">
                             <div className="ds-main">{r.receipt_no}</div>
                             <div className="ds-subtext">คันที่ {r.car_sequence_no ?? '-'}</div>
+                            {r.claim_no && <div className="ds-claim-tag">เคลม {r.claim_no}</div>}
                           </td>
                           <td data-label="ลูกค้า">
                             <div className="ds-main">{r.customer_name}</div>
@@ -442,25 +447,29 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                             <div className="ds-detail-text">{r.item_summary || '-'}</div>
                           </td>
                           <td className="ds-col-pay" data-label="ช่องทางชำระ">
-                            <button
-                              type="button"
-                              className="ds-pay-btn"
-                              onClick={() => openPaymentEditor(r)}
-                              disabled={savingId === r.id}
-                              title="แก้ไขช่องทางชำระ"
-                            >
-                              {chips.length === 0 ? (
-                                <span className="ds-pay-empty">+ เลือกช่องทาง</span>
-                              ) : (
-                                chips.map((c) => (
-                                  <span key={c.key} className={`ds-pay-chip ${paymentMethodClass(c.label)}`}>
-                                    {c.label}
-                                    {c.amount != null && <em>฿{formatMoney(c.amount)}</em>}
-                                  </span>
-                                ))
-                              )}
-                              <span className="ds-edit-hint" aria-hidden="true">✎</span>
-                            </button>
+                            {freeClaim ? (
+                              <span className={`ds-pay-chip ${paymentMethodClass(NO_CHARGE_METHOD)}`}>{NO_CHARGE_METHOD}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ds-pay-btn"
+                                onClick={() => openPaymentEditor(r)}
+                                disabled={savingId === r.id}
+                                title="แก้ไขช่องทางชำระ"
+                              >
+                                {chips.length === 0 ? (
+                                  <span className="ds-pay-empty">+ เลือกช่องทาง</span>
+                                ) : (
+                                  chips.map((c) => (
+                                    <span key={c.key} className={`ds-pay-chip ${paymentMethodClass(c.label)}`}>
+                                      {c.label}
+                                      {c.amount != null && <em>฿{formatMoney(c.amount)}</em>}
+                                    </span>
+                                  ))
+                                )}
+                                <span className="ds-edit-hint" aria-hidden="true">✎</span>
+                              </button>
+                            )}
                           </td>
                           <td className="ds-col-amount" data-label="จำนวนเงิน">
                             <div className="daily-summary-amount-edit">
@@ -471,7 +480,8 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                                 min="0"
                                 className="daily-summary-amount-input"
                                 value={r.total_amount}
-                                disabled={savingId === r.id}
+                                disabled={savingId === r.id || freeClaim}
+                                title={freeClaim ? 'เคลมไม่คิดเงิน แก้ยอดที่ตัวใบเสร็จ' : undefined}
                                 onChange={(e) => handleAmountChange(r.id, e.target.value)}
                                 onBlur={(e) => handleAmountBlur(r.id, e.target.value)}
                               />

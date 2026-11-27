@@ -11,6 +11,10 @@ export const PAYMENT_METHOD_CLASS = {
 
 export const UNSPECIFIED_METHOD = 'ไม่ระบุ';
 
+// What the receipt of a free claim case records instead of a payment method — the same as NO_CHARGE_METHOD in
+// backend/src/utils/paymentMethods.js
+export const NO_CHARGE_METHOD = 'ไม่คิดเงิน';
+
 const EXTRA_CLASSES = ['pay-chip-p0', 'pay-chip-p1', 'pay-chip-p2', 'pay-chip-p3', 'pay-chip-p4', 'pay-chip-p5'];
 
 // A chip colour for any method: the fixed colours above, and for a bank a branch added (กสิกร, ไทยพาณิชย์…) one picked

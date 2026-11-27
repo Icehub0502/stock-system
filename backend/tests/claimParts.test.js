@@ -17,6 +17,8 @@ describe('/api/claims — what a case takes out of stock and what the customer p
   const suffix = Date.now().toString(36).toUpperCase();
   const claimIds = [];
   const receiptIds = [];
+  const jobIds = [];
+  let warrantyNo = null;
 
   const as = (token, req) => req.set('Authorization', `Bearer ${token}`);
   const parts = (id) => as(officeToken, request(app).get(`/api/claims/${id}/parts`));
@@ -59,6 +61,8 @@ describe('/api/claims — what a case takes out of stock and what the customer p
       await pool.query('DELETE FROM receipt_items WHERE receipt_id IN (?)', [receiptIds]);
       await pool.query('DELETE FROM receipts WHERE id IN (?)', [receiptIds]);
     }
+    if (warrantyNo) await pool.query('DELETE FROM warranty_numbers WHERE shop_id = 1 AND warranty_no = ?', [warrantyNo]);
+    if (jobIds.length) await pool.query('DELETE FROM jobs WHERE id IN (?)', [jobIds]);
     if (claimIds.length) await pool.query('DELETE FROM claims WHERE id IN (?)', [claimIds]);
     await pool.query('DELETE FROM vehicles WHERE id = ?', [vehicleId]);
     await pool.query('DELETE FROM customers WHERE id = ?', [customerId]);
@@ -129,8 +133,12 @@ describe('/api/claims — what a case takes out of stock and what the customer p
     expect(Number(receipt.total_amount)).toBe(300);
     expect(receipt.payment_method).toBe('เงินสด');
     expect(receipt.remark).toMatch(/^ค่าอะไหล่เคลม /);
-    expect(receipt.items).toHaveLength(1);
-    expect(receipt.items[0].product_name_snapshot).toBe('ค่าอะไหล่');
+    // every part of the case is on the customer's receipt, the free one at 0
+    expect(receipt.items).toHaveLength(2);
+    expect(receipt.items[0]).toMatchObject({ product_name_snapshot: 'ค่าอะไหล่' });
+    expect(Number(receipt.items[0].amount)).toBe(300);
+    expect(receipt.items[1].product_name_snapshot).toBe('เปลี่ยนให้ฟรี (เคลม ไม่คิดเงิน)');
+    expect(Number(receipt.items[1].amount)).toBe(0);
     // a receipt without one makes the next server start fail (see db/init.js)
     expect(Number(receipt.car_sequence_no)).toBeGreaterThan(0);
 
@@ -141,10 +149,96 @@ describe('/api/claims — what a case takes out of stock and what the customer p
     expect((await parts(id)).body.data.receipt).toMatchObject({ id: res.body.receipt_id, payment_method: 'เงินสด' });
   });
 
-  test('a case with nothing to charge has no receipt; a deleted receipt can be issued again', async () => {
-    const free = await makeClaim([{ product_name: 'ฟรี', quantity: 1, unit_price: 0 }]);
-    expect((await charge(free, { payment_method: 'เงินสด' })).status).toBe(400);
+  test('a case where everything is free gets a receipt for 0, marked as a claim on the day list', async () => {
+    const empty = await makeClaim([]);
+    expect((await charge(empty, {})).status).toBe(400);
 
+    const free = await makeClaim([{ product_name: 'ลูกหมากคันชักนอก L+R', quantity: 2, unit_price: 0 }]);
+    // no payment method is needed, and one sent is not used
+    const res = await charge(free, { payment_method: 'เงินสด' });
+    expect(res.status).toBe(201);
+    expect(res.body.total_amount).toBe(0);
+    receiptIds.push(res.body.receipt_id);
+    const receipt = (await as(officeToken, request(app).get(`/api/receipts/${res.body.receipt_id}`))).body.data;
+    expect(Number(receipt.total_amount)).toBe(0);
+    expect(receipt.payment_method).toBe('ไม่คิดเงิน');
+    expect(receipt.remark).toMatch(/^เคลม CLM-.* ไม่คิดเงิน$/);
+    expect(receipt.items).toHaveLength(1);
+    expect(receipt.items[0]).toMatchObject({ product_name_snapshot: 'ลูกหมากคันชักนอก L+R (เคลม ไม่คิดเงิน)', qty: 2 });
+
+    const [[{ d }]] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS d");
+    const day = (await as(officeToken, request(app).get('/api/receipts/by-date').query({ date: d }))).body.data;
+    const [[kase]] = await pool.query('SELECT claim_no FROM claims WHERE id = ?', [free]);
+    expect(day.find((r) => r.id === res.body.receipt_id).claim_no).toBe(kase.claim_no);
+    // a bill that is not a case's receipt is not a claim
+    const [caseReceipts] = await pool.query('SELECT charge_receipt_id AS id FROM claims WHERE charge_receipt_id IS NOT NULL');
+    const caseIds = new Set(caseReceipts.map((r) => Number(r.id)));
+    expect(day.filter((r) => !caseIds.has(Number(r.id))).every((r) => r.claim_no === null)).toBe(true);
+    expect((await charge(free, {})).status).toBe(409);
+  });
+
+  test('"ไม่คิดเงิน" is kept for free claim receipts and cannot be a shop payment method', () => {
+    const { validatePaymentMethods } = require('../src/utils/paymentMethods');
+    expect(validatePaymentMethods(['เงินสด', 'ไม่คิดเงิน']).error).toMatch(/ไม่คิดเงิน/);
+    expect(validatePaymentMethods(['เงินสด']).methods).toEqual(['เงินสด']);
+  });
+
+  test('the warranty picked on a case is saved with its parts and printed on the receipt', async () => {
+    const id = await makeClaim([
+      { product_name: 'ส่วนต่างเปลี่ยนแร็ค OEM', quantity: 1, unit_price: 1500, warranty_name: 'แร็ค 1 ปี', warranty_year: 1, warranty_month: 0, warranty_km: 20000 },
+      { product_name: 'ลูกหมากคันชักนอก L+R', quantity: 2, unit_price: 0 },
+      // no name means no warranty, whatever numbers come with it; nonsense numbers and prices are dropped
+      { product_name: 'อื่น', quantity: 1, unit_price: 0, warranty_name: '  ', warranty_year: 5 },
+      { product_name: 'อื่น 2', quantity: 1, unit_price: -50, warranty_name: 'ประกัน', warranty_year: 'abc', warranty_km: -1 },
+    ]);
+    const saved = (await as(officeToken, request(app).get(`/api/claims/${id}`))).body.data.items;
+    expect(saved[0]).toMatchObject({ warranty_name: 'แร็ค 1 ปี', warranty_year: 1, warranty_km: 20000 });
+    expect(saved[1]).toMatchObject({ warranty_name: null, warranty_year: 0 });
+    expect(saved[2]).toMatchObject({ warranty_name: null, warranty_year: 0 });
+    expect(saved[3]).toMatchObject({ warranty_name: 'ประกัน', warranty_year: 0, warranty_km: 0 });
+    expect(Number(saved[3].unit_price)).toBe(0);
+
+    // editing the case keeps the warranty that is sent again
+    const edit = await as(officeToken, request(app).put(`/api/claims/${id}`)).send({
+      customer_id: customerId, vehicle_id: vehicleId, symptom: 'ทดสอบ', items: saved.slice(0, 2),
+    });
+    expect(edit.status).toBe(200);
+
+    const res = await charge(id, { payment_method: 'เงินสด' });
+    expect(res.status).toBe(201);
+    expect(res.body.total_amount).toBe(1500);
+    receiptIds.push(res.body.receipt_id);
+    const receipt = (await as(officeToken, request(app).get(`/api/receipts/${res.body.receipt_id}`))).body.data;
+    expect(receipt.items).toHaveLength(2);
+    expect(receipt.items[0]).toMatchObject({ product_name_snapshot: 'ส่วนต่างเปลี่ยนแร็ค OEM', warranty_name: 'แร็ค 1 ปี', warranty_year: 1, warranty_km: 20000 });
+    expect(receipt.items[1]).toMatchObject({ warranty_name: null });
+  });
+
+  test('a rack replaced on a come-back job can take a warranty number, and it shows on the case receipt', async () => {
+    const id = await makeClaim([{ product_name: 'แร็ค OEM', quantity: 1, unit_price: 1500 }]);
+    const [j] = await pool.query(
+      `INSERT INTO jobs (shop_id, job_no, queue_no, job_date, customer_id, vehicle_id, status, claim_id)
+       VALUES (1, ?, 1, CURDATE(), ?, ?, 'repairing', ?)`,
+      [`CPJ-${suffix}`, customerId, vehicleId, id]
+    );
+    jobIds.push(j.insertId);
+    const of = (query) => as(officeToken, request(app).get('/api/warranty-register/of')).query(query);
+    // the job has no quotation: the rack is known from the case's parts
+    expect((await of({ job_id: j.insertId })).body.data.has_rack).toBe(true);
+
+    const [[used]] = await pool.query('SELECT COALESCE(MAX(warranty_no), 0) AS m FROM warranty_numbers WHERE shop_id = 1');
+    warrantyNo = Number(used.m) + 5000;
+    await pool.query('INSERT INTO warranty_numbers (shop_id, warranty_no, job_id, created_by) VALUES (1, ?, ?, ?)', [warrantyNo, j.insertId, 'test']);
+
+    const res = await charge(id, { payment_method: 'เงินสด' });
+    receiptIds.push(res.body.receipt_id);
+    const receipt = (await as(officeToken, request(app).get(`/api/receipts/${res.body.receipt_id}`))).body.data;
+    expect(receipt.warranty_label).toMatch(new RegExp(`${warrantyNo}$`));
+    // the receipt finds the same number through the job, so it is not given a second one
+    expect((await of({ receipt_id: res.body.receipt_id })).body.data.warranty_no).toBe(warrantyNo);
+  });
+
+  test('a deleted receipt can be issued again', async () => {
     const id = await makeClaim([{ product_name: 'ค่าอะไหล่', quantity: 1, unit_price: 100 }]);
     const first = await charge(id, { payment_method: 'คลิก' });
     await pool.query('DELETE FROM receipt_items WHERE receipt_id = ?', [first.body.receipt_id]);

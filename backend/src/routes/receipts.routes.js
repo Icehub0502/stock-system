@@ -253,7 +253,10 @@ router.get('/by-date', async (req, res) => {
               c.customer_name, c.customer_code,
               v.brand, v.model, v.license_plate,
               (SELECT GROUP_CONCAT(ri.product_name_snapshot SEPARATOR ', ')
-                 FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_summary
+                 FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_summary,
+              -- the claim case this is the customer's receipt of (the daily summary shows those rows in yellow)
+              (SELECT cl.claim_no FROM claims cl
+                 WHERE cl.charge_receipt_id = r.id AND cl.shop_id = r.shop_id LIMIT 1) AS claim_no
        FROM receipts r
        JOIN customers c ON r.customer_id = c.id
        LEFT JOIN vehicles v ON r.vehicle_id = v.id

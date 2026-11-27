@@ -75,6 +75,16 @@ async function migrateClaimCases(conn) {
     await conn.query('ALTER TABLE stock_item_movements ADD INDEX idx_sim_claim (claim_id)');
   }
   await addColumn(conn, 'claims', 'charge_receipt_id', 'BIGINT UNSIGNED DEFAULT NULL');
+  // the daily bill list marks a claim's receipt (yellow row) by looking it up here
+  if (!(await indexExists(conn, 'claims', 'idx_claim_charge_receipt'))) {
+    await conn.query('ALTER TABLE claims ADD INDEX idx_claim_charge_receipt (charge_receipt_id)');
+  }
+  // The warranty a part of a case carries, copied to the receipt the customer gets (same columns as receipt_items), so
+  // a part sold or replaced on a case is printed and tracked like one on an ordinary bill.
+  await addColumn(conn, 'claim_items', 'warranty_name', 'VARCHAR(255) DEFAULT NULL');
+  await addColumn(conn, 'claim_items', 'warranty_year', 'INT DEFAULT 0');
+  await addColumn(conn, 'claim_items', 'warranty_month', 'INT DEFAULT 0');
+  await addColumn(conn, 'claim_items', 'warranty_km', 'INT DEFAULT 0');
 
   await conn.query(`
     CREATE TABLE IF NOT EXISTS claim_follow_ups (

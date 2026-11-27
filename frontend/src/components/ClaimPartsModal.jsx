@@ -8,7 +8,8 @@ import { ScanPositionChip as PositionChip } from './PositionChip';
 import ReceiptPrintModal from './ReceiptPrintModal';
 
 // The parts and money of a claim case: take what was used out of stock (many parts on a case were never in stock, so
-// each is picked by hand), and turn what the customer pays into an ordinary receipt, which puts it in the daily sales.
+// each is picked by hand), and give the customer a receipt, an ordinary one that puts what they pay in the daily sales.
+// It lists every part of the case, the free ones at 0; a case where everything is free gets a receipt for 0.
 export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
   const { user } = useAuth();
   const mayCharge = canChange(user, 'office');
@@ -87,12 +88,18 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
   };
 
   const issueReceipt = async () => {
-    if (!window.confirm(`ออกใบเสร็จค่าอะไหล่ ฿${formatMoney(data.charge_total)} ช่องทาง ${method}? ยอดนี้จะเข้ายอดขายวันนี้`)) return;
+    const free = !(Number(data.charge_total) > 0);
+    const question = free
+      ? 'ออกใบเสร็จให้ลูกค้า ยอด ฿0 (ไม่คิดเงิน)? บิลนี้จะขึ้นในสรุปยอดวันนี้เป็นบิลเคลม'
+      : `ออกใบเสร็จ ฿${formatMoney(data.charge_total)} ช่องทาง ${method}? ยอดนี้จะเข้ายอดขายวันนี้`;
+    if (!window.confirm(question)) return;
     setBusy(true);
     setError('');
     try {
-      await client.post(`/claims/${claimId}/charge-receipt`, { payment_method: method });
+      const res = await client.post(`/claims/${claimId}/charge-receipt`, free ? {} : { payment_method: method });
       await changed();
+      // the receipt is for the customer: open it to print straight away
+      setPrintId(res.data.receipt_id);
     } catch (err) {
       setError(err.response?.data?.error || 'ออกใบเสร็จไม่สำเร็จ');
       await load();
@@ -159,7 +166,7 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
             </section>
 
             <section className="cp-section">
-              <h4>เก็บเงินค่าอะไหล่</h4>
+              <h4>ใบเสร็จลูกค้า</h4>
               {data.receipt ? (
                 <>
                   <div className="cp-row">
@@ -171,11 +178,16 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
                   )}
                   <button type="button" onClick={() => setPrintId(data.receipt.id)}>ดู / พิมพ์ใบเสร็จ</button>
                 </>
-              ) : Number(data.charge_total) > 0 && !mayCharge ? (
-                <p className="cp-note">ยอดที่เก็บจากลูกค้า ฿{formatMoney(data.charge_total)} ยังไม่ได้ออกใบเสร็จ</p>
+              ) : data.items.length === 0 ? (
+                <p className="cp-note">เคสนี้ยังไม่มีรายการอะไหล่ ใส่รายการในเคสก่อน จึงจะออกใบเสร็จได้</p>
+              ) : !mayCharge ? (
+                <p className="cp-note">
+                  {Number(data.charge_total) > 0 ? `ยอดที่เก็บจากลูกค้า ฿${formatMoney(data.charge_total)} ` : ''}ยังไม่ได้ออกใบเสร็จ
+                </p>
               ) : Number(data.charge_total) > 0 ? (
                 <div className="cp-charge">
                   <p>ยอดที่เก็บจากลูกค้า <b>฿{formatMoney(data.charge_total)}</b> ยังไม่เข้ายอดขาย</p>
+                  <p className="cp-note">ใบเสร็จจะมีทุกรายการในเคส รายการเคลมฟรีแสดง 0 บาท พร้อมประกันที่เลือกไว้ในเคส</p>
                   <label htmlFor="cp-method">ช่องทางชำระ</label>
                   <select id="cp-method" value={method} onChange={(e) => setMethod(e.target.value)}>
                     <option value="">-- เลือกช่องทาง --</option>
@@ -185,7 +197,11 @@ export default function ClaimPartsModal({ claimId, onClose, onChanged }) {
                   {!method && <p className="cp-note">เลือกช่องทางชำระก่อน จึงจะออกใบเสร็จได้</p>}
                 </div>
               ) : (
-                <p className="cp-note">เคสนี้ไม่คิดเงิน จึงไม่มียอดเข้ายอดขาย</p>
+                <div className="cp-charge">
+                  <p>เคสนี้ไม่คิดเงิน ใบเสร็จจะมีทุกรายการในเคส ยอด ฿0</p>
+                  <p className="cp-note">บิลจะขึ้นในสรุปยอดวันนี้เป็นแถวสีเหลือง ช่องทาง &quot;ไม่คิดเงิน&quot;</p>
+                  <button type="button" className="btn-primary" onClick={issueReceipt} disabled={busy}>ออกใบเสร็จให้ลูกค้า (ไม่คิดเงิน)</button>
+                </div>
               )}
             </section>
 

@@ -5,6 +5,26 @@ import { formatDateTh } from '../utils/dateGroups';
 import { CASE_TYPE_LABEL, OUTCOME_LABEL, followUpDateOf } from '../utils/claimCases';
 import FollowUpSelect from './FollowUpSelect';
 import ClaimPrintModal from './ClaimPrintModal';
+import WarrantySection from './WarrantySection';
+import {
+  RACK_KEYWORDS, BALL_JOINT_KEYWORDS, ALL_WARRANTY_KEYWORDS, applyWarrantyToItems, findMatchingWarrantyId, fillChosenWarranties,
+} from '../utils/warrantyKeywords';
+
+// the warranty a part carries, as saved on the case and sent back with it
+const warrantyOf = (it) => ({
+  warranty_name: it.warranty_name || '',
+  warranty_year: Number(it.warranty_year) || 0,
+  warranty_month: Number(it.warranty_month) || 0,
+  warranty_km: Number(it.warranty_km) || 0,
+});
+const NO_WARRANTY = warrantyOf({});
+
+// Runs an array helper of warrantyKeywords.js over the parts, which this form keeps keyed by row
+function mapItems(items, fn) {
+  const keys = Object.keys(items);
+  const next = fn(keys.map((key) => items[key]));
+  return Object.fromEntries(keys.map((key, i) => [key, next[i]]));
+}
 
 // The details of a case: what the customer reported, what was found, how it was fixed, the parts replaced, the follow-up
 // call, and the claim document. Used by the case form (ClaimFormModal.jsx) and by the job page of a come-back
@@ -48,6 +68,7 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
         product_name: it.product_name,
         quantity: it.quantity,
         unitPrice: String(it.unit_price),
+        ...warrantyOf(it),
       };
     });
     return seeded;
@@ -56,6 +77,31 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
   const [partsWanted, setPartsWanted] = useState(false);
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [customName, setCustomName] = useState('');
+
+  // The warranty of the parts, picked like on a receipt (rack / ball joint / other) and printed on the case's receipt.
+  // The dropdowns start from what the saved parts carry.
+  const [warranties, setWarranties] = useState([]);
+  const [rackWarrantyId, setRackWarrantyId] = useState('');
+  const [ballJointWarrantyId, setBallJointWarrantyId] = useState('');
+  const [otherWarrantyId, setOtherWarrantyId] = useState('');
+  useEffect(() => {
+    client.get('/warranties')
+      .then((res) => {
+        const active = (res.data.data || []).filter((w) => w.is_active);
+        setWarranties(active);
+        const saved = claim?.items || [];
+        setRackWarrantyId(findMatchingWarrantyId(saved, active, RACK_KEYWORDS, false, 'product_name'));
+        setBallJointWarrantyId(findMatchingWarrantyId(saved, active, BALL_JOINT_KEYWORDS, false, 'product_name'));
+        setOtherWarrantyId(findMatchingWarrantyId(saved, active, ALL_WARRANTY_KEYWORDS, true, 'product_name'));
+      })
+      .catch(() => setWarranties([]));
+    // the saved parts only seed the dropdowns once, when the form opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const chooseWarranty = (setChosen, keywords, isOther) => (id) => {
+    setChosen(id);
+    setItems((prev) => mapItems(prev, (list) => applyWarrantyToItems(list, warranties, keywords, id, isOther, 'product_name')));
+  };
 
   useEffect(() => {
     setCatalogLoading(true);
@@ -103,7 +149,7 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
         delete next[key];
         return next;
       }
-      return { ...prev, [key]: { product_name: part.part_name, quantity: 1, unitPrice: '' } };
+      return { ...prev, [key]: { product_name: part.part_name, quantity: 1, unitPrice: '', ...NO_WARRANTY } };
     });
   }
 
@@ -138,7 +184,7 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
     if (!customName.trim()) return;
     setItems((prev) => ({
       ...prev,
-      [`custom-${Date.now()}`]: { product_name: customName.trim(), quantity: 1, unitPrice: '' },
+      [`custom-${Date.now()}`]: { product_name: customName.trim(), quantity: 1, unitPrice: '', ...NO_WARRANTY },
     }));
     setCustomName('');
     setShowAddCustom(false);
@@ -175,11 +221,15 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
       finding: finding.trim() || null,
       resolution: resolution.trim() || null,
       ...(followUpDate ? { follow_up_date: followUpDate } : {}),
-      items: itemsList.map(([, it]) => ({
-        product_name: it.product_name,
-        quantity: it.quantity,
-        unit_price: Number(it.unitPrice) || 0,
-      })),
+      // rows added after a warranty was picked still get it (see fillChosenWarranties)
+      items: fillChosenWarranties(itemsList.map(([, it]) => it), warranties,
+        { rack: rackWarrantyId, ballJoint: ballJointWarrantyId, other: otherWarrantyId }, 'product_name')
+        .map((it) => ({
+          product_name: it.product_name,
+          quantity: it.quantity,
+          unit_price: Number(it.unitPrice) || 0,
+          ...warrantyOf(it),
+        })),
     };
     if (isEdit) {
       await client.put(`/claims/${claim.id}`, payload);
@@ -353,6 +403,20 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
               ))}
               <div className="jdp-selected-total">ค่าใช้จ่ายอะไหล่รวม {itemsTotal.toLocaleString('th-TH')} บาท</div>
             </div>
+          )}
+
+          {itemsList.length > 0 && (
+            <WarrantySection
+              items={itemsList.map(([, it]) => it)}
+              nameField="product_name"
+              warranties={warranties}
+              rackWarrantyId={rackWarrantyId}
+              ballJointWarrantyId={ballJointWarrantyId}
+              otherWarrantyId={otherWarrantyId}
+              onRackChange={chooseWarranty(setRackWarrantyId, RACK_KEYWORDS, false)}
+              onBallJointChange={chooseWarranty(setBallJointWarrantyId, BALL_JOINT_KEYWORDS, false)}
+              onOtherChange={chooseWarranty(setOtherWarrantyId, ALL_WARRANTY_KEYWORDS, true)}
+            />
           )}
 
           {catalogLoading ? (

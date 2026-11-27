@@ -6,7 +6,7 @@ const { ownsRow } = require('../utils/tenant');
 const { emitJobEvent, emitReceiptEvent, emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { deductStock } = require('../utils/stockDeduct');
 const { positionLabel } = require('../utils/stockPositions');
-const { getShopPaymentMethods } = require('../utils/paymentMethods');
+const { getShopPaymentMethods, NO_CHARGE_METHOD } = require('../utils/paymentMethods');
 const { generateReceiptNo, generateCarSequenceNo } = require('./quotations.routes');
 
 const router = express.Router();
@@ -66,6 +66,36 @@ function parseCaseFields(body, savedResolution = null) {
   }
   return fields;
 }
+
+// A whole number from 0 to max; anything else is 0
+function wholeNumber(value, max) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= max ? n : 0;
+}
+
+// The warranty a part of a case carries, as the form sends it. No name means no warranty, so the numbers are dropped too.
+function itemWarranty(it) {
+  const name = String(it.warranty_name ?? '').trim().slice(0, 255);
+  if (!name) return { name: null, year: 0, month: 0, km: 0 };
+  return { name, year: wholeNumber(it.warranty_year, 100), month: wholeNumber(it.warranty_month, 1200), km: wholeNumber(it.warranty_km, 10000000) };
+}
+
+// Writes the parts of a case (a new case, or the whole list again when it is edited)
+async function insertClaimItems(conn, claimId, items) {
+  for (const it of Array.isArray(items) ? items : []) {
+    const name = String(it?.product_name ?? '').trim().slice(0, 255);
+    if (!name) continue;
+    const price = Number(it.unit_price);
+    const w = itemWarranty(it);
+    await conn.execute(
+      `INSERT INTO claim_items (claim_id, product_name, quantity, unit_price, warranty_name, warranty_year, warranty_month, warranty_km)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [claimId, name, wholeNumber(it.quantity, 1000000) || 1, Number.isFinite(price) && price > 0 ? price : 0, w.name, w.year, w.month, w.km]
+    );
+  }
+}
+
+const ITEM_COLUMNS = 'id, product_name, quantity, unit_price, warranty_name, warranty_year, warranty_month, warranty_km';
 
 async function receiptBelongsToCar(conn, receiptId, vehicleId, shopId) {
   if (!receiptId) return true;
@@ -484,7 +514,7 @@ router.get('/:id', async (req, res) => {
     );
     if (!claim) return res.status(404).json({ error: 'ไม่พบเคลม' });
     const [items] = await pool.execute(
-      'SELECT id, product_name, quantity, unit_price FROM claim_items WHERE claim_id = ? ORDER BY id ASC',
+      `SELECT ${ITEM_COLUMNS} FROM claim_items WHERE claim_id = ? ORDER BY id ASC`,
       [req.params.id]
     );
     const [followUps] = await pool.execute(
@@ -540,13 +570,7 @@ router.post('/', async (req, res) => {
       ]
     );
     const claimId = result.insertId;
-    for (const it of items) {
-      if (!it.product_name) continue;
-      await conn.execute(
-        'INSERT INTO claim_items (claim_id, product_name, quantity, unit_price) VALUES (?, ?, ?, ?)',
-        [claimId, it.product_name, Number(it.quantity) || 1, Number(it.unit_price) || 0]
-      );
-    }
+    await insertClaimItems(conn, claimId, items);
     if (fields.follow_up_date) {
       await conn.execute('INSERT INTO claim_follow_ups (claim_id, scheduled_date) VALUES (?, ?)', [claimId, fields.follow_up_date]);
     }
@@ -620,13 +644,7 @@ router.put('/:id', async (req, res) => {
     // แทนที่รายการอะไหล่ทั้งหมด — ง่ายกว่า diff ทีละแถว เหมือนที่ใบเสนอราคาแก้ไข
     // รายการก็ใช้วิธีนี้ (ดู quotations.routes.js PUT /:id)
     await conn.execute('DELETE FROM claim_items WHERE claim_id = ?', [req.params.id]);
-    for (const it of items) {
-      if (!it.product_name) continue;
-      await conn.execute(
-        'INSERT INTO claim_items (claim_id, product_name, quantity, unit_price) VALUES (?, ?, ?, ?)',
-        [req.params.id, it.product_name, Number(it.quantity) || 1, Number(it.unit_price) || 0]
-      );
-    }
+    await insertClaimItems(conn, req.params.id, items);
     if (fields.follow_up_date) await planFollowUp(conn, req.params.id, fields.follow_up_date);
     await conn.commit();
     res.json({ success: true });
@@ -722,7 +740,7 @@ router.get('/:id/parts', async (req, res) => {
     );
     if (!kase) return res.status(404).json({ error: 'ไม่พบเคส' });
     const [items] = await pool.execute(
-      'SELECT id, product_name, quantity, unit_price FROM claim_items WHERE claim_id = ? ORDER BY id',
+      `SELECT ${ITEM_COLUMNS} FROM claim_items WHERE claim_id = ? ORDER BY id`,
       [kase.id]
     );
     const [moves] = await pool.execute(
@@ -801,16 +819,23 @@ router.post('/:id/parts/deduct', async (req, res) => {
   }
 });
 
-// POST /claims/:id/charge-receipt : what the customer pays for this case becomes an ordinary receipt dated today, so it
-// reaches the daily sales, the owner's figures and the payment summary like every other bill. Only rows with a price.
+// The receipt line of a free part says so, so the customer sees why it is 0
+const FREE_ITEM_SUFFIX = ' (เคลม ไม่คิดเงิน)';
+const receiptItemName = (it) => (Number(it.unit_price) > 0
+  ? it.product_name
+  : `${String(it.product_name).slice(0, 255 - FREE_ITEM_SUFFIX.length)}${FREE_ITEM_SUFFIX}`);
+
+// POST /claims/:id/charge-receipt : the customer's receipt for this case, an ordinary receipt dated today, so it reaches
+// the daily sales, the owner's figures and the payment summary like every other bill (the daily list marks it as a
+// claim). It lists every part of the case with its warranty: the parts charged at their price, the free ones at 0.
+// A case with nothing to charge still gets one, for 0, recorded as NO_CHARGE_METHOD instead of a payment method.
 // It takes a car sequence number like every receipt: at start-up db/init.js treats a receipt without one as an old bill
 // and numbers it, which fails on a duplicate and stops the server from starting.
 router.post('/:id/charge-receipt', async (req, res) => {
-  const paymentMethod = req.body?.payment_method;
+  const requestedMethod = req.body?.payment_method;
   let conn;
   try {
     const methods = await getShopPaymentMethods(pool, req.shopId);
-    if (!methods.includes(paymentMethod)) return res.status(400).json({ error: 'กรุณาเลือกช่องทางชำระ' });
     conn = await pool.getConnection();
     await conn.beginTransaction();
     const [[kase]] = await conn.execute(
@@ -826,31 +851,41 @@ router.post('/:id/charge-receipt', async (req, res) => {
       return res.status(409).json({ error: 'เคสนี้ออกใบเสร็จไปแล้ว' });
     }
     const [items] = await conn.execute(
-      'SELECT product_name, quantity, unit_price FROM claim_items WHERE claim_id = ? AND unit_price > 0 ORDER BY id',
+      `SELECT ${ITEM_COLUMNS} FROM claim_items WHERE claim_id = ? ORDER BY id`,
       [kase.id]
     );
     if (items.length === 0) {
       await conn.rollback();
-      return res.status(400).json({ error: 'เคสนี้ไม่มียอดที่ต้องเก็บเงิน' });
+      return res.status(400).json({ error: 'เคสนี้ยังไม่มีรายการอะไหล่ ใส่รายการในเคสก่อนออกใบเสร็จ' });
     }
     const total = items.reduce((sum, it) => sum + Number(it.quantity) * Number(it.unit_price), 0);
+    let paymentMethod = NO_CHARGE_METHOD;
+    if (total > 0) {
+      if (!methods.includes(requestedMethod)) {
+        await conn.rollback();
+        return res.status(400).json({ error: 'กรุณาเลือกช่องทางชำระ' });
+      }
+      paymentMethod = requestedMethod;
+    }
     const [[job]] = await conn.execute(
-      'SELECT mileage_in FROM jobs WHERE claim_id = ? AND shop_id = ? ORDER BY id DESC LIMIT 1',
+      'SELECT mileage_in, technician FROM jobs WHERE claim_id = ? AND shop_id = ? ORDER BY id DESC LIMIT 1',
       [kase.id, req.shopId]
     );
+    const remark = total > 0 ? `ค่าอะไหล่เคลม ${kase.claim_no}` : `เคลม ${kase.claim_no} ไม่คิดเงิน`;
     const receiptNo = await generateReceiptNo(conn, req.shopId);
     const carSequenceNo = await generateCarSequenceNo(conn, req.shopId);
     const [receipt] = await conn.execute(
-      `INSERT INTO receipts (shop_id, receipt_no, receipt_date, customer_id, vehicle_id, mileage, remark, payment_method, total_amount, car_sequence_no)
-       VALUES (?, ?, CURDATE(), ?, ?, ?, ?, ?, ?, ?)`,
-      [req.shopId, receiptNo, kase.customer_id, kase.vehicle_id, job?.mileage_in || 0, `ค่าอะไหล่เคลม ${kase.claim_no}`, paymentMethod, total, carSequenceNo]
+      `INSERT INTO receipts (shop_id, receipt_no, receipt_date, customer_id, vehicle_id, mileage, remark, payment_method, technician_name, total_amount, car_sequence_no)
+       VALUES (?, ?, CURDATE(), ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [req.shopId, receiptNo, kase.customer_id, kase.vehicle_id, job?.mileage_in || 0, remark, paymentMethod, job?.technician || null, total, carSequenceNo]
     );
     for (const it of items) {
       const amount = Number(it.quantity) * Number(it.unit_price);
       await conn.execute(
         `INSERT INTO receipt_items (receipt_id, service_item_id, product_name_snapshot, qty, price, amount, warranty_name, warranty_year, warranty_month, warranty_km)
-         VALUES (?, NULL, ?, ?, ?, ?, NULL, 0, 0, 0)`,
-        [receipt.insertId, it.product_name, it.quantity, it.unit_price, amount]
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [receipt.insertId, receiptItemName(it), it.quantity, it.unit_price, amount,
+          it.warranty_name || null, it.warranty_year || 0, it.warranty_month || 0, it.warranty_km || 0]
       );
     }
     await conn.execute('UPDATE claims SET charge_receipt_id = ? WHERE id = ? AND shop_id = ?', [receipt.insertId, kase.id, req.shopId]);

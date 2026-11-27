@@ -3,6 +3,10 @@
 const PAYMENT_METHODS = ['ออมสิน', 'คลิก', 'JPM', 'เงินสด', 'บัตรเครดิต'];
 const DEFAULT_PAYMENT_METHODS = PAYMENT_METHODS;
 const SETTING_KEY = 'payment_methods';
+// What a receipt for nothing (a claim case with only free parts) records as its method. It is not one of the shop's
+// methods, and it is never left empty: an empty method reads as "ไม่ระบุ" (not paid yet) on the daily summary.
+// Keep it the same as NO_CHARGE_METHOD in frontend/src/utils/paymentMethods.js
+const NO_CHARGE_METHOD = 'ไม่คิดเงิน';
 const MAX_METHODS = 12;
 const MAX_NAME_LENGTH = 30;
 
@@ -59,6 +63,8 @@ function validatePaymentMethods(input) {
     if (/[+&,/():\d]/.test(m) || m.includes('และ')) {
       return { error: `ชื่อ "${m}" ห้ามมีตัวเลข เครื่องหมาย + & , / ( ) : หรือคำว่า "และ"` };
     }
+    // reserved for receipts of free claim cases, which the daily summary shows apart from money taken
+    if (m === NO_CHARGE_METHOD) return { error: `"${NO_CHARGE_METHOD}" เป็นชื่อที่ระบบใช้กับใบเสร็จเคลมฟรี ตั้งเป็นช่องทางชำระไม่ได้` };
     const clash = seen.find((other) => matchMethod(m, [other]));
     if (clash) return { error: `"${m}" ซ้ำกับ "${clash}"` };
     seen.push(m);
@@ -214,6 +220,7 @@ async function applyReceiptSplits(conn, receiptId, splits, total, { strict = tru
 
 module.exports = {
   PAYMENT_METHODS,
+  NO_CHARGE_METHOD,
   DEFAULT_PAYMENT_METHODS,
   validatePaymentMethods,
   getShopPaymentMethods,
