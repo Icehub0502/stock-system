@@ -112,6 +112,10 @@ export default function JobBoardPage() {
   // ยิง PATCH /quotations/:id/approve ซ้ำ ฝั่ง backend ปฏิเสธ ("ใบเสนอราคานี้อนุมัติ
   // และสร้างใบเสร็จไปแล้ว") ทำให้ขยับสถานะงานไม่ได้เลย — บั๊กที่เจ้าของร้านแจ้ง)
   async function changeStatus(job, status) {
+    // "← เสนอราคา" from อนุมัติ takes the approval back: the server moves the receipt it issued to the trash
+    // (refused if it is already paid), so it does not stay on the day's sales summary
+    if (job.status === 'approved' && status === 'quoted' && job.quotation_status === 'approved'
+      && !window.confirm('ย้อนกลับไปเสนอราคา = ยกเลิกการอนุมัติ\nใบเสร็จที่ออกไว้ตอนอนุมัติจะถูกยกเลิก (ย้ายไปถังขยะ) และไม่นับในสรุปยอด\nยืนยันไหม?')) return;
     setBusyId(job.id);
     setError('');
     try {

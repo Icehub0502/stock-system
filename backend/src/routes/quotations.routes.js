@@ -10,6 +10,18 @@ const { QUOTATION_RELEASED_STATUSES } = require('../utils/jobStatusFlow');
 const { applyReceiptSplits, allowedMethodsForReceipt } = require('../utils/paymentMethods');
 const { ownsAll } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
+const { undoApproval } = require('../utils/undoApproval');
+
+// An approved quotation turned into an appointment, "no date" or declined afterwards takes its approval back first
+// (see utils/undoApproval.js): its unpaid receipt goes to the trash, a paid one refuses the change (409).
+// Runs inside the caller's transaction; returns the undone receipt or null.
+async function undoApprovalFor(conn, req, quotationId) {
+  return undoApproval(conn, { shopId: req.shopId, quotationId, user: req.user });
+}
+
+function emitUndone(req, undone) {
+  if (undone) emitReceiptEvent('receipt:deleted', { shopId: req.shopId, receiptId: undone.receiptId, actorId: req.user.id });
+}
 
 // ทำให้ตรงรูปแบบเดียวกับที่ customers.routes.js ใช้ กันเบอร์ที่พิมพ์ไม่มีขีดตรงนี้
 // ไปหลุดจากการค้นหาของบอทไลน์ (lineWebhook.routes.js เทียบแบบ phone = ? ตรง ๆ)
@@ -821,21 +833,32 @@ router.patch('/:id/schedule', async (req, res) => {
     ? Number(deposit_amount)
     : undefined;
 
+  let conn;
   try {
-    const [result] = await pool.execute(
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const undone = await undoApprovalFor(conn, req, Number(id));
+    const [result] = await conn.execute(
       `UPDATE quotations SET status = 'scheduled', scheduled_date = ?,
               deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date)
        WHERE id = ? AND shop_id = ?`,
       [scheduled_date, depositAmount ?? null, deposit_date || null, id, req.shopId]
     );
     if (result.affectedRows === 0) {
+      await conn.rollback();
       return res.status(404).json({ error: 'ไม่พบใบเสนอราคา' });
     }
+    await conn.commit();
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: Number(id), status: 'scheduled', actorId: req.user.id });
-    res.json({ success: true, message: 'บันทึกวันนัดหมายสำเร็จ' });
+    emitUndone(req, undone);
+    res.json({ success: true, message: 'บันทึกวันนัดหมายสำเร็จ', undone_receipt_no: undone ? undone.receiptNo : null });
   } catch (err) {
+    if (conn) await conn.rollback();
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     console.error('Error scheduling quotation:', err);
     res.status(500).json({ error: 'บันทึกวันนัดหมายไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
   }
 });
 
@@ -871,21 +894,32 @@ router.patch('/:id/no-date', async (req, res) => {
     ? Number(deposit_amount)
     : undefined;
 
+  let conn;
   try {
-    const [result] = await pool.execute(
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const undone = await undoApprovalFor(conn, req, Number(id));
+    const [result] = await conn.execute(
       `UPDATE quotations SET status = 'no_date', scheduled_date = NULL,
               deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date)
        WHERE id = ? AND shop_id = ?`,
       [depositAmount ?? null, deposit_date || null, id, req.shopId]
     );
     if (result.affectedRows === 0) {
+      await conn.rollback();
       return res.status(404).json({ error: 'ไม่พบใบเสนอราคา' });
     }
+    await conn.commit();
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: Number(id), status: 'no_date', actorId: req.user.id });
-    res.json({ success: true, message: 'บันทึกสถานะไม่ระบุวันนัดหมายสำเร็จ' });
+    emitUndone(req, undone);
+    res.json({ success: true, message: 'บันทึกสถานะไม่ระบุวันนัดหมายสำเร็จ', undone_receipt_no: undone ? undone.receiptNo : null });
   } catch (err) {
+    if (conn) await conn.rollback();
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     console.error('Error marking quotation as no-date:', err);
     res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
   }
 });
 
@@ -914,6 +948,7 @@ router.patch('/:id/decline', async (req, res) => {
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
+    const undone = await undoApprovalFor(conn, req, Number(id));
     const [result] = await conn.execute(
       "UPDATE quotations SET status = 'declined', scheduled_date = NULL, decline_reason = ?, decline_note = ? WHERE id = ? AND shop_id = ?",
       [reason, reason === 'other' ? note.trim() : null, id, req.shopId]
@@ -931,12 +966,14 @@ router.patch('/:id/decline', async (req, res) => {
     await conn.commit();
 
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: Number(id), status: 'declined', actorId: req.user.id });
+    emitUndone(req, undone);
     if (linkedJob) {
       emitJobEvent('job:status-changed', { shopId: req.shopId, jobId: linkedJob.jobId, jobDate: linkedJob.jobDate, status: linkedJob.status, actorId: req.user.id });
     }
-    res.json({ success: true, message: 'บันทึกสถานะลูกค้าไม่ได้ทำสำเร็จ' });
+    res.json({ success: true, message: 'บันทึกสถานะลูกค้าไม่ได้ทำสำเร็จ', undone_receipt_no: undone ? undone.receiptNo : null });
   } catch (err) {
     if (conn) await conn.rollback();
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     console.error('Error marking quotation as declined:', err);
     res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
   } finally {

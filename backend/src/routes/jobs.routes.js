@@ -18,6 +18,7 @@ const { emitJobEvent, emitQuotationEvent, emitReceiptEvent } = require('../realt
 const { saveDataUrlToFile, deleteUploadedFile } = require('../utils/photoStorage');
 const { ownsRow } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
+const { undoApproval } = require('../utils/undoApproval');
 // ใช้ตรรกะออกเลขที่/กรองรายการชุดเดียวกับ quotations.routes.js — กันไม่ให้เลขที่
 // เอกสาร/กติกากรองรายการแยกกันเป็น 2 ชุดที่อาจเพี้ยนไม่ตรงกันในอนาคต (ดู
 // promoteDraftToQuotation ด้านล่าง ที่ใช้ตอน "โปรโมท" quote_draft เป็นใบเสนอราคาจริง)
@@ -571,6 +572,23 @@ router.patch('/:id/status', async (req, res) => {
       }
     }
 
+    // Stepping back from อนุมัติ (or a later step) to before approval undoes the approval: the unpaid receipt it
+    // issued goes to the trash and the quotation is pending again, so the price no longer counts as a sale.
+    // Only backwards: a job still at an earlier step whose quotation was approved on the quotation page keeps it.
+    let undone = null;
+    const approvedAt = MAIN_PATH.indexOf('approved');
+    const fromIdx = MAIN_PATH.indexOf(job.status);
+    const toIdx = MAIN_PATH.indexOf(status);
+    if (job.quotation_id && fromIdx >= approvedAt && toIdx !== -1 && toIdx < approvedAt) {
+      try {
+        undone = await undoApproval(conn, { shopId: req.shopId, quotationId: job.quotation_id, user: req.user });
+      } catch (err) {
+        await conn.rollback();
+        if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+        throw err;
+      }
+    }
+
     // เข้าสถานะ "รอตั้งศูนย์" แล้วจองช่องตั้งศูนย์ให้อัตโนมัติถ้าว่าง — ถ้าไม่ว่างก็
     // คาช่องเดิมไว้รอคิว ไม่ไล่คันที่อยู่ก่อนออก (ตามกติกา nextAlignBay ของ ChamppowerD)
     let nextBay = job.bay;
@@ -593,7 +611,11 @@ router.patch('/:id/status', async (req, res) => {
 
     await conn.commit();
     emitJobEvent('job:status-changed', { shopId: req.shopId, jobId: job.id, jobDate: job.job_date, status, actorId: req.user.id });
-    res.json({ success: true, status, bay: nextBay });
+    if (undone) {
+      emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: job.quotation_id, status: 'pending', actorId: req.user.id });
+      emitReceiptEvent('receipt:deleted', { shopId: req.shopId, receiptId: undone.receiptId, actorId: req.user.id });
+    }
+    res.json({ success: true, status, bay: nextBay, undone_receipt_no: undone ? undone.receiptNo : null });
   } catch (err) {
     if (conn) await conn.rollback();
     console.error(err);
