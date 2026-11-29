@@ -14,6 +14,9 @@
 //    แบบ exactDate: หาเฉพาะบิลของวันที่พิมพ์มา (ไม่พิมพ์ = วันนี้) ไม่ค้นย้อนหลัง เพราะเลขคิวเริ่มใหม่ทุกวัน
 //    ส่งซ้ำแล้วไปเจอคิวเลขเดียวกันของวันก่อนจะเขียนทับใบเสร็จของลูกค้าอีกคน
 //    งานแก้/เคลม (ลูกค้าเก่าแก้งาน) ไม่มีใบเสนอราคา ไม่เจอบิลเมื่อไหร่จึงลองหาเคสเคลมของการ์ดคิวนั้นต่อ (closeClaimByQueue)
+//    The amount is locked to the order (lockAmount, utils/billAmount.js): 7% VAT on what goes into JPM only, nothing
+//    added for a card. No amount typed = the locked amount; a typed amount that does not match closes nothing and the
+//    bot replies the right amount (bot3_close_amount_mismatch).
 //
 // .env ที่ต้องมี: LINE_BOT3_CHANNEL_SECRET, LINE_BOT3_CHANNEL_ACCESS_TOKEN (แยกจาก
 // ของบอท 1 — คนละ LINE Official Account) เว้นว่างทั้งคู่ = ปิดฟีเจอร์ (webhook ตอบ 503)
@@ -47,6 +50,23 @@ function computeItemsTotal(items) {
     const amount = it.unit_price != null ? Number(it.unit_price) * Number(it.quantity || 1) : Number(it.price || 0);
     return sum + amount;
   }, 0);
+}
+
+// 15000 → "15,000", 13209.15 → "13,209.15"
+function baht(n) {
+  return Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
+// how the locked amount was reached, for the "amount does not match" reply (see utils/billAmount.js)
+function amountDetail(payment) {
+  const parts = [];
+  if (payment.deposit > 0) {
+    parts.push(`ยอดบิล ${baht(payment.remaining + payment.deposit)} − มัดจำ ${baht(payment.deposit)} = ค้าง ${baht(payment.remaining)}`);
+  } else {
+    parts.push(`ยอดบิล ${baht(payment.remaining)}`);
+  }
+  if (payment.vat > 0) parts.push(`+ VAT 7% ส่วนที่โอนเข้า JPM ${baht(payment.vat)}`);
+  return parts.join(' ');
 }
 
 // yyyy-mm-dd → dd/mm/yy (พ.ศ.) รูปแบบเดียวกับบรรทัดวันที่ที่พนักงานพิมพ์
@@ -99,10 +119,11 @@ async function handleClose(token, event, parsed, shopId) {
   }
 
   try {
-    let result = await closeQuotationByQueue(parsed, { shopId, exactDate: true });
+    // bot 3 closes at the order's amount (VAT on what goes into JPM): a typed amount that does not match closes nothing
+    let result = await closeQuotationByQueue(parsed, { shopId, exactDate: true, lockAmount: true });
     // no bill on that card: a come-back job has a claim case instead, closed the same way (its receipt gets the payment)
     if (result.matchCount === 0) {
-      const claimResult = await closeClaimByQueue(parsed, { shopId });
+      const claimResult = await closeClaimByQueue(parsed, { shopId, lockAmount: true });
       if (claimResult.matchCount > 0) result = claimResult;
     }
     if (result.matchCount === 0) {
@@ -110,6 +131,14 @@ async function handleClose(token, event, parsed, shopId) {
     } else if (result.matchCount > 1) {
       const list = result.candidates.map((c) => `- ${c.quotation_no} (${c.customer_name || 'ไม่ทราบชื่อ'})`).join('\n');
       await reply('bot3_close_ambiguous', { queue_no: queueNo, list });
+    } else if (result.warning === 'amount_mismatch') {
+      await reply('bot3_close_amount_mismatch', {
+        queue_no: queueNo,
+        quotation_no: result.quotation_no,
+        expected: baht(result.payment.expected),
+        typed: baht(result.payment.typed),
+        detail: amountDetail(result.payment),
+      });
     } else if (result.warning === 'no_vehicle') {
       await reply('bot3_close_no_vehicle', { queue_no: queueNo, quotation_no: result.quotation_no });
     } else if (result.warning === 'no_items') {

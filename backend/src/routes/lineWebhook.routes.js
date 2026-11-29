@@ -20,10 +20,11 @@ const { generateJobNo } = require('../utils/generateJobNo');
 const { syncJobOnQuotationStatusChange, closeWaitingJobs } = require('../utils/jobQuotationSync');
 const { LINE_MESSAGE_DEFAULTS } = require('../utils/lineMessageDefaults');
 const {
-  applyReceiptSplits, parseSplitsFromText, fillPaymentMethods, getShopPaymentMethods, localizeParsedPayment, DEFAULT_PAYMENT_METHODS,
+  applyReceiptSplits, parseSplitsFromText, summarizeSplits, fillPaymentMethods, getShopPaymentMethods, localizeParsedPayment, DEFAULT_PAYMENT_METHODS,
   NO_CHARGE_METHOD,
 } = require('../utils/paymentMethods');
 const { issueClaimReceipt, loadChargeReceipt } = require('../utils/claimReceipt');
+const { resolveLockedPayment } = require('../utils/billAmount');
 const { DEFAULT_SHOP_ID } = require('../middleware/auth');
 
 // บอทไลน์ยังผูกกับร้านที่ 1 ร้านเดียว (token ของบอทอยู่ใน .env ไม่ใช่ต่อร้าน) — ทุก query ในไฟล์นี้
@@ -362,6 +363,25 @@ function parsedSplits(parsed) {
 }
 function parsedMethods(parsed) {
   return parsed.payment_methods || DEFAULT_PAYMENT_METHODS;
+}
+
+// Bot 3 locks what is paid to the order (utils/billAmount.js): the receipt amount, the split with every amount filled,
+// and the method text written from it. Returns { refused } when the typed amount does not match.
+function lockedReceiptPayment(parsed, orderTotal, depositAmount) {
+  const locked = resolveLockedPayment({
+    orderTotal,
+    deposit: depositAmount,
+    method: parsed.payment_method,
+    splits: parsedSplits(parsed),
+    paidAmount: parsed.paid_amount,
+  });
+  if (!locked.ok) return { refused: locked };
+  return {
+    amount: Math.round((Number(depositAmount || 0) + locked.paidNow) * 100) / 100,
+    splits: locked.splits || parsedSplits(parsed),
+    method: locked.splits ? summarizeSplits(locked.splits) : parsed.payment_method,
+    vat: locked.vat,
+  };
 }
 
 // ── กติกาปิดบิลอัตโนมัติเมื่อพนักงานพิมพ์ "วลีแจ้งจ่ายเงินแล้ว" มา (parsed.paid_confirmed
@@ -1086,7 +1106,7 @@ async function deleteQuotationForMessage(info) {
 //
 // shopId: สาขาที่ปิดบิล (บอท 1 = ร้านที่ 1) exactDate: หาเฉพาะบิลของวันที่ในข้อความ ไม่ค้นย้อนหลัง และเลขคิวของบิลที่มีการ์ด
 // คิวถือเลขบนการ์ดเป็นหลัก เพราะเลขที่พนักงานเห็นคือเลขบนการ์ด ซึ่งแก้ได้โดยเลขในบิลไม่เปลี่ยนตาม (ดู lineWebhookBot3.routes.js)
-async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate = false } = {}) {
+async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate = false, lockAmount = false } = {}) {
   let conn;
   let syncedJob = null;
   try {
@@ -1189,7 +1209,23 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
     // createQuotationFromQueue ครอบคลุมเคสจ่ายผ่านบัตรเครดิตที่มีค่าธรรมเนียมบวก
     // เพิ่มด้วย (พนักงานพิมพ์ยอดที่รูดจริงลง "ลูกค้าชำระเงิน" ตรง ๆ) ไม่ได้พิมพ์ยอดที่
     // จ่ายมาเลย (แค่วลีปิดบิลเฉย ๆ) ค่อย fallback เป็น total_amount ของใบเดิม
-    const receiptAmount = computeReceiptAmount(quotation.deposit_amount, parsed.paid_amount, quotation.total_amount);
+    // bot 3 (lockAmount): the order decides the amount, a typed amount that does not match closes nothing
+    let receiptAmount = computeReceiptAmount(quotation.deposit_amount, parsed.paid_amount, quotation.total_amount);
+    let paymentMethod = parsed.payment_method || null;
+    let splits = parsedSplits(parsed);
+    if (lockAmount) {
+      const locked = lockedReceiptPayment(parsed, quotation.total_amount, quotation.deposit_amount);
+      if (locked.refused) {
+        await conn.commit(); // nothing changed
+        return {
+          matchCount: 1, warning: 'amount_mismatch', payment: locked.refused,
+          quotation_no: quotation.quotation_no, customer_name: quotation.customer_name, license_plate: quotation.license_plate,
+        };
+      }
+      receiptAmount = locked.amount;
+      paymentMethod = locked.method;
+      splits = locked.splits;
+    }
 
     let receiptId;
     let receipt_no;
@@ -1199,9 +1235,9 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
       receiptId = quotation.converted_receipt_id;
       await conn.execute(
         'UPDATE receipts SET payment_method = ?, total_amount = ?, deposit_amount = ?, deposit_date = ? WHERE id = ? AND shop_id = ?',
-        [parsed.payment_method || null, receiptAmount, quotation.deposit_amount, quotation.deposit_date, receiptId, shopId]
+        [paymentMethod, receiptAmount, quotation.deposit_amount, quotation.deposit_date, receiptId, shopId]
       );
-      await applyReceiptSplits(conn, receiptId, parsedSplits(parsed), receiptAmount, { strict: false, methods: parsedMethods(parsed) });
+      await applyReceiptSplits(conn, receiptId, splits, receiptAmount, { strict: false, methods: parsedMethods(parsed) });
       const [[receiptRow]] = await conn.query('SELECT receipt_no FROM receipts WHERE id = ? AND shop_id = ?', [receiptId, shopId]);
       receipt_no = receiptRow ? receiptRow.receipt_no : null;
     } else {
@@ -1212,10 +1248,10 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
       const [receiptResult] = await conn.execute(
         `INSERT INTO receipts (shop_id, receipt_no, receipt_date, customer_id, vehicle_id, mileage, remark, payment_method, total_amount, customer_signature, deposit_amount, deposit_date, car_sequence_no)
          VALUES (?, ?, CURDATE(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [shopId, receipt_no, quotation.customer_id, quotation.vehicle_id, 0, null, parsed.payment_method || null, receiptAmount, null, quotation.deposit_amount, quotation.deposit_date, car_sequence_no]
+        [shopId, receipt_no, quotation.customer_id, quotation.vehicle_id, 0, null, paymentMethod, receiptAmount, null, quotation.deposit_amount, quotation.deposit_date, car_sequence_no]
       );
       receiptId = receiptResult.insertId;
-      await applyReceiptSplits(conn, receiptId, parsedSplits(parsed), receiptAmount, { strict: false, methods: parsedMethods(parsed) });
+      await applyReceiptSplits(conn, receiptId, splits, receiptAmount, { strict: false, methods: parsedMethods(parsed) });
       for (const item of items) {
         await conn.execute(
           `INSERT INTO receipt_items (receipt_id, service_item_id, product_name_snapshot, qty, price, amount, warranty_name, warranty_year, warranty_month, warranty_km)
@@ -1266,7 +1302,7 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
 // (computeReceiptAmount, as for a bill), and the case is marked paid (claims.paid_at), so the same message sent again
 // finds nothing. A case with nothing to charge keeps "ไม่คิดเงิน".
 // Returns the same shape as closeQuotationByQueue, the case number standing for the bill number.
-async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID } = {}) {
+async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID, lockAmount = false } = {}) {
   const jobDate = parsed.quotation_date || todayStr();
   let conn;
   try {
@@ -1304,11 +1340,27 @@ async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID } = {}) {
     let amount = Number(receipt.total_amount);
     if (receipt.payment_method !== NO_CHARGE_METHOD) {
       amount = computeReceiptAmount(null, parsed.paid_amount, receipt.total_amount);
+      let paymentMethod = parsed.payment_method || null;
+      let splits = parsedSplits(parsed);
+      if (lockAmount) {
+        // the case receipt holds what is charged for the parts: that is the order
+        const locked = lockedReceiptPayment(parsed, receipt.total_amount, 0);
+        if (locked.refused) {
+          await conn.commit(); // nothing changed (a receipt issued just now stays, as on the job page)
+          return {
+            matchCount: 1, warning: 'amount_mismatch', payment: locked.refused,
+            quotation_no: kase.claim_no, customer_name: kase.customer_name, license_plate: kase.license_plate,
+          };
+        }
+        amount = locked.amount;
+        paymentMethod = locked.method;
+        splits = locked.splits;
+      }
       await conn.execute(
         'UPDATE receipts SET payment_method = ?, total_amount = ? WHERE id = ? AND shop_id = ?',
-        [parsed.payment_method || null, amount, receipt.id, shopId]
+        [paymentMethod, amount, receipt.id, shopId]
       );
-      await applyReceiptSplits(conn, receipt.id, parsedSplits(parsed), amount, { strict: false, methods: parsedMethods(parsed) });
+      await applyReceiptSplits(conn, receipt.id, splits, amount, { strict: false, methods: parsedMethods(parsed) });
     }
     await conn.execute('UPDATE claims SET paid_at = NOW() WHERE id = ? AND shop_id = ?', [kase.id, shopId]);
     await conn.commit();

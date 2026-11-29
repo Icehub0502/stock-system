@@ -247,6 +247,12 @@ const LINE_MESSAGE_DEFAULTS = {
     vars: '{{quotation_no}}, {{queue_no}}, {{customer_name}}, {{license_plate}}, {{payment_method}}, {{amount}}, {{receipt_no}}',
     default: '✅ ปิดบิล {{quotation_no}} เรียบร้อยแล้วครับ\nคิว {{queue_no}} · {{customer_name}} · {{license_plate}}\n💰 รับชำระแล้ว ({{payment_method}} {{amount}} บาท) — ใบเสร็จ {{receipt_no}}',
   },
+  bot3_close_amount_mismatch: {
+    group: 'bot3',
+    label: 'ปิดบิล — ยอดที่พิมพ์ไม่ตรงกับยอดบิล',
+    vars: '{{queue_no}}, {{quotation_no}}, {{expected}}, {{typed}}, {{detail}}',
+    default: '⚠️ คิว {{queue_no}} ({{quotation_no}}) ยังไม่ได้ปิดบิล ยอดไม่ตรง\nยอดที่ต้องชำระ {{expected}} บาท\n({{detail}})\nแต่พิมพ์มา {{typed}} บาท\nกรุณาแก้ยอดแล้วส่งใหม่ (ไม่ใส่ยอดก็ได้ ระบบลงยอดที่ถูกให้)',
+  },
   bot3_close_no_payment: {
     group: 'bot3',
     label: 'ปิดบิล — ไม่มีช่องทางชำระ',

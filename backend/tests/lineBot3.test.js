@@ -54,7 +54,7 @@ const closeText = (queueNo, { date, method = 'โอน', paid = 1000 } = {}) =>
   `คิว ${queueNo}`,
   ...(date ? [thaiDate(date)] : []),
   ...(method ? [`ช่องทางการชำระ: ${method}`] : []),
-  `ลูกค้าชำระเงิน: ${paid}`,
+  ...(paid === '' || paid == null ? [] : [`ลูกค้าชำระเงิน: ${paid}`]),
   'ชำระเงินเรียบร้อย',
 ].join('\n');
 
@@ -70,7 +70,7 @@ async function bind(shop, groupId) {
   return reply;
 }
 
-async function seedBill(shop, { queueNo, date = today, plate = `T${crypto.randomUUID().slice(0, 7)}`, status = 'pending', jobQueueNo } = {}) {
+async function seedBill(shop, { queueNo, date = today, plate = `T${crypto.randomUUID().slice(0, 7)}`, status = 'pending', jobQueueNo, total = 1000, deposit = null } = {}) {
   const suffix = crypto.randomUUID().slice(0, 8);
   const [customer] = await pool.query(
     "INSERT INTO customers (shop_id, customer_code, customer_name, phone, found_via) VALUES (?, ?, ?, '0811111111', 'returning')",
@@ -81,13 +81,13 @@ async function seedBill(shop, { queueNo, date = today, plate = `T${crypto.random
     [shop.shopId, customer.insertId, plate]
   );
   const [quotation] = await pool.query(
-    `INSERT INTO quotations (shop_id, quotation_no, quotation_date, customer_id, vehicle_id, mileage, product_summary, total_amount, queue_no, status)
-     VALUES (?, ?, ?, ?, ?, 0, 'Part', 1000, ?, ?)`,
-    [shop.shopId, `IV-${suffix}`, isoDate(date), customer.insertId, vehicle.insertId, queueNo, status]
+    `INSERT INTO quotations (shop_id, quotation_no, quotation_date, customer_id, vehicle_id, mileage, product_summary, total_amount, deposit_amount, queue_no, status)
+     VALUES (?, ?, ?, ?, ?, 0, 'Part', ?, ?, ?, ?)`,
+    [shop.shopId, `IV-${suffix}`, isoDate(date), customer.insertId, vehicle.insertId, total, deposit, queueNo, status]
   );
   await pool.query(
-    'INSERT INTO quotation_items (quotation_id, product_name, quantity, unit_price) VALUES (?, ?, 1, 1000)',
-    [quotation.insertId, 'Part']
+    'INSERT INTO quotation_items (quotation_id, product_name, quantity, unit_price) VALUES (?, ?, 1, ?)',
+    [quotation.insertId, 'Part', total]
   );
   if (jobQueueNo) {
     await pool.query(
@@ -266,7 +266,7 @@ describe('bot 3 webhook', () => {
       const billA = await seedBill(shopA, { queueNo: '12' });
       const billB = await seedBill(shopB, { queueNo: '12' });
 
-      const reply = await say(groupB, closeText('12', { method: 'เงินสด', paid: 1500 }));
+      const reply = await say(groupB, closeText('12', { method: 'เงินสด', paid: 1000 }));
       expect(reply).toContain('ปิดบิล');
       expect(reply).toContain(billB.plate);
 
@@ -274,7 +274,7 @@ describe('bot 3 webhook', () => {
       expect(closedB.closed_at).not.toBeNull();
       expect(closedB.receipt_shop_id).toBe(shopB.shopId);
       expect(closedB.payment_method).toBe('เงินสด');
-      expect(Number(closedB.total_amount)).toBe(1500);
+      expect(Number(closedB.total_amount)).toBe(1000);
       expect((await billState(billA.quotationId)).closed_at).toBeNull();
 
       await say(groupA, closeText('12'));
@@ -431,7 +431,7 @@ describe('bot 3 webhook', () => {
         expect((await claimState(otherBranch.claimId)).paid_at).toBeNull();
 
         // with the date typed, yesterday's card closes
-        await say(groupA, closeText('33', { date: yesterday }));
+        await say(groupA, closeText('33', { date: yesterday, paid: 1500 }));
         expect((await claimState(yesterdayJob.claimId)).paid_at).not.toBeNull();
 
         // a bill (quotation) on a card is still closed first, the claim path is only for cards without one
@@ -447,6 +447,70 @@ describe('bot 3 webhook', () => {
         expect(state.paid_at).not.toBeNull();
         expect(state.payment_method).toBe('ไม่คิดเงิน');
         expect(Number(state.total_amount)).toBe(0);
+      });
+    });
+
+    describe('the amount is locked to the order (VAT 7% on what goes into JPM)', () => {
+      test('a typed amount that is not the order closes nothing and the bot says the right amount; resent right it closes', async () => {
+        const bill = await seedBill(shopA, { queueNo: '41', total: 20000 });
+        const reply = await say(groupA, closeText('41', { method: 'บัตรเครดิต', paid: 20600 }));
+        expect(reply).toContain('ยังไม่ได้ปิดบิล');
+        expect(reply).toContain('20,000');
+        expect(reply).toContain('20,600');
+        expect((await billState(bill.quotationId)).closed_at).toBeNull();
+
+        expect(await say(groupA, closeText('41', { method: 'บัตรเครดิต', paid: 20000 }))).toContain('ปิดบิล');
+        const state = await billState(bill.quotationId);
+        expect(state.closed_at).not.toBeNull();
+        expect(Number(state.total_amount)).toBe(20000);
+      });
+
+      test('no amount typed: the order amount is used', async () => {
+        const bill = await seedBill(shopA, { queueNo: '42', total: 20000 });
+        expect(await say(groupA, closeText('42', { method: 'เงินสด', paid: '' }))).toContain('ปิดบิล');
+        expect(Number((await billState(bill.quotationId)).total_amount)).toBe(20000);
+      });
+
+      test('deposit 5,000 paid before, the rest into JPM: 16,050 now, the receipt 21,050', async () => {
+        const bill = await seedBill(shopA, { queueNo: '43', total: 20000, deposit: 5000 });
+        const wrong = await say(groupA, closeText('43', { method: 'JPM', paid: 15000 }));
+        expect(wrong).toContain('16,050');
+        expect(wrong).toContain('มัดจำ 5,000');
+        expect(wrong).toContain('1,050');
+        expect((await billState(bill.quotationId)).closed_at).toBeNull();
+
+        expect(await say(groupA, closeText('43', { method: 'JPM', paid: 16050 }))).toContain('21,050');
+        const state = await billState(bill.quotationId);
+        expect(state.payment_method).toBe('JPM');
+        expect(Number(state.total_amount)).toBe(21050);
+      });
+
+      test('VAT paid apart in cash: "JPM 20000 + เงินสด 1400" closes at 21,400 with both parts', async () => {
+        const bill = await seedBill(shopA, { queueNo: '44', total: 20000 });
+        expect(await say(groupA, closeText('44', { method: 'JPM 20000 + เงินสด 1400', paid: '' }))).toContain('ปิดบิล');
+        const state = await billState(bill.quotationId);
+        expect(Number(state.total_amount)).toBe(21400);
+        const [rows] = await pool.query('SELECT method, amount FROM receipt_payments WHERE receipt_id = ? ORDER BY amount DESC', [state.converted_receipt_id]);
+        expect(rows.map((r) => [r.method, Number(r.amount)])).toEqual([['JPM', 20000], ['เงินสด', 1400]]);
+      });
+
+      test('a split with JPM left blank: the bot fills JPM with the rest and its VAT', async () => {
+        const bill = await seedBill(shopA, { queueNo: '45', total: 20000 });
+        await say(groupA, closeText('45', { method: 'ออมสิน 10000 + JPM', paid: '' }));
+        const state = await billState(bill.quotationId);
+        expect(Number(state.total_amount)).toBe(20700);
+        expect(state.payment_method).toBe('ออมสิน 10000 + JPM 10700');
+      });
+
+      test('a come-back case closes at what its parts charge', async () => {
+        const job = await seedClaimJob(shopA, { queueNo: '46' });
+        const wrong = await say(groupA, closeText('46', { method: 'เงินสด', paid: 2000 }));
+        expect(wrong).toContain('1,500');
+        expect((await claimState(job.claimId)).paid_at).toBeNull();
+        await say(groupA, closeText('46', { method: 'JPM', paid: '' }));
+        const state = await claimState(job.claimId);
+        expect(state.paid_at).not.toBeNull();
+        expect(Number(state.total_amount)).toBe(1605);
       });
     });
 
