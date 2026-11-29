@@ -64,6 +64,7 @@ const NAV_CATEGORIES = [
       { to: "/history", label: "ประวัติรับ-จ่ายสต๊อกทั้งหมด", notFor: ["sales"] },
       { to: "/stock-usage-report", label: "ประวัติการตัดสต๊อก", notFor: ["sales"] },
       { to: "/reports/daily", label: "รายงานผลประจำวัน", min: "manager" },
+      { to: "/reports/stock-out", label: "สรุปสินค้าออก (แยกตามรถ)", min: "manager" },
       { to: "/daily-summary", label: "สรุปยอดขายรายวัน", min: "manager" },
     ],
   },

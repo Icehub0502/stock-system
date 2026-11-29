@@ -37,6 +37,89 @@ function todayLocal() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// a car that came in on an earlier day and is still in the shop can take parts today
+const CAR_LOOKBACK_DAYS = 14;
+const ACTIVE_JOB_STATUSES = ['received', 'inspecting', 'quoted', 'approved', 'repairing', 'aligning', 'ready'];
+const MAX_PLATE = 30;
+
+function addDays(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function plateLabel(plate, province) {
+  return [plate, province].map((s) => String(s || '').trim()).filter(Boolean).join(' ');
+}
+
+// Every deduction names its car (the owner's rule, 2026-11-29). body: job_id (picked from the board), or
+// vehicle_plate (typed, the car is not on the board), or no_vehicle: true with a note (shop use).
+// Returns { car, vehicleModel } or { status, error }.
+async function resolveCar(conn, body, note, shopId) {
+  const jobId = body.job_id === undefined || body.job_id === null || body.job_id === '' ? null : parseId(body.job_id);
+  if (body.job_id !== undefined && body.job_id !== null && body.job_id !== '' && !jobId) {
+    return { status: 400, error: 'ข้อมูลรถไม่ถูกต้อง' };
+  }
+  if (jobId) {
+    const [[job]] = await conn.execute(
+      `SELECT j.id, v.license_plate, v.province, v.brand, v.model
+       FROM jobs j LEFT JOIN vehicles v ON v.id = j.vehicle_id
+       WHERE j.id = ? AND j.shop_id = ?`,
+      [jobId, shopId]
+    );
+    if (!job) return { status: 404, error: 'ไม่พบรถคันนี้ในกระดานงาน' };
+    const vehicleModel = [job.brand, job.model].map((s) => String(s || '').trim()).filter(Boolean).join(' ').slice(0, 150) || null;
+    return { car: { jobId: job.id, plate: plateLabel(job.license_plate, job.province).slice(0, 60) || null }, vehicleModel };
+  }
+  const plate = String(body.vehicle_plate ?? '').trim().replace(/\s+/g, ' ');
+  if (plate) {
+    if (plate.length > MAX_PLATE || !/\d/.test(plate)) return { status: 400, error: 'ทะเบียนรถไม่ถูกต้อง' };
+    return { car: { plate }, vehicleModel: null };
+  }
+  if (body.no_vehicle === true) {
+    if (!note) return { status: 400, error: 'ไม่ใช่ของรถ ต้องใส่หมายเหตุว่าเอาไปใช้อะไร' };
+    return { car: { noVehicle: true }, vehicleModel: null };
+  }
+  return { status: 400, error: 'กรุณาเลือกรถที่ใช้อะไหล่นี้ (หรือพิมพ์ทะเบียน)' };
+}
+
+// The cars a part can be paid out to on a day: that day's job cards, and cars from the days before still in the
+// shop. Open to every role that can pay parts out (the scan page of a technician uses it).
+router.get('/cars', async (req, res) => {
+  const date = isRealDate(String(req.query.date || '')) ? String(req.query.date) : todayLocal();
+  try {
+    const [rows] = await pool.query(
+      `SELECT j.id, j.queue_no, j.job_date, j.status, c.customer_name,
+              v.license_plate, v.province, v.brand, v.model, q.quotation_no
+       FROM jobs j
+       LEFT JOIN customers c ON c.id = j.customer_id
+       LEFT JOIN vehicles v ON v.id = j.vehicle_id
+       LEFT JOIN quotations q ON q.id = j.quotation_id AND q.shop_id = j.shop_id
+       WHERE j.shop_id = ?
+         AND (j.job_date = ? OR (j.job_date >= ? AND j.job_date < ? AND j.status IN (?)))
+       ORDER BY j.job_date DESC, j.queue_no IS NULL, j.queue_no + 0, j.id`,
+      [req.shopId, date, addDays(date, -CAR_LOOKBACK_DAYS), date, ACTIVE_JOB_STATUSES]
+    );
+    res.json({
+      success: true,
+      date,
+      data: rows.map((r) => ({
+        job_id: r.id,
+        queue_no: r.queue_no,
+        job_date: String(r.job_date).slice(0, 10),
+        status: r.status,
+        customer_name: r.customer_name,
+        plate: plateLabel(r.license_plate, r.province),
+        vehicle: [r.brand, r.model].filter(Boolean).join(' '),
+        quotation_no: r.quotation_no,
+      })),
+    });
+  } catch (err) {
+    console.error('Error loading cars for a deduction:', err);
+    res.status(500).json({ error: 'โหลดรายชื่อรถไม่สำเร็จ' });
+  }
+});
+
 // What the caller paid out themselves in the last UNDO_MINUTES minutes, newest first: the scan page lists these
 // after a refresh so a wrong part can still be given back
 router.get('/mine/recent', async (req, res) => {
@@ -70,7 +153,8 @@ router.get('/mine/recent', async (req, res) => {
   }
 });
 
-// body: { item_id, lines: [{ position, qty }], vehicle_model?, deduction_date?, note? }
+// body: { item_id, lines: [{ position, qty }], job_id | vehicle_plate | no_vehicle (one is required, see resolveCar),
+//         vehicle_model?, deduction_date?, note? }
 // ของธรรมดา (ไม่แยกตำแหน่ง) ส่ง lines เป็น [{ qty }] (position ว่าง)
 router.post('/', async (req, res) => {
   const body = req.body || {};
@@ -111,8 +195,14 @@ router.post('/', async (req, res) => {
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
+    const resolved = await resolveCar(conn, body, note, req.shopId);
+    if (resolved.error) {
+      await conn.rollback();
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
     const taken = await deductStock(conn, {
-      itemId, lines, note, vehicleModel, movedAt, userId: req.user.id, shopId: req.shopId,
+      itemId, lines, note, vehicleModel: vehicleModel || resolved.vehicleModel, movedAt, car: resolved.car,
+      userId: req.user.id, shopId: req.shopId,
     });
     if (taken.error) {
       await conn.rollback();

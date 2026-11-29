@@ -45,7 +45,8 @@ describe('/api/stock-deductions — ตัดสต๊อกของสต๊�
     return res.body.id;
   }
   const getItem = async (code) => (await asOffice(request(app).get('/api/stock-items')).query({ q: code })).body[0];
-  const deduct = (as, body) => as(request(app).post('/api/stock-deductions')).send(body);
+  // every deduction names its car; these tests are about the stock, so a typed plate stands in for it
+  const deduct = (as, body) => as(request(app).post('/api/stock-deductions')).send({ vehicle_plate: 'ทดสอบ 1234', ...body });
 
   test('ของธรรมดา: ตัดแล้วยอดลด มีประวัติ และตัดเกินยอดไม่ได้', async () => {
     const id = await createItem({ oem_code: `D1-${suffix}`, stock_qty: 5 });

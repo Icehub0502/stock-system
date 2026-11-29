@@ -308,9 +308,9 @@ describe('stock (combined stock is per shop)', () => {
   });
 
   test('deducting and receiving only touch the caller shop stock', async () => {
-    const deduct = await request(app).post('/api/stock-deductions').set(as(tokenB)).send({ item_id: itemA, lines: [{ qty: 1 }] });
+    const deduct = await request(app).post('/api/stock-deductions').set(as(tokenB)).send({ item_id: itemA, lines: [{ qty: 1 }], vehicle_plate: 'ทดสอบ 1234' });
     expect(deduct.status).toBe(404);
-    const ok = await request(app).post('/api/stock-deductions').set(as(tokenB)).send({ item_id: itemB, lines: [{ qty: 2 }] });
+    const ok = await request(app).post('/api/stock-deductions').set(as(tokenB)).send({ item_id: itemB, lines: [{ qty: 2 }], vehicle_plate: 'ทดสอบ 1234' });
     expect(ok.status).toBe(201);
     expect(ok.body.stock_qty).toBe(5);
     const [[a]] = await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [itemA]);

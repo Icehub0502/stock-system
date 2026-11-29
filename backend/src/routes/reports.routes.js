@@ -7,6 +7,7 @@ const pool = require('../db/pool');
 const { authenticate, requireManager } = require('../middleware/auth');
 const { MAIN_PATH } = require('../utils/jobStatusFlow');
 const { loadReceiptsByDate, methodBreakdown } = require('../utils/receiptsByDate');
+const { loadDeductions, buildCarGroups } = require('../utils/stockOutReport');
 
 const router = express.Router();
 router.use(authenticate);
@@ -123,60 +124,6 @@ function countOutcomes(jobs) {
   return counts;
 }
 
-async function loadDeductions(shopId, date) {
-  const [fromUtc, toUtc] = utcRangeOfThaiDay(date);
-  // moved_at is set only when the deduction was dated by hand; its date part is the day picked on the page
-  const [moves] = await pool.execute(
-    `SELECT m.id, COALESCE(m.moved_at, m.created_at) AS at, (m.moved_at IS NOT NULL) AS backdated,
-            m.vehicle_model, m.position, (m.qty_before - m.qty_after) AS qty, m.note,
-            COALESCE(p.oem_code, i.oem_code) AS part_code, i.description AS part_name,
-            c.name AS category_name, u.full_name AS user_name
-     FROM stock_item_movements m
-     JOIN stock_items i ON i.id = m.item_id
-     JOIN stock_categories c ON c.id = i.category_id
-     LEFT JOIN stock_item_positions p ON p.item_id = m.item_id AND p.position = m.position
-     LEFT JOIN users u ON u.id = m.user_id
-     WHERE i.shop_id = ? AND m.reason = 'deduct' AND m.voided_at IS NULL
-       AND ((m.moved_at IS NULL AND m.created_at >= ? AND m.created_at < ?)
-         OR (m.moved_at >= ? AND m.moved_at < ?))
-     ORDER BY at`,
-    [shopId, fromUtc, toUtc, `${date} 00:00:00`, `${addDays(date, 1)} 00:00:00`]
-  );
-  const rows = moves.map((m) => ({
-    id: `m${m.id}`,
-    at: m.backdated ? null : m.at,
-    vehicle_model: m.vehicle_model,
-    qty: Number(m.qty),
-    part_code: m.part_code,
-    part_name: m.part_name,
-    position: m.position,
-    category_name: m.category_name,
-    user_name: m.user_name,
-    note: m.note,
-  }));
-  // the old rack / wing-arm stock (shop 1 only, stopped in 2026-10); rows already copied into stock_item_movements
-  // are not counted twice
-  if (shopId === 1) {
-    // tenant-ok: the legacy rack / wing-arm tables belong to shop 1 only
-    const [legacy] = await pool.execute(
-      `SELECT t.id, t.created_at AS at, t.vehicle_model, t.qty, t.note,
-              COALESCE(r.model_code, w.sku) AS part_code, COALESCE(r.name, w.name) AS part_name,
-              IF(t.rack_id IS NOT NULL, 'แร็ค (ระบบเก่า)', 'ปีกนก (ระบบเก่า)') AS category_name, u.full_name AS user_name
-       FROM transactions t
-       LEFT JOIN racks r ON r.id = t.rack_id
-       LEFT JOIN wing_arms w ON w.id = t.wing_arm_id
-       LEFT JOIN users u ON u.id = t.user_id
-       WHERE t.type = 'OUT' AND t.created_at >= ? AND t.created_at < ?
-         AND NOT EXISTS (SELECT 1 FROM stock_item_movements sm WHERE sm.legacy_tx_id = t.id)`,
-      [fromUtc, toUtc]
-    );
-    for (const t of legacy) {
-      rows.push({ id: `t${t.id}`, at: t.at, vehicle_model: t.vehicle_model, qty: Number(t.qty), part_code: t.part_code, part_name: t.part_name, position: null, category_name: t.category_name, user_name: t.user_name, note: t.note });
-    }
-  }
-  return rows;
-}
-
 async function loadReceived(shopId, date) {
   const [fromUtc, toUtc] = utcRangeOfThaiDay(date);
   const [moves] = await pool.execute(
@@ -244,7 +191,7 @@ router.get('/daily', requireManager, async (req, res) => {
     const [jobs, receipts, deductions, received, salesByDay] = await Promise.all([
       loadJobs(req.shopId, trendFrom, date),
       loadReceiptsByDate(req.shopId, date),
-      loadDeductions(req.shopId, date),
+      loadDeductions(req.shopId, date, date),
       loadReceived(req.shopId, date),
       loadSalesTrend(req.shopId, trendFrom, date),
     ]);
@@ -307,6 +254,45 @@ router.get('/daily', requireManager, async (req, res) => {
   } catch (err) {
     console.error('Error loading daily report:', err);
     res.status(500).json({ error: 'โหลดรายงานประจำวันไม่สำเร็จ' });
+  }
+});
+
+const STOCK_OUT_MAX_DAYS = 93;
+
+// สรุปสินค้าออก: every part paid out over a period with its car, and the same grouped by car next to what the car's
+// bills charged. from / to are Thai days, default today; at most STOCK_OUT_MAX_DAYS days.
+router.get('/stock-out', requireManager, async (req, res) => {
+  const from = req.query.from || thaiToday();
+  const to = req.query.to || from;
+  if (!isRealDate(from) || !isRealDate(to)) return res.status(400).json({ error: 'รูปแบบวันที่ไม่ถูกต้อง' });
+  if (to < from) return res.status(400).json({ error: 'วันที่เริ่มต้องไม่หลังวันที่สิ้นสุด' });
+  if (addDays(from, STOCK_OUT_MAX_DAYS - 1) < to) {
+    return res.status(400).json({ error: `เลือกช่วงได้ไม่เกิน ${STOCK_OUT_MAX_DAYS} วัน` });
+  }
+  try {
+    const [rows, jobs] = await Promise.all([loadDeductions(req.shopId, from, to), loadJobs(req.shopId, from, to)]);
+    // the cars of the period whose bill was approved, or that came back for a claim: listed even with nothing paid out
+    const billedJobIds = jobs.filter((j) => j.outcome === 'done' || j.outcome === 'comeback').map((j) => j.id);
+    const groups = await buildCarGroups(req.shopId, rows, billedJobIds);
+    res.json({
+      success: true,
+      data: {
+        from,
+        to,
+        summary: {
+          movements: rows.length,
+          kinds: new Set(rows.map((r) => r.part_code || r.part_name)).size,
+          qty: rows.reduce((s, r) => s + r.qty, 0),
+          cars: groups.cars.filter((c) => c.deductions.length > 0).length + groups.typed.length,
+          without_car: groups.unknown.length,
+        },
+        rows,
+        ...groups,
+      },
+    });
+  } catch (err) {
+    console.error('Error loading the stock-out report:', err);
+    res.status(500).json({ error: 'โหลดสรุปสินค้าออกไม่สำเร็จ' });
   }
 });
 

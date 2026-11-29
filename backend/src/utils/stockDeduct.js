@@ -2,8 +2,9 @@
 // pair), all or nothing, and never below zero. Shared by the stock deduction page and the parts of a claim.
 const { positionsFor, positionLabel } = require('./stockPositions');
 
-// lines: [{ position, qty }]. Returns { movementIds, items, total } or { status, error }.
-async function deductStock(conn, { itemId, lines, note = null, vehicleModel = null, movedAt = null, claimId = null, userId, shopId }) {
+// lines: [{ position, qty }]. car: { jobId, plate, noVehicle }, the car the parts went into (resolved by
+// stockDeductions.routes.js). Returns { movementIds, items, total } or { status, error }.
+async function deductStock(conn, { itemId, lines, note = null, vehicleModel = null, movedAt = null, claimId = null, car = null, userId, shopId }) {
   const [[item]] = await conn.execute(
     `SELECT id, description, has_sides, has_axles, has_levels, stock_qty
      FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1 FOR UPDATE`,
@@ -42,9 +43,11 @@ async function deductStock(conn, { itemId, lines, note = null, vehicleModel = nu
     }
     const [mv] = await conn.execute(
       `INSERT INTO stock_item_movements
-         (item_id, qty_before, qty_after, reason, position, note, user_id, vehicle_model, moved_at, claim_id)
-       VALUES (?, ?, ?, 'deduct', ?, ?, ?, ?, ?, ?)`,
-      [itemId, before, after, line.position, note, userId, vehicleModel, movedAt, claimId]
+         (item_id, qty_before, qty_after, reason, position, note, user_id, vehicle_model, moved_at, claim_id,
+          job_id, vehicle_plate, no_vehicle)
+       VALUES (?, ?, ?, 'deduct', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [itemId, before, after, line.position, note, userId, vehicleModel, movedAt, claimId,
+        car?.jobId ?? null, car?.plate ?? null, car?.noVehicle ? 1 : 0]
     );
     movementIds.push(mv.insertId);
     items.push({ position: line.position, qty_after: after });

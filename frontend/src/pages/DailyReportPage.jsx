@@ -3,16 +3,16 @@
 // paid out and received, and the 14-day trend. Any past day can be opened (?date=YYYY-MM-DD), and the report saves as
 // a picture or an A4 PDF. Everything comes from GET /reports/daily in one request.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import client from '../api/client';
 import { formatMoney, formatDbTime, todayStr } from '../utils/format';
 import { jobStatusLabel } from '../utils/jobStatus';
 import { useBranchIdentity } from '../hooks/useDocHeader';
 import { HBarChart, VBarChart, StackedBar } from '../components/charts/BarChart';
 import { exportElementAsPng, exportElementAsPdf } from '../utils/exportReport';
+import { StatCard, Section } from '../components/ReportBlocks';
+import { DATE_RE, shiftDate, thaiLongDate, baht, printedAt, deductionCarText } from '../utils/reportFormat';
 import '../styles/dailyReport.css';
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const OUTCOMES = {
   done: { label: 'ทำ', color: '#16a34a' },
@@ -25,22 +25,11 @@ const OUTCOMES = {
 
 const METHOD_COLORS = ['#0ea5e9', '#16a34a', '#f59e0b', '#8b5cf6', '#ef4444', '#14b8a6', '#64748b'];
 
-function shiftDate(date, days) {
-  const d = new Date(`${date}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function thaiLongDate(date) {
-  return new Date(`${date}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-}
-
 function shortDay(date) {
   const d = new Date(`${date}T00:00:00`);
   return { label: `${d.getDate()}/${d.getMonth() + 1}`, weekday: d.toLocaleDateString('th-TH', { weekday: 'short' }) };
 }
 
-const baht = (v) => `฿${Number(v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
 const compactBaht = (v) => (v >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v)));
 
 function plateOf(row) {
@@ -49,28 +38,6 @@ function plateOf(row) {
 
 function carOf(row) {
   return [row.brand, row.model].filter(Boolean).join(' ') || '-';
-}
-
-function StatCard({ label, value, sub, tone }) {
-  return (
-    <div className={`dr-stat${tone ? ` dr-stat-${tone}` : ''}`}>
-      <div className="dr-stat-label">{label}</div>
-      <div className="dr-stat-value">{value}</div>
-      {sub && <div className="dr-stat-sub">{sub}</div>}
-    </div>
-  );
-}
-
-function Section({ title, count, children }) {
-  return (
-    <section className="dr-section" data-pdf-block>
-      <h2 className="dr-section-title">
-        {title}
-        {count != null && <span className="dr-count">{count}</span>}
-      </h2>
-      {children}
-    </section>
-  );
 }
 
 function OutcomeBadge({ outcome }) {
@@ -194,7 +161,7 @@ export default function DailyReportPage() {
               <div className="dr-header-date">{thaiLongDate(report.date)}</div>
             </div>
             <div className="dr-header-printed">
-              พิมพ์เมื่อ {new Date().toLocaleString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              พิมพ์เมื่อ {printedAt()}
             </div>
           </header>
 
@@ -387,11 +354,14 @@ export default function DailyReportPage() {
           </Section>
 
           <Section title="ประวัติการตัดสต๊อกวันนี้" count={`${report.deductions.length} รายการ`}>
+            <p className="dr-sub" data-html2canvas-ignore>
+              <Link to={`/reports/stock-out?from=${report.date}&to=${report.date}`}>ดูแยกตามรถเทียบกับบิล (สรุปสินค้าออก) →</Link>
+            </p>
             {report.deductions.length === 0 ? <p className="dr-empty">วันนี้ไม่มีการตัดสต๊อก</p> : (
               <div className="dr-table-wrap">
                 <table className="dr-table">
                   <thead>
-                    <tr><th>เวลา</th><th>รหัส</th><th>รายการ</th><th>หมวด</th><th>รุ่นรถ</th><th className="num">จำนวน</th><th>ผู้ตัด</th></tr>
+                    <tr><th>เวลา</th><th>รหัส</th><th>รายการ</th><th>หมวด</th><th>รถ</th><th className="num">จำนวน</th><th>ผู้ตัด</th></tr>
                   </thead>
                   <tbody>
                     {report.deductions.map((d) => (
@@ -400,7 +370,7 @@ export default function DailyReportPage() {
                         <td>{d.part_code || '-'}</td>
                         <td className="dr-wrap">{d.part_name || '-'}</td>
                         <td>{d.category_name || '-'}</td>
-                        <td>{d.vehicle_model || '-'}</td>
+                        <td className="dr-wrap">{deductionCarText(d)}</td>
                         <td className="num">{d.qty}</td>
                         <td>{d.user_name || '-'}</td>
                       </tr>

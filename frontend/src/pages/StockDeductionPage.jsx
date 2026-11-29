@@ -3,6 +3,8 @@ import client from '../api/client';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import PositionChip from '../components/PositionChip';
 import { positionLabel } from '../utils/stockPositions';
+import DeductionCarPicker from '../components/DeductionCarPicker';
+import { carLabel, carPayload } from '../utils/deductionCar';
 
 // หน้าตัดสต๊อก — ตัดจาก "สต๊อกรวม" (stock_items) ผ่าน POST /api/stock-deductions
 // (เดิมตัดจากตารางเก่า racks/wing_arms ทำให้ยอดสต๊อกรวมไม่ลด)
@@ -11,6 +13,8 @@ import { positionLabel } from '../utils/stockPositions';
 // แล้วตัดพร้อมกันในครั้งเดียว (ตำแหน่งไหนสต๊อกไม่พอ = ไม่ตัดเลยสักตำแหน่ง) — ชิ้นที่แยกซ้าย/ขวาอย่าง
 // เดียว (ปีกนกใช้ทีละคู่) ติ๊กทั้งสองข้างไว้ให้เป็นค่าเริ่มต้น
 // เลือก "รุ่นรถ" แบบ 2 ขั้น (ยี่ห้อ → รุ่น) จากแคตตาล็อก vehicle_models ไว้สรุปในหน้ารายงาน
+// Every deduction names its car (DeductionCarPicker): the car stays picked for the next part, so the parts of one car
+// are paid out one after another without picking it again. A car from the board fills the model by itself.
 
 const ALL_TAB = 'all';
 
@@ -42,6 +46,7 @@ export default function StockDeductionPage() {
   const [models, setModels] = useState([]);
   const [model, setModel] = useState('');
   const [note, setNote] = useState('');
+  const [car, setCar] = useState(null);
   const [txDate, setTxDate] = useState(todayLocalDate());
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -157,23 +162,25 @@ export default function StockDeductionPage() {
       }
       if (payloadLines.length === 0) return setErrorMsg('กรุณาติ๊กเลือกตำแหน่งที่จะตัดอย่างน้อย 1 ตำแหน่ง');
     }
+    if (!car) return setErrorMsg('กรุณาเลือกรถที่ใช้อะไหล่นี้ (หรือพิมพ์ทะเบียน)');
     if (!txDate) return setErrorMsg('กรุณาระบุวันที่ตัดสต๊อก');
     if (txDate > todayLocalDate()) return setErrorMsg('เลือกวันที่ในอนาคตไม่ได้');
 
     setSubmitting(true);
     try {
-      const vehicleModel = brand ? `${brand} ${model}`.trim() : null;
+      const vehicleModel = car.type !== 'job' && brand ? `${brand} ${model}`.trim() : null;
       await client.post('/stock-deductions', {
         item_id: selected.id,
         lines: payloadLines,
         vehicle_model: vehicleModel,
         deduction_date: txDate,
         note,
+        ...carPayload(car, note),
       });
       const summary = payloadLines
         .map((l) => (l.position ? `${positionLabel(l.position)} ${l.qty}` : `${l.qty}`))
         .join(' + ');
-      setSuccessMsg(`ตัดสต๊อก "${selected.description || selected.oem_code}" (${summary}) สำเร็จ`);
+      setSuccessMsg(`ตัดสต๊อก "${selected.description || selected.oem_code}" (${summary}) ให้ ${carLabel(car)} สำเร็จ`);
       resetForm();
       loadItems({ silent: true });
     } catch (err) {
@@ -307,13 +314,19 @@ export default function StockDeductionPage() {
                 </>
               )}
 
-              <label>ยี่ห้อรถ</label>
-              <select value={brand} onChange={(e) => { setBrand(e.target.value); setModel(''); }}>
-                <option value="">-- เลือกยี่ห้อ --</option>
-                {brands.map((b) => <option key={b} value={b}>{b}</option>)}
-              </select>
+              <DeductionCarPicker date={txDate || todayLocalDate()} value={car} onChange={(next) => { setCar(next); setErrorMsg(''); }} />
 
-              {brand && (
+              {car && car.type !== 'job' && (
+                <>
+                  <label>ยี่ห้อรถ</label>
+                  <select value={brand} onChange={(e) => { setBrand(e.target.value); setModel(''); }}>
+                    <option value="">-- เลือกยี่ห้อ --</option>
+                    {brands.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                </>
+              )}
+
+              {car && car.type !== 'job' && brand && (
                 <>
                   <label>รุ่นรถ</label>
                   <select value={model} onChange={(e) => setModel(e.target.value)}>
@@ -324,7 +337,7 @@ export default function StockDeductionPage() {
               )}
 
               <label>วันที่ตัดสต๊อก</label>
-              <input type="date" value={txDate} max={todayLocalDate()} onChange={(e) => setTxDate(e.target.value)} required />
+              <input type="date" value={txDate} max={todayLocalDate()} onChange={(e) => { setTxDate(e.target.value); setCar(null); }} required />
               {txDate !== todayLocalDate() && (
                 <p style={{ margin: '4px 0 0', color: '#92400e', fontSize: 13 }}>
                   ⚠️ กำลังตัดสต๊อกย้อนหลัง — จะถูกบันทึกเป็นวันที่ {txDate}
@@ -332,7 +345,7 @@ export default function StockDeductionPage() {
               )}
 
               <label>หมายเหตุ</label>
-              <input type="text" placeholder="เช่น คิว 12 / ใบเสร็จ IV..." value={note} maxLength={255} onChange={(e) => setNote(e.target.value)} />
+              <input type="text" placeholder="(ถ้ามี)" value={note} maxLength={255} onChange={(e) => setNote(e.target.value)} />
 
               {errorMsg && <p className="error-text">{errorMsg}</p>}
 

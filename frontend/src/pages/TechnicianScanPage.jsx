@@ -11,6 +11,8 @@ import BatchScanOverlay from '../components/BatchScanOverlay';
 import BatchScanReview from '../components/BatchScanReview';
 import useScanBasket, { basketSessionIds, basketSummary } from '../hooks/useScanBasket';
 import { NO_DECISIONS, cleanScannedCode, prepareScanSound } from '../utils/scanBatch';
+import DeductionCarPicker from '../components/DeductionCarPicker';
+import { carLabel, carPayload } from '../utils/deductionCar';
 
 // ─────────────────────────────────────────
 //  ICONS
@@ -490,6 +492,7 @@ export default function TechnicianScanPage() {
   const isOffice = hasRole(user, 'office');
   const [step, setStep]           = useState(STEP.MODE);
   const [mode, setMode]           = useState(null);           // 'IN' | 'OUT'
+  const [car, setCar]             = useState(null);           // pay-out: the car the parts go into (utils/deductionCar.js), required
   const [invoice, setInvoice]     = useState('');
   const [billDate, setBillDate]   = useState(todayStr());     // วันของบิล (คีย์ย้อนหลังได้)
   const [invoiceErr, setInvoiceErr] = useState('');
@@ -851,6 +854,7 @@ export default function TechnicianScanPage() {
         const res = await client.post('/stock-deductions', {
           item_id: scannedItem.item_id,
           lines: [{ position: scannedItem.position || undefined, qty }],
+          ...carPayload(car),
         });
         const label = scannedItem.name;
         const movementId = res.data.movement_ids?.[0] ?? null;
@@ -867,7 +871,7 @@ export default function TechnicianScanPage() {
         setToast({
           ok: true,
           title: `จ่ายออกสำเร็จ — ${label.slice(0, 22)}`,
-          body: `จำนวน ${qty} ชิ้น · คงเหลือ ${remaining} ชิ้น`,
+          body: `จำนวน ${qty} ชิ้น · คงเหลือ ${remaining} ชิ้น · ${carLabel(car)}`,
         });
       }
       setScannedItem(null);
@@ -894,7 +898,7 @@ export default function TechnicianScanPage() {
   const clearToast = useCallback(() => setToast(null), []);
 
   const resetAll = () => {
-    setStep(STEP.MODE); setMode(null); setSession(null);
+    setStep(STEP.MODE); setMode(null); setSession(null); setCar(null);
     setInvoice(''); setInvoiceErr(''); setOrders([]);
     setSupplier(''); setSupplierOther(false); setSupplierErr('');
     setBillDate(todayStr());
@@ -904,6 +908,8 @@ export default function TechnicianScanPage() {
   };
 
   const isIN = mode === 'IN';
+  // pay-out names its car first: nothing can be scanned until a car is picked
+  const needCar = !isIN && !car;
   const totalQty = orders.reduce((s, o) => s + Number(o.qty || 0), 0);
   const sign = isIN ? '+' : '−';
   // รายการที่สแกนไว้แล้วแต่ยังไม่บวกสต๊อก (โหมดรับเข้า — บวกจริงตอนกดเสร็จสิ้น/ยืนยัน)
@@ -1108,6 +1114,14 @@ export default function TechnicianScanPage() {
             )}
           </section>
 
+          {!isIN && (
+            <section className="scan-card scan-car">
+              <div className="scan-card-body">
+                <DeductionCarPicker date={todayStr()} value={car} onChange={setCar} />
+              </div>
+            </section>
+          )}
+
           {isIN && basket.items.length > 0 && (
             <section className="scan-basket-note">
               <p>สแกนไว้ <b>{basket.items.length} รหัส · {basket.totalQty} ชิ้น</b> ยังไม่เข้าบิล</p>
@@ -1115,7 +1129,7 @@ export default function TechnicianScanPage() {
             </section>
           )}
 
-          <form className="scan-code-entry" onSubmit={handleCodeEntry}>
+          {!needCar && <form className="scan-code-entry" onSubmit={handleCodeEntry}>
             <label className="scan-label" htmlFor="scan-code-entry">พิมพ์รหัสอะไหล่ หรือกดสแกนด้านล่าง</label>
             <div className="scan-code-entry-row">
               <input
@@ -1134,14 +1148,14 @@ export default function TechnicianScanPage() {
               </button>
             </div>
             {isIN && <p className="scan-code-entry-hint">มีในสต๊อกรวม = ใส่จำนวนได้เลย · ยังไม่มี = กรอกเป็นรหัสใหม่เข้าบิลได้ทันที</p>}
-          </form>
+          </form>}
 
           <section className="scan-list" aria-label="รายการที่สแกน">
             {orders.length === 0 ? (
               <div className="scan-empty">
                 <span className="scan-empty-icon"><IconQR /></span>
                 <p>ยังไม่มีรายการ</p>
-                <small>พิมพ์รหัสด้านบน หรือกดปุ่ม "สแกน" ด้านล่างเพื่อเริ่ม{isIN ? ' สแกนต่อกันได้หลายชิ้น' : ''}</small>
+                <small>{needCar ? 'เลือกรถที่จะใช้อะไหล่ด้านบนก่อน แล้วจึงสแกน' : <>พิมพ์รหัสด้านบน หรือกดปุ่ม "สแกน" ด้านล่างเพื่อเริ่ม{isIN ? ' สแกนต่อกันได้หลายชิ้น' : ''}</>}</small>
               </div>
             ) : (
               orders.map((o, i) => (
@@ -1159,13 +1173,14 @@ export default function TechnicianScanPage() {
           {/* แถบปุ่มล่าง — กรอกเอง / สแกน / เสร็จสิ้น (วางเหนือเมนูล่างบนมือถือ ไม่ถูกบัง) */}
           <div className="scan-dock">
             <div className="scan-dock-inner">
-              <button type="button" className="scan-dock-btn scan-dock-btn--side" onClick={() => { setManualQuery(''); setManualOpen(true); }}>
+              <button type="button" className="scan-dock-btn scan-dock-btn--side" disabled={needCar} onClick={() => { setManualQuery(''); setManualOpen(true); }}>
                 <IconSearch />
                 <span>ค้นหาเอง</span>
               </button>
               <button
                 type="button"
                 className="scan-dock-btn scan-dock-btn--scan"
+                disabled={needCar}
                 onClick={() => {
                   if (isIN) { prepareScanSound(); setBatchScanning(true); } else setScanning(true);
                 }}

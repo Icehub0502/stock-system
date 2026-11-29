@@ -128,9 +128,9 @@ describe('/api/stock-items pairs', () => {
     expect(Number((await row(left)).avg_cost)).toBe(133.33);
 
     // a deduction now asks for a side and takes it from that side
-    const none = await as(request(app).post('/api/stock-deductions')).send({ item_id: left, lines: [{ position: null, qty: 1 }] });
+    const none = await as(request(app).post('/api/stock-deductions')).send({ item_id: left, lines: [{ position: null, qty: 1 }], vehicle_plate: 'ทดสอบ 1234' });
     expect(none.status).toBe(400);
-    const out = await as(request(app).post('/api/stock-deductions')).send({ item_id: left, lines: [{ position: 'right', qty: 1 }] });
+    const out = await as(request(app).post('/api/stock-deductions')).send({ item_id: left, lines: [{ position: 'right', qty: 1 }], vehicle_plate: 'ทดสอบ 1234' });
     expect(out.status).toBe(201);
     expect((await positions(left)).map((p) => p.qty)).toEqual([3, 4]);
   });
@@ -138,7 +138,7 @@ describe('/api/stock-items pairs', () => {
   test('the undo gives back two items with what each side holds now, and their own history', async () => {
     const { left, right, leftCode, rightCode } = await makePair(3, 2);
     await pair({ left_id: left, right_id: right, description: 'ชื่อใหม่' });
-    await as(request(app).post('/api/stock-deductions')).send({ item_id: left, lines: [{ position: 'right', qty: 1 }] });
+    await as(request(app).post('/api/stock-deductions')).send({ item_id: left, lines: [{ position: 'right', qty: 1 }], vehicle_plate: 'ทดสอบ 1234' });
 
     const res = await unpair(left);
     expect(res.status).toBe(200);

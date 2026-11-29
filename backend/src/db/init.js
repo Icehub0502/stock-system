@@ -1126,6 +1126,14 @@ async function initDatabase() {
   await conn.query(`ALTER TABLE stock_item_movements ADD COLUMN moved_at DATETIME DEFAULT NULL`).catch(ignoreIfAlreadyApplied);
   await conn.query(`ALTER TABLE stock_item_movements ADD COLUMN legacy_tx_id BIGINT DEFAULT NULL`).catch(ignoreIfAlreadyApplied);
   await conn.query(`ALTER TABLE stock_item_movements ADD UNIQUE KEY uq_sim_legacy_tx (legacy_tx_id)`).catch(ignoreIfAlreadyApplied);
+  // Which car a deduction was for (the owner's rule, 2026-11-29: every deduction names its car, for the stock-out
+  // report by car and bill). job_id = the job card picked from the board; vehicle_plate = the plate as shown then
+  // (a snapshot, or typed by hand when the car is not on the board); no_vehicle = not for a car (shop use, with a note).
+  // Rows from before this rule have none of them.
+  await conn.query(`ALTER TABLE stock_item_movements ADD COLUMN job_id BIGINT UNSIGNED DEFAULT NULL`).catch(ignoreIfAlreadyApplied);
+  await conn.query(`ALTER TABLE stock_item_movements ADD COLUMN vehicle_plate VARCHAR(60) DEFAULT NULL`).catch(ignoreIfAlreadyApplied);
+  await conn.query(`ALTER TABLE stock_item_movements ADD COLUMN no_vehicle TINYINT(1) NOT NULL DEFAULT 0`).catch(ignoreIfAlreadyApplied);
+  await conn.query(`ALTER TABLE stock_item_movements ADD INDEX idx_sim_job (job_id)`).catch(ignoreIfAlreadyApplied);
 
   // รายการรับเข้าที่ "ยังไม่บวกสต๊อก" ของบิลที่กำลังสแกน — สแกน/กรอกจำนวนแล้วเก็บไว้ที่นี่ก่อน
   // (แก้จำนวน/ลบได้) ยอดสต๊อกจริงบวกตอนกดเสร็จสิ้นเท่านั้น (POST /stock-receive/sessions/:id/commit)
