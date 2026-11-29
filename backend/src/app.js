@@ -60,6 +60,7 @@ const ownerRoutes = require('./routes/owner.routes');
 const ownerStatsRoutes = require('./routes/ownerStats.routes');
 const devActivityRoutes = require('./routes/devActivity.routes');
 const suppliersRoutes = require('./routes/suppliers.routes');
+const reportsRoutes = require('./routes/reports.routes');
 const { activityLogger } = require('./middleware/activityLogger');
 
 const { UPLOADS_DIR } = require('./utils/photoStorage');
@@ -152,6 +153,7 @@ function createApp() {
   app.use('/api/customers', customersRoutes);
   app.use('/api/quotations', quotationRoutes);
   app.use('/api/receipts', receiptsRoutes);
+  app.use('/api/reports', reportsRoutes);
   app.use('/api/receipt-reissues', receiptReissuesRoutes);
   app.use('/api/vehicles', vehiclesRoutes);
   app.use('/api/vehicle-history', vehicleHistoryRoutes);

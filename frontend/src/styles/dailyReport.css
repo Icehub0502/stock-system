@@ -1,0 +1,241 @@
+/* รายงานผลประจำวัน (pages/DailyReportPage.jsx) */
+.dr-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.dr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+.dr-title {
+  margin: 0;
+  font-size: 1.5rem;
+  flex: 1 1 auto;
+}
+.dr-date-controls,
+.dr-export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dr-date-controls input[type='date'] {
+  padding: 9px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-size: 0.95rem;
+}
+.dr-date-controls .btn:disabled,
+.dr-export .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.dr-loading {
+  color: #6b7280;
+}
+
+/* the part that is saved as a picture / PDF */
+.dr-report {
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  transition: opacity 0.15s;
+}
+.dr-report-loading {
+  opacity: 0.55;
+}
+
+.dr-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 3px solid #111111;
+}
+.dr-header-shop {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #b45309;
+}
+.dr-header-title {
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: #111111;
+}
+.dr-header-date {
+  font-size: 1.05rem;
+  color: #374151;
+}
+.dr-header-printed {
+  font-size: 0.8rem;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
+.dr-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.dr-mini-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.dr-stat {
+  border: 1px solid #e5e7eb;
+  border-left: 5px solid #94a3b8;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fafafa;
+}
+.dr-stat-good { border-left-color: #16a34a; }
+.dr-stat-bad { border-left-color: #dc2626; }
+.dr-stat-info { border-left-color: #2563eb; }
+.dr-stat-warn { border-left-color: #f59e0b; }
+.dr-stat-money { border-left-color: #0ea5e9; }
+.dr-stat-label {
+  font-size: 0.85rem;
+  color: #4b5563;
+}
+.dr-stat-value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #111827;
+  font-variant-numeric: tabular-nums;
+}
+.dr-stat-sub {
+  font-size: 0.78rem;
+  color: #6b7280;
+}
+
+.dr-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+
+.dr-section {
+  margin-bottom: 18px;
+  padding-top: 4px;
+}
+.dr-section-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+  color: #111827;
+  border-left: 4px solid #f59e0b;
+  padding-left: 8px;
+}
+.dr-count {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #6b7280;
+}
+.dr-empty {
+  margin: 4px 0;
+  color: #6b7280;
+  font-size: 0.9rem;
+}
+
+.dr-table-wrap {
+  overflow-x: auto;
+}
+.dr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.dr-table th,
+.dr-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #e5e7eb;
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.dr-table th {
+  background: #f3f4f6;
+  color: #374151;
+  font-weight: 700;
+}
+.dr-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dr-table .dr-wrap {
+  white-space: normal;
+  min-width: 160px;
+}
+.dr-table tfoot td {
+  font-weight: 800;
+  border-top: 2px solid #9ca3af;
+  background: #fafafa;
+}
+.dr-row-claim td {
+  background: #fefce8;
+}
+.dr-sub {
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+.dr-unpaid {
+  color: #b45309;
+  font-weight: 700;
+}
+/* a dot + coloured text, not a filled pill: html2canvas draws Thai text a few pixels lower than the browser does,
+   so text inside a tight coloured box comes out half outside it in the saved picture */
+.dr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dr-badge-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .dr-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dr-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .dr-page {
+    padding: 10px;
+  }
+  .dr-report {
+    padding: 12px;
+  }
+  .dr-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .dr-title {
+    font-size: 1.25rem;
+  }
+  .dr-stat-value {
+    font-size: 1.2rem;
+  }
+}

@@ -8,6 +8,7 @@ const { formatPhone } = require('../utils/parseLineQueueMessage');
 const { applyReceiptSplits, allowedMethodsForReceipt } = require('../utils/paymentMethods');
 const { emitReceiptEvent, emitQuotationEvent } = require('../realtime');
 const { ownsAll } = require('../utils/tenant');
+const { loadReceiptsByDate } = require('../utils/receiptsByDate');
 
 // ทำให้ตรงรูปแบบเดียวกับที่ customers.routes.js ใช้ กันเบอร์ที่พิมพ์ไม่มีขีดตรงนี้
 // ไปหลุดจากการค้นหาของบอทไลน์ (lineWebhook.routes.js เทียบแบบ phone = ? ตรง ๆ)
@@ -250,38 +251,7 @@ router.get('/by-date', async (req, res) => {
     if (!date) {
       return res.status(400).json({ error: 'กรุณาระบุวันที่' });
     }
-    // receipt_date เป็นคอลัมน์ DATE อยู่แล้ว (ไม่ใช่ DATETIME) เทียบตรง ๆ ได้เลย ไม่ต้อง
-    // ครอบด้วย DATE() — การครอบฟังก์ชันบนคอลัมน์ทำให้ index บน receipt_date ใช้ไม่ได้
-    const [rows] = await pool.execute(
-      `SELECT r.id, r.receipt_no, r.receipt_date, r.total_amount, r.payment_method, r.technician_name, r.remark, r.car_sequence_no,
-              c.customer_name, c.customer_code,
-              v.brand, v.model, v.license_plate,
-              (SELECT GROUP_CONCAT(ri.product_name_snapshot SEPARATOR ', ')
-                 FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_summary,
-              -- the claim case this is the customer's receipt of (the daily summary shows those rows in yellow)
-              (SELECT cl.claim_no FROM claims cl
-                 WHERE cl.charge_receipt_id = r.id AND cl.shop_id = r.shop_id LIMIT 1) AS claim_no
-       FROM receipts r
-       JOIN customers c ON r.customer_id = c.id
-       LEFT JOIN vehicles v ON r.vehicle_id = v.id
-       WHERE r.shop_id = ? AND r.receipt_date = ?
-       ORDER BY r.created_at DESC`,
-      [req.shopId, date]
-    );
-    // แนบรายการแบ่งช่องทางชำระของบิลที่จ่ายหลายช่องทาง (บิลช่องทางเดียวได้ payments = [])
-    if (rows.length > 0) {
-      const ids = rows.map((r) => Number(r.id));
-      const [splitRows] = await pool.query(
-        'SELECT receipt_id, method, amount FROM receipt_payments WHERE receipt_id IN (?) ORDER BY id',
-        [ids]
-      );
-      const byReceipt = new Map();
-      for (const s of splitRows) {
-        if (!byReceipt.has(s.receipt_id)) byReceipt.set(s.receipt_id, []);
-        byReceipt.get(s.receipt_id).push({ method: s.method, amount: Number(s.amount) });
-      }
-      for (const r of rows) r.payments = byReceipt.get(r.id) || [];
-    }
+    const rows = await loadReceiptsByDate(req.shopId, date);
     res.json({ success: true, data: rows });
   } catch (err) {
     console.error('Error loading receipts by date:', err);

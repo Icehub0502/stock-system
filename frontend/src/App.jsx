@@ -42,6 +42,7 @@ const ProductCostPage = lazy(() => import("./pages/ProductCostPage"));
 const ModelPricesPage = lazy(() => import("./pages/ModelPricesPage"));
 const DocHeaderSettingsPage = lazy(() => import("./pages/DocHeaderSettingsPage"));
 const DailySalesSummaryPage = lazy(() => import("./pages/DailySalesSummaryPage"));
+const DailyReportPage = lazy(() => import("./pages/DailyReportPage"));
 const VehicleServiceHistoryPage = lazy(() => import("./pages/VehicleServiceHistoryPage"));
 const FollowUpPage = lazy(() => import("./pages/FollowUpPage"));
 const ClaimDocumentsPage = lazy(() => import("./pages/ClaimDocumentsPage"));
@@ -360,6 +361,14 @@ function AppRoutes() {
             element={
               <ProtectedRoute minRole="manager">
                 <DailySalesSummaryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/reports/daily"
+            element={
+              <ProtectedRoute minRole="manager">
+                <DailyReportPage />
               </ProtectedRoute>
             }
           />
