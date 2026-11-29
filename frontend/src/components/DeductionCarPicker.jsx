@@ -29,6 +29,16 @@ export default function DeductionCarPicker({ date, value, onChange }) {
     return () => { cancelled = true; };
   }, [date, value]);
 
+  // a fresh picker next time: "เปลี่ยนรถ" should list every car again, not the last search
+  const choose = (next) => {
+    setSearch('');
+    setAlt(null);
+    setPlate('');
+    setReason('');
+    setAltError('');
+    onChange(next);
+  };
+
   const shown = useMemo(() => {
     const term = search.trim().toLowerCase().replace(/\s+/g, '');
     if (!term) return cars;
@@ -51,11 +61,11 @@ export default function DeductionCarPicker({ date, value, onChange }) {
 
   const usePlate = () => {
     if (!isPlateLike(plate)) return setAltError('พิมพ์ทะเบียนให้ถูก (ต้องมีตัวเลข ไม่เกิน 30 ตัว)');
-    onChange({ type: 'plate', plate: plate.trim().replace(/\s+/g, ' ') });
+    choose({ type: 'plate', plate: plate.trim().replace(/\s+/g, ' ') });
   };
   const useNone = () => {
     if (!reason.trim()) return setAltError('ใส่เหตุผลว่าเอาไปใช้อะไร');
-    onChange({ type: 'none', reason: reason.trim() });
+    choose({ type: 'none', reason: reason.trim() });
   };
 
   return (
@@ -76,7 +86,7 @@ export default function DeductionCarPicker({ date, value, onChange }) {
           <p className="car-picker-empty">{cars.length === 0 ? 'วันนี้ยังไม่มีรถในกระดานงาน' : 'ไม่พบรถที่ค้นหา'}</p>
         )}
         {!loading && shown.map((c) => (
-          <button key={c.job_id} type="button" role="listitem" className="car-picker-item" onClick={() => onChange({ type: 'job', job: c })}>
+          <button key={c.job_id} type="button" role="listitem" className="car-picker-item" onClick={() => choose({ type: 'job', job: c })}>
             <span className="car-picker-queue">{c.queue_no ? `คิว ${c.queue_no}` : '—'}</span>
             <span className="car-picker-main">
               <strong>{c.plate || 'ไม่มีทะเบียน'}</strong>

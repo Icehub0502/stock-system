@@ -114,7 +114,8 @@ function qtyFromInput(value) {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, 100000) : '';
 }
 
-function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = false }) {
+// target: pay-out only, the car the part goes into (shown so a part is not paid out to the car picked before)
+function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = false, target = '' }) {
   const [qty, setQty] = useState(1);
   const [cost, setCost] = useState('');
   const isIN = mode === 'IN';
@@ -144,6 +145,7 @@ function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = fal
           </div>
           <p className="scan-confirm-name">{label}</p>
         </div>
+        {!isIN && target && <p className="scan-confirm-target">🚗 จ่ายให้ <b>{target}</b></p>}
 
         <div className="scan-confirm-stock">
           <span>สต๊อกปัจจุบัน{item.position ? ` (${positionLabel(item.position)})` : ''}</span>
@@ -305,6 +307,7 @@ function OrderRow({ item, index, mode, onEdit, onDelete, busy }) {
           {item.pending && <span className="scan-pending-chip">รอยืนยัน</span>}
         </div>
         <p className="scan-row-name">{item.name || item.model_name}</p>
+        {item.carText && <p className="scan-row-car">🚗 {item.carText}</p>}
         {item.pending && isIN && (
           <p className="scan-cost-note">{item.unitCost !== null && item.unitCost !== undefined ? `ต้นทุน ฿${item.unitCost}/ชิ้น` : 'ยังไม่ใส่ต้นทุน'}</p>
         )}
@@ -601,7 +604,7 @@ export default function TechnicianScanPage() {
     if (m === 'OUT') {
       client.get('/stock-deductions/mine/recent')
         .then((res) => setOrders((prev) => (prev.length > 0 ? prev : (res.data.data || []).map((d) => ({
-          key: `deduct-${d.id}`, sku: d.code, name: d.name, qty: d.qty, txId: d.id, type: 'stock_item', position: d.position,
+          key: `deduct-${d.id}`, sku: d.code, name: d.name, qty: d.qty, txId: d.id, type: 'stock_item', position: d.position, carText: d.car_text,
         })))))
         .catch(() => {});
     }
@@ -866,6 +869,7 @@ export default function TechnicianScanPage() {
           txId: movementId,
           type: 'stock_item',
           position: scannedItem.position || null,
+          carText: carLabel(car),
         }, ...prev]);
         const remaining = res.data.items?.[0]?.qty_after;
         setToast({
@@ -1253,6 +1257,7 @@ export default function TechnicianScanPage() {
               onCancel={() => { setScannedItem(null); setScannedType(null); setScanning(fromCameraRef.current); }}
               loading={confirmLoading}
               deferred={isIN && scannedType === 'stock_item'}
+              target={carLabel(car)}
             />
           )}
         </div>

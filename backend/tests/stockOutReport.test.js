@@ -135,6 +135,9 @@ describe('every deduction names its car, and สรุปสินค้าอ�
     expect(row).toMatchObject({ job_id: doneJob.jobId, vehicle_plate: `${plate} กรุงเทพมหานคร`, vehicle_model: 'MG ZS', no_vehicle: 0 });
 
     expect((await deduct({ vehicle_plate: `  ${plate.replace(' ', '')}  ` })).status).toBe(201); // typed, same car
+    // after a refresh the scan page lists what the technician paid out, with the car
+    const recent = await as(request(app).get('/api/stock-deductions/mine/recent'), techToken);
+    expect(recent.body.data.find((d) => d.id === picked.body.movement_ids[0]).car_text).toBe(`คิว 3 · ${plate} กรุงเทพมหานคร`);
     expect((await deduct({ vehicle_plate: 'ขข 9999' })).status).toBe(201); // typed, not on the board
     expect((await deduct({ no_vehicle: true, note: NOTE })).status).toBe(201);
   });

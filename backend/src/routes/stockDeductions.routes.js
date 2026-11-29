@@ -126,11 +126,12 @@ router.get('/mine/recent', async (req, res) => {
   try {
     const [rows] = await pool.execute(
       `SELECT m.id, m.position, (m.qty_before - m.qty_after) AS qty, COALESCE(p.oem_code, i.oem_code) AS code,
-              i.description, c.name AS category_name
+              i.description, c.name AS category_name, m.vehicle_plate, m.no_vehicle, j.queue_no
        FROM stock_item_movements m
        JOIN stock_items i ON i.id = m.item_id
        JOIN stock_categories c ON c.id = i.category_id
        LEFT JOIN stock_item_positions p ON p.item_id = m.item_id AND p.position = m.position
+       LEFT JOIN jobs j ON j.id = m.job_id AND j.shop_id = i.shop_id
        WHERE i.shop_id = ? AND m.user_id = ? AND m.reason = 'deduct' AND m.voided_at IS NULL AND m.claim_id IS NULL
          AND m.created_at >= NOW() - INTERVAL ${UNDO_MINUTES} MINUTE
        ORDER BY m.id DESC LIMIT 50`,
@@ -145,6 +146,9 @@ router.get('/mine/recent', async (req, res) => {
         qty: Number(r.qty),
         code: r.code,
         name: `${r.category_name} · ${r.description || r.code}${r.position ? ` (${positionLabel(r.position)})` : ''}`,
+        // the car it went into, as the scan page shows it (utils/deductionCar.js carLabel)
+        car_text: r.no_vehicle ? 'ไม่ใช่ของรถ'
+          : [r.queue_no ? `คิว ${r.queue_no}` : null, r.vehicle_plate].filter(Boolean).join(' · ') || null,
       })),
     });
   } catch (err) {
