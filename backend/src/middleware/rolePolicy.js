@@ -19,6 +19,8 @@ const SALES_MAY_NOT_WRITE = [
   /^\/api\/stock-deductions(\/|$)/,
   /^\/api\/transactions(\/|$)/,
   /^\/api\/suppliers(\/|$)/,
+  /^\/api\/stock-counts(\/|$)/,
+  /^\/api\/job-parts(\/|$)/,
   /^\/api\/claims\/\d+\/parts\/deduct$/,
 ];
 

@@ -14,6 +14,7 @@ import QuotationPrintModal from '../components/QuotationPrintModal';
 import RepairWorksheetPrintModal from '../components/RepairWorksheetPrintModal';
 import WarrantyNumberCard from '../components/WarrantyNumberCard';
 import ReworkJobPanel from '../components/ReworkJobPanel';
+import JobPartsSection from '../components/JobPartsSection';
 import { CASE_BADGE_LABEL } from '../utils/claimCases';
 import CarModelPicker from '../components/CarModelPicker';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
@@ -1136,6 +1137,8 @@ export default function JobDetailPage() {
           )}
         </div>
       )}
+
+      {job.quotation_status === 'approved' && <JobPartsSection jobId={job.id} />}
 
       {job.case_id ? (
         <ReworkJobPanel job={job} onCancelled={() => navigate('/jobs')} />

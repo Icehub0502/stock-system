@@ -1,0 +1,470 @@
+// อะไหล่ของรถ / รายการสั่งอะไหล่, mounted at /api/job-parts. See utils/jobParts.js for how a bill becomes parts and
+// how each part's state is worked out. Switched on per branch (GET/PUT /settings); while it is off nothing is
+// created and the pages say so.
+//
+//   GET   /settings              { enabled, buyer_name }
+//   PUT   /settings              manager and above
+//   GET   /job/:jobId            the parts of a car (brought in line with its approved bill first)
+//   GET   /rows/:id/candidates   stock items to pick for a part (?q= searches every category)
+//   POST  /rows/:id/pick         { item_id, positions: { left: 1, ... } | qty }   office and above
+//   POST  /rows/:id/unpick       office and above
+//   PATCH /rows/:id              { supplier_id, not_needed, order_without_code, note }   office and above
+//   GET   /orders                what to order, grouped by supplier, with the message to send each one
+//   POST  /orders/mark           { row_ids, status: 'ordered' | 'arrived' | 'to_order', supplier_id }   office and above
+const express = require('express');
+const pool = require('../db/pool');
+const { authenticate, requireRole, requireManager } = require('../middleware/auth');
+const { positionsFor, positionLabel } = require('../utils/stockPositions');
+const { loadBillsForJobs } = require('../utils/stockOutReport');
+const {
+  getPartsSettings, syncJobParts, loadPartStates, suggestSuppliers, rankCandidates, suggestPositions,
+  buildOrderMessage, noSupplierNotice, openJobSql, OPEN_JOB_STATUSES,
+} = require('../utils/jobParts');
+
+const router = express.Router();
+router.use(authenticate);
+
+const MAX_QTY = 1000;
+
+function parseId(value) {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+const OFF_MESSAGE = 'ระบบอะไหล่ของรถยังไม่เปิดใช้ที่สาขานี้';
+
+async function requireEnabled(req, res, next) {
+  try {
+    const settings = await getPartsSettings(pool, req.shopId);
+    if (!settings.enabled) return res.status(403).json({ error: OFF_MESSAGE });
+    req.partsSettings = settings;
+    return next();
+  } catch (err) {
+    console.error('Error reading parts settings:', err);
+    return res.status(500).json({ error: 'โหลดการตั้งค่าไม่สำเร็จ' });
+  }
+}
+
+async function loadCategories(db, shopId) {
+  const [rows] = await db.query('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
+  return rows;
+}
+
+// Brings the parts of these jobs (all open jobs of the branch when jobIds is null) in line with their bills
+async function sync(shopId, jobIds = null) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [jobs] = await conn.query(
+      `SELECT j.id, j.customer_id, j.vehicle_id, DATE_FORMAT(j.job_date, '%Y-%m-%d') AS job_date, j.quotation_id, j.claim_id
+       FROM jobs j WHERE j.shop_id = ? AND ${jobIds ? 'j.id IN (?)' : openJobSql()} ORDER BY j.id FOR UPDATE`,
+      jobIds ? [shopId, jobIds] : [shopId, ...OPEN_JOB_STATUSES]
+    );
+    if (jobs.length > 0) {
+      const bills = await loadBillsForJobs(shopId, jobs);
+      await syncJobParts(conn, shopId, jobs, bills, await loadCategories(conn, shopId));
+    }
+    await conn.commit();
+    return jobs;
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+function shapeRow(r, supplier, { showCost }) {
+  return {
+    id: r.id,
+    job_id: r.job_id,
+    line_name: r.line_name,
+    category_id: r.category_id,
+    category_name: r.category_name,
+    item_id: r.item_id,
+    item_description: r.item_description,
+    code: r.code,
+    position: r.position,
+    position_label: r.position_label,
+    qty: r.qty,
+    state: r.state,
+    state_label: r.state_label,
+    used: r.used,
+    covered: r.covered,
+    short: r.short,
+    stock_now: r.stock_now,
+    off_bill: Boolean(r.off_bill),
+    order_without_code: Boolean(r.order_without_code),
+    order_status: r.order_status,
+    ordered_at: r.ordered_at,
+    ordered_by_name: r.ordered_by_name,
+    arrived_at: r.arrived_at,
+    note: r.note,
+    car: {
+      queue_no: r.queue_no,
+      job_date: r.job_date ? String(r.job_date instanceof Date ? r.job_date.toISOString() : r.job_date).slice(0, 10) : null,
+      plate: [r.license_plate, r.province].filter(Boolean).join(' '),
+      vehicle: [r.brand, r.model, r.year ? `ปี ${r.year}` : null].filter(Boolean).join(' '),
+    },
+    supplier_id: supplier.supplier_id,
+    supplier_name: supplier.supplier_name,
+    supplier_source: supplier.supplier_source,
+    last_buy: showCost ? supplier.last_buy : (supplier.last_buy ? { ...supplier.last_buy, unit_cost: null } : null),
+  };
+}
+
+async function shapeRows(shopId, rows, user) {
+  const suppliers = await suggestSuppliers(pool, shopId, rows);
+  const showCost = user.role !== 'sales';
+  return rows.map((r, i) => shapeRow(r, suppliers[i], { showCost }));
+}
+
+router.get('/settings', async (req, res) => {
+  try {
+    res.json({ success: true, data: await getPartsSettings(pool, req.shopId) });
+  } catch (err) {
+    console.error('Error loading parts settings:', err);
+    res.status(500).json({ error: 'โหลดการตั้งค่าไม่สำเร็จ' });
+  }
+});
+
+router.put('/settings', requireManager, async (req, res) => {
+  const body = req.body || {};
+  if (body.enabled !== undefined && typeof body.enabled !== 'boolean') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  const buyer = body.buyer_name === undefined ? undefined : String(body.buyer_name ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  try {
+    const write = (key, value) => pool.execute(
+      'INSERT INTO app_settings (shop_id, `key`, value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
+      [req.shopId, key, value]
+    );
+    if (body.enabled !== undefined) await write('parts_tracking', body.enabled ? '1' : '0');
+    if (buyer !== undefined) await write('parts_buyer_name', buyer);
+    res.json({ success: true, data: await getPartsSettings(pool, req.shopId) });
+  } catch (err) {
+    console.error('Error saving parts settings:', err);
+    res.status(500).json({ error: 'บันทึกการตั้งค่าไม่สำเร็จ' });
+  }
+});
+
+router.get('/job/:jobId', async (req, res) => {
+  const jobId = parseId(req.params.jobId);
+  if (!jobId) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  try {
+    const settings = await getPartsSettings(pool, req.shopId);
+    if (!settings.enabled) return res.json({ success: true, data: { enabled: false } });
+    const jobs = await sync(req.shopId, [jobId]);
+    if (jobs.length === 0) return res.status(404).json({ error: 'ไม่พบงานนี้' });
+    const rows = await loadPartStates(pool, req.shopId, { jobIds: [jobId] });
+    res.json({
+      success: true,
+      data: {
+        enabled: true,
+        buyer_name: settings.buyer_name,
+        no_supplier_notice: noSupplierNotice(settings.buyer_name),
+        rows: await shapeRows(req.shopId, rows, req.user),
+      },
+    });
+  } catch (err) {
+    console.error('Error loading the parts of a job:', err);
+    res.status(500).json({ error: 'โหลดรายการอะไหล่ของรถไม่สำเร็จ' });
+  }
+});
+
+async function loadRow(db, id, shopId, { lock = false } = {}) {
+  const [[row]] = await db.execute(
+    `SELECT jp.id, jp.job_id, jp.source_key, jp.line_name, jp.category_id, jp.item_id, jp.position, jp.qty,
+            jp.order_status, jp.supplier_id, jp.sort_order, v.brand, v.model, v.year
+     FROM job_parts jp
+     JOIN jobs j ON j.id = jp.job_id AND j.shop_id = jp.shop_id
+     LEFT JOIN vehicles v ON v.id = j.vehicle_id
+     WHERE jp.id = ? AND jp.shop_id = ?${lock ? ' FOR UPDATE' : ''}`,
+    [id, shopId]
+  );
+  return row || null;
+}
+
+router.get('/rows/:id/candidates', requireEnabled, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  const q = String(req.query.q ?? '').trim().slice(0, 100);
+  try {
+    const row = await loadRow(pool, id, req.shopId);
+    if (!row) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+    if (!row.category_id && q.length < 2) return res.json({ success: true, data: [] });
+    const like = `%${q}%`;
+    const [items] = await pool.execute(
+      `SELECT i.id, i.oem_code, i.description, i.stock_qty, i.has_sides, i.has_axles, i.has_levels, c.name AS category_name
+       FROM stock_items i JOIN stock_categories c ON c.id = i.category_id
+       WHERE i.shop_id = ? AND i.is_active = 1
+         AND ${q.length >= 2
+    ? `(i.oem_code LIKE ? OR i.description LIKE ? OR EXISTS (SELECT 1 FROM stock_item_positions px WHERE px.item_id = i.id AND px.oem_code LIKE ?))`
+    : 'i.category_id = ?'}
+       LIMIT 400`,
+      q.length >= 2 ? [req.shopId, like, like, like] : [req.shopId, row.category_id]
+    );
+    if (items.length === 0) return res.json({ success: true, data: [] });
+    const ids = items.map((i) => i.id);
+    const [positions] = await pool.query('SELECT item_id, position, qty, oem_code FROM stock_item_positions WHERE item_id IN (?)', [ids]);
+    const [fitments] = await pool.query('SELECT item_id, brand, model, year_from, year_to FROM stock_item_fitments WHERE item_id IN (?)', [ids]);
+    const enriched = items.map((i) => ({ ...i, fitments: fitments.filter((f) => f.item_id === i.id) }));
+    const ranked = rankCandidates(enriched, { brand: row.brand, model: row.model, year: row.year, text: row.line_name }).slice(0, 12);
+    res.json({
+      success: true,
+      data: ranked.map((i) => {
+        const slots = positionsFor(i.has_sides, i.has_axles, i.has_levels);
+        return {
+          item_id: i.id,
+          code: i.oem_code,
+          description: i.description,
+          category_name: i.category_name,
+          stock_qty: i.stock_qty,
+          score: i.score,
+          positions: slots.map((p) => {
+            const pos = positions.find((x) => x.item_id === i.id && x.position === p);
+            return { position: p, position_label: positionLabel(p), qty: pos ? pos.qty : 0, code: pos ? pos.oem_code : null };
+          }),
+          suggested: slots.length ? suggestPositions(i, row.line_name, row.qty) : null,
+        };
+      }),
+    });
+  } catch (err) {
+    console.error('Error loading part candidates:', err);
+    res.status(500).json({ error: 'โหลดรายการอะไหล่ในสต๊อกไม่สำเร็จ' });
+  }
+});
+
+router.post('/rows/:id/pick', requireRole('office'), requireEnabled, async (req, res) => {
+  const id = parseId(req.params.id);
+  const itemId = parseId(req.body?.item_id);
+  if (!id || !itemId) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const row = await loadRow(conn, id, req.shopId, { lock: true });
+    if (!row) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+    }
+    if (row.item_id || ['ordered', 'arrived'].includes(row.order_status)) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'รายการนี้เลือกรหัสหรือสั่งไปแล้ว' });
+    }
+    const [[item]] = await conn.execute(
+      'SELECT id, category_id, has_sides, has_axles, has_levels FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1',
+      [itemId, req.shopId]
+    );
+    if (!item) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบอะไหล่นี้ในสต๊อก' });
+    }
+    const slots = positionsFor(item.has_sides, item.has_axles, item.has_levels);
+    const take = [];
+    if (slots.length > 0) {
+      const given = req.body?.positions && typeof req.body.positions === 'object' ? req.body.positions : null;
+      if (!given) {
+        await conn.rollback();
+        return res.status(400).json({ error: 'อะไหล่นี้แยกตำแหน่ง กรุณาระบุจำนวนของแต่ละตำแหน่ง' });
+      }
+      for (const [position, raw] of Object.entries(given)) {
+        const qty = Number(raw);
+        if (!slots.includes(position) || !Number.isInteger(qty) || qty < 0 || qty > MAX_QTY) {
+          await conn.rollback();
+          return res.status(400).json({ error: 'ตำแหน่งหรือจำนวนไม่ถูกต้อง' });
+        }
+        if (qty > 0) take.push([position, qty]);
+      }
+    } else {
+      const qty = req.body?.qty === undefined ? row.qty : Number(req.body.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
+        await conn.rollback();
+        return res.status(400).json({ error: 'จำนวนไม่ถูกต้อง' });
+      }
+      take.push([null, qty]);
+    }
+    const total = take.reduce((s, [, q]) => s + q, 0);
+    if (total === 0 || total > row.qty) {
+      await conn.rollback();
+      return res.status(400).json({ error: `จำนวนรวมต้องอยู่ระหว่าง 1 ถึง ${row.qty} ชิ้น` });
+    }
+    for (const [position, qty] of take) {
+      await conn.execute(
+        `INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, item_id, position, qty, supplier_id, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [req.shopId, row.job_id, row.source_key, row.line_name, item.category_id, item.id, position, qty, row.supplier_id, row.sort_order]
+      );
+    }
+    // what is left of the bill line stays to be picked (e.g. the rear shocks after the front ones)
+    if (total < row.qty) await conn.execute('UPDATE job_parts SET qty = ? WHERE id = ? AND shop_id = ?', [row.qty - total, id, req.shopId]);
+    else await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [id, req.shopId]);
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    console.error('Error picking a part code:', err);
+    res.status(500).json({ error: 'เลือกรหัสอะไหล่ไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.post('/rows/:id/unpick', requireRole('office'), requireEnabled, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const row = await loadRow(conn, id, req.shopId, { lock: true });
+    if (!row || !row.item_id) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+    }
+    if (['ordered', 'arrived'].includes(row.order_status)) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'รายการนี้สั่งไปแล้ว — ยกเลิกการสั่งก่อนเปลี่ยนรหัส' });
+    }
+    const [[open]] = await conn.execute(
+      `SELECT id, qty FROM job_parts WHERE shop_id = ? AND job_id = ? AND source_key = ? AND item_id IS NULL AND order_status IS NULL
+       LIMIT 1 FOR UPDATE`,
+      [req.shopId, row.job_id, row.source_key]
+    );
+    if (open) await conn.execute('UPDATE job_parts SET qty = ? WHERE id = ? AND shop_id = ?', [open.qty + row.qty, open.id, req.shopId]);
+    else {
+      await conn.execute(
+        'INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, qty, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [req.shopId, row.job_id, row.source_key, row.line_name, row.category_id, row.qty, row.sort_order]
+      );
+    }
+    await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [id, req.shopId]);
+    await conn.commit();
+    res.json({ success: true });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    console.error('Error un-picking a part code:', err);
+    res.status(500).json({ error: 'เปลี่ยนรหัสไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+router.patch('/rows/:id', requireRole('office'), requireEnabled, async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  const body = req.body || {};
+  const sets = [];
+  const params = [];
+  try {
+    const row = await loadRow(pool, id, req.shopId);
+    if (!row) return res.status(404).json({ error: 'ไม่พบรายการนี้' });
+    if (body.supplier_id !== undefined) {
+      const supplierId = body.supplier_id === null ? null : parseId(body.supplier_id);
+      if (body.supplier_id !== null && !supplierId) return res.status(400).json({ error: 'ร้านไม่ถูกต้อง' });
+      if (supplierId) {
+        const [[s]] = await pool.execute('SELECT id FROM suppliers WHERE id = ? AND shop_id = ?', [supplierId, req.shopId]);
+        if (!s) return res.status(404).json({ error: 'ไม่พบร้านอะไหล่นี้' });
+      }
+      sets.push('supplier_id = ?');
+      params.push(supplierId);
+    }
+    if (body.not_needed !== undefined) {
+      if (typeof body.not_needed !== 'boolean') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+      if (['ordered', 'arrived'].includes(row.order_status)) return res.status(409).json({ error: 'รายการนี้สั่งไปแล้ว — ยกเลิกการสั่งก่อน' });
+      sets.push('order_status = ?');
+      params.push(body.not_needed ? 'not_needed' : null);
+    }
+    if (body.order_without_code !== undefined) {
+      if (typeof body.order_without_code !== 'boolean') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+      sets.push('order_without_code = ?');
+      params.push(body.order_without_code ? 1 : 0);
+    }
+    if (body.note !== undefined) {
+      sets.push('note = ?');
+      params.push(String(body.note ?? '').trim().slice(0, 255) || null);
+    }
+    if (sets.length === 0) return res.status(400).json({ error: 'ไม่มีข้อมูลที่จะแก้ไข' });
+    await pool.execute(`UPDATE job_parts SET ${sets.join(', ')} WHERE id = ? AND shop_id = ?`, [...params, id, req.shopId]);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Error updating a job part:', err);
+    res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
+  }
+});
+
+router.get('/orders', requireEnabled, async (req, res) => {
+  try {
+    await sync(req.shopId);
+    const rows = await shapeRows(req.shopId, await loadPartStates(pool, req.shopId), req.user);
+    const [[shop]] = await pool.execute('SELECT name FROM shops WHERE id = ?', [req.shopId]);
+    const toOrder = rows.filter((r) => r.state === 'to_order');
+    const groups = new Map();
+    for (const r of toOrder) {
+      const key = r.supplier_id || 0;
+      if (!groups.has(key)) groups.set(key, { supplier_id: r.supplier_id, supplier_name: r.supplier_name, rows: [] });
+      groups.get(key).rows.push(r);
+    }
+    const notice = noSupplierNotice(req.partsSettings.buyer_name);
+    res.json({
+      success: true,
+      data: {
+        buyer_name: req.partsSettings.buyer_name,
+        no_supplier_notice: notice,
+        groups: [...groups.values()]
+          .sort((a, b) => (a.supplier_id ? 0 : 1) - (b.supplier_id ? 0 : 1) || String(a.supplier_name).localeCompare(String(b.supplier_name), 'th'))
+          .map((g) => ({
+            ...g,
+            message: g.supplier_id ? buildOrderMessage({ shopName: shop?.name || 'ร้าน', supplierName: g.supplier_name, rows: g.rows }) : null,
+          })),
+        pick_code: rows.filter((r) => r.state === 'pick_code'),
+        ordered: rows.filter((r) => r.state === 'ordered'),
+        arrived: rows.filter((r) => r.state === 'arrived'),
+      },
+    });
+  } catch (err) {
+    console.error('Error loading the order list:', err);
+    res.status(500).json({ error: 'โหลดรายการสั่งอะไหล่ไม่สำเร็จ' });
+  }
+});
+
+router.post('/orders/mark', requireRole('office'), requireEnabled, async (req, res) => {
+  const ids = Array.isArray(req.body?.row_ids) ? req.body.row_ids.map(parseId) : [];
+  const status = req.body?.status;
+  if (ids.length === 0 || ids.length > 500 || ids.some((x) => !x) || !['ordered', 'arrived', 'to_order'].includes(status)) {
+    return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  }
+  const supplierId = req.body?.supplier_id === undefined || req.body.supplier_id === null ? null : parseId(req.body.supplier_id);
+  if (status === 'ordered' && !supplierId) {
+    return res.status(400).json({ error: 'กรุณาเลือกร้านที่สั่งก่อน' });
+  }
+  try {
+    if (supplierId) {
+      const [[s]] = await pool.execute('SELECT id FROM suppliers WHERE id = ? AND shop_id = ?', [supplierId, req.shopId]);
+      if (!s) return res.status(404).json({ error: 'ไม่พบร้านอะไหล่นี้' });
+    }
+    let result;
+    if (status === 'ordered') {
+      [result] = await pool.query(
+        `UPDATE job_parts SET order_status = 'ordered', supplier_id = ?, ordered_by = ?, ordered_at = NOW(), arrived_at = NULL
+         WHERE shop_id = ? AND id IN (?) AND (order_status IS NULL OR order_status = 'ordered')`,
+        [supplierId, req.user.id, req.shopId, ids]
+      );
+    } else if (status === 'arrived') {
+      [result] = await pool.query(
+        "UPDATE job_parts SET order_status = 'arrived', arrived_at = NOW() WHERE shop_id = ? AND id IN (?) AND order_status = 'ordered'",
+        [req.shopId, ids]
+      );
+    } else {
+      [result] = await pool.query(
+        `UPDATE job_parts SET order_status = NULL, ordered_by = NULL, ordered_at = NULL, arrived_at = NULL
+         WHERE shop_id = ? AND id IN (?) AND order_status IN ('ordered', 'arrived')`,
+        [req.shopId, ids]
+      );
+    }
+    res.json({ success: true, changed: result.affectedRows });
+  } catch (err) {
+    console.error('Error marking parts as ordered:', err);
+    res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
+  }
+});
+
+module.exports = router;

@@ -12,7 +12,7 @@ import BatchScanReview from '../components/BatchScanReview';
 import useScanBasket, { basketSessionIds, basketSummary } from '../hooks/useScanBasket';
 import { NO_DECISIONS, cleanScannedCode, prepareScanSound } from '../utils/scanBatch';
 import DeductionCarPicker from '../components/DeductionCarPicker';
-import { carLabel, carPayload } from '../utils/deductionCar';
+import { carLabel, carPayload, postDeduction } from '../utils/deductionCar';
 
 // ─────────────────────────────────────────
 //  ICONS
@@ -733,7 +733,10 @@ export default function TechnicianScanPage() {
     setCommitting(true);
     try {
       const res = await client.post(`/stock-receive/sessions/${session.id}/commit`);
+      const forCars = (res.data.for_cars || []).map((c) => `${c.code}${c.position_label ? ` ${c.position_label}` : ''} ×${c.qty} → ${c.car}`);
       setToast({ ok: true, title: 'บวกสต๊อกเรียบร้อย', body: `${res.data.applied} รายการ · +${res.data.total_qty} ชิ้น เข้าสต๊อกรวมแล้ว` });
+      // parts that were ordered for a car: say which car to keep them for
+      if (forCars.length > 0) window.alert(`ของที่สั่งไว้ให้รถ — แยกเก็บไว้ให้คันนั้น:\n${forCars.join('\n')}`);
       resetAll();
     } catch (err) {
       setToast({ ok: false, title: 'บันทึกรับเข้าไม่สำเร็จ', body: err?.response?.data?.error || '' });
@@ -854,11 +857,11 @@ export default function TechnicianScanPage() {
         });
       } else {
         // จ่ายออก: ตัดสต๊อกรวมทันที (ติดลบ/เกินยอดไม่ได้) ยกเลิกได้จากหน้าสรุป
-        const res = await client.post('/stock-deductions', {
+        const res = await postDeduction(client, {
           item_id: scannedItem.item_id,
           lines: [{ position: scannedItem.position || undefined, qty }],
           ...carPayload(car),
-        });
+        }, { canOverride: hasRole(user, 'manager') });
         const label = scannedItem.name;
         const movementId = res.data.movement_ids?.[0] ?? null;
         setOrders((prev) => [{

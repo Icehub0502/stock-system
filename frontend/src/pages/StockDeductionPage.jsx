@@ -4,7 +4,9 @@ import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import PositionChip from '../components/PositionChip';
 import { positionLabel } from '../utils/stockPositions';
 import DeductionCarPicker from '../components/DeductionCarPicker';
-import { carLabel, carPayload } from '../utils/deductionCar';
+import { carLabel, carPayload, postDeduction } from '../utils/deductionCar';
+import { useAuth } from '../context/AuthContext';
+import { hasRole } from '../utils/roles';
 
 // หน้าตัดสต๊อก — ตัดจาก "สต๊อกรวม" (stock_items) ผ่าน POST /api/stock-deductions
 // (เดิมตัดจากตารางเก่า racks/wing_arms ทำให้ยอดสต๊อกรวมไม่ลด)
@@ -33,6 +35,7 @@ function defaultLines(item) {
 }
 
 export default function StockDeductionPage() {
+  const { user } = useAuth();
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -169,14 +172,14 @@ export default function StockDeductionPage() {
     setSubmitting(true);
     try {
       const vehicleModel = car.type !== 'job' && brand ? `${brand} ${model}`.trim() : null;
-      await client.post('/stock-deductions', {
+      await postDeduction(client, {
         item_id: selected.id,
         lines: payloadLines,
         vehicle_model: vehicleModel,
         deduction_date: txDate,
         note,
         ...carPayload(car, note),
-      });
+      }, { canOverride: hasRole(user, 'manager') });
       const summary = payloadLines
         .map((l) => (l.position ? `${positionLabel(l.position)} ${l.qty}` : `${l.qty}`))
         .join(' + ');

@@ -44,6 +44,8 @@ const DocHeaderSettingsPage = lazy(() => import("./pages/DocHeaderSettingsPage")
 const DailySalesSummaryPage = lazy(() => import("./pages/DailySalesSummaryPage"));
 const DailyReportPage = lazy(() => import("./pages/DailyReportPage"));
 const StockOutSummaryPage = lazy(() => import("./pages/StockOutSummaryPage"));
+const StockCountPage = lazy(() => import("./pages/StockCountPage"));
+const PartOrdersPage = lazy(() => import("./pages/PartOrdersPage"));
 const VehicleServiceHistoryPage = lazy(() => import("./pages/VehicleServiceHistoryPage"));
 const FollowUpPage = lazy(() => import("./pages/FollowUpPage"));
 const ClaimDocumentsPage = lazy(() => import("./pages/ClaimDocumentsPage"));
@@ -370,6 +372,30 @@ function AppRoutes() {
             element={
               <ProtectedRoute minRole="manager">
                 <DailyReportPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/stock-count"
+            element={
+              <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
+                <StockCountPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/stock-count/:id"
+            element={
+              <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
+                <StockCountPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/parts-orders"
+            element={
+              <ProtectedRoute roles={["office"]} notFor={["sales"]}>
+                <PartOrdersPage />
               </ProtectedRoute>
             }
           />

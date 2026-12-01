@@ -290,4 +290,4 @@ async function buildCarGroups(shopId, rows, billedJobIds = []) {
   };
 }
 
-module.exports = { loadDeductions, buildCarGroups, normalizePlate };
+module.exports = { loadDeductions, buildCarGroups, normalizePlate, loadBillsForJobs };

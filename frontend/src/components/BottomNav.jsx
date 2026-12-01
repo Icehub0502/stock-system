@@ -71,6 +71,7 @@ const OWNER_ITEMS = [
 
 const TECHNICIAN_ITEMS = [
   { to: '/scan', label: 'สแกน QR', icon: 'scan' },
+  { to: '/stock-count', label: 'นับสต๊อก', icon: 'stock' },
 ];
 
 export default function BottomNav() {

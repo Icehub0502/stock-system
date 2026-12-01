@@ -5,6 +5,7 @@ const { emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { positionLabel } = require('../utils/stockPositions');
 const { deductStock } = require('../utils/stockDeduct');
 const { resolveTransactionDate } = require('../utils/resolveTransactionDate');
+const { getPartsSettings, reservationConflict } = require('../utils/jobParts');
 
 // ตัดสต๊อกของสต๊อกรวม (หน้า "ตัดสต๊อก" และโหมดจ่ายออกที่หน้าสแกน)
 // ตัดได้หลายตำแหน่งของชิ้นเดียวกันในครั้งเดียว (เช่น ปีกนกซ้าย+ขวาเป็นคู่) — ทั้งหมดอยู่ใน
@@ -203,6 +204,21 @@ router.post('/', async (req, res) => {
     if (resolved.error) {
       await conn.rollback();
       return res.status(resolved.status).json({ error: resolved.error });
+    }
+    // a part kept for another car (อะไหล่ของรถ) is not paid out to this one unless a manager says so
+    const overriding = body.override_reservation === true && roleRank(req.user.role) >= roleRank('manager');
+    if (!overriding && (await getPartsSettings(conn, req.shopId)).enabled) {
+      const conflict = await reservationConflict(conn, req.shopId, { itemId, lines, jobId: resolved.car.jobId ?? null });
+      if (conflict) {
+        await conn.rollback();
+        const where = conflict.position_label ? ` (${conflict.position_label})` : '';
+        return res.status(409).json({
+          code: 'RESERVED',
+          error: `อะไหล่นี้${where} กันไว้ให้ ${conflict.cars.join(', ')} แล้ว เหลือให้เบิกได้ ${conflict.free} ชิ้น — ถ้าจะใช้กับคันนี้จริง ให้ผู้จัดการเป็นผู้ยืนยัน`,
+          free: conflict.free,
+          cars: conflict.cars,
+        });
+      }
     }
     const taken = await deductStock(conn, {
       itemId, lines, note, vehicleModel: vehicleModel || resolved.vehicleModel, movedAt, car: resolved.car,

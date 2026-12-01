@@ -27,3 +27,17 @@ export function isPlateLike(text) {
   const plate = String(text || '').trim();
   return plate.length > 0 && plate.length <= 30 && /\d/.test(plate);
 }
+
+// POST /stock-deductions. A part kept for another car (อะไหล่ของรถ) is refused with code RESERVED; a manager is asked
+// whether to pay it out to this car anyway, and the request is sent again with override_reservation.
+export async function postDeduction(client, body, { canOverride = false } = {}) {
+  try {
+    return await client.post('/stock-deductions', body);
+  } catch (err) {
+    const data = err.response?.data;
+    if (data?.code === 'RESERVED' && canOverride && window.confirm(`${data.error}\n\nเบิกให้คันนี้แทนหรือไม่? (คันที่จองไว้จะขึ้นเป็น "ต้องสั่ง")`)) {
+      return client.post('/stock-deductions', { ...body, override_reservation: true });
+    }
+    throw err;
+  }
+}

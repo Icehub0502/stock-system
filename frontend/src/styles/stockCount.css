@@ -1,0 +1,105 @@
+/* นับสต๊อก (StockCountPage) and อะไหล่ของรถ / รายการสั่งอะไหล่ (JobPartsSection, PartOrdersPage) */
+.stock-count-page .dash-panel { margin-bottom: 14px; }
+.sc-muted { color: #64748b; font-size: 13px; }
+.sc-note { background: #fff8e1; border: 1px solid #f0d78c; border-radius: 8px; padding: 6px 10px; font-size: 13px; margin: 6px 0; }
+.sc-link { background: none; border: none; color: #1d4ed8; cursor: pointer; padding: 0; font-size: 14px; text-decoration: none; }
+.sc-chip { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12.5px; font-weight: 600; vertical-align: middle; }
+.sc-chip-open { background: #dbeafe; color: #1e40af; }
+.sc-chip-submitted { background: #fef3c7; color: #92400e; }
+.sc-chip-applied { background: #dcfce7; color: #166534; }
+.sc-chip-cancelled { background: #f1f5f9; color: #64748b; }
+
+.sc-start-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sc-start-row select { min-width: 220px; flex: 1 1 220px; padding: 8px; }
+
+.sc-rounds { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sc-round { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; color: inherit; text-decoration: none; }
+.sc-round:hover { border-color: #93c5fd; background: #f8fbff; }
+.sc-round-title { font-weight: 600; }
+.sc-round .sc-muted { flex-basis: 100%; }
+
+.sc-progress { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 14px; }
+.sc-progress-bar { flex: 1; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.sc-progress-bar span { display: block; height: 100%; background: #22c55e; }
+
+.sc-find { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.sc-find-form { display: flex; gap: 6px; flex: 1 1 240px; }
+.sc-find-form input { flex: 1; min-width: 0; padding: 8px; }
+.sc-matches { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 6px; }
+.sc-matches button { width: 100%; text-align: left; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; cursor: pointer; }
+
+.sc-item-card { border: 2px solid #3b82f6; border-radius: 12px; padding: 12px; margin-top: 10px; background: #f8fbff; }
+.sc-item-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.sc-qty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin: 10px 0; }
+.sc-qty { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+.sc-qty small { font-weight: 400; color: #64748b; }
+.sc-qty input { width: 100%; box-sizing: border-box; font-size: 22px; padding: 8px; text-align: center; border-radius: 8px; border: 1px solid #94a3b8; }
+.sc-save { width: 100%; padding: 12px; font-size: 16px; }
+
+.sc-counted { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sc-counted button { width: 100%; display: grid; grid-template-columns: minmax(90px, auto) 1fr auto; gap: 8px; align-items: center; text-align: left; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; cursor: pointer; color: inherit; }
+.sc-counted button:disabled { cursor: default; }
+.sc-code { font-family: ui-monospace, Consolas, monospace; font-weight: 600; word-break: break-all; }
+.sc-desc { color: #475569; font-size: 13px; }
+.sc-counted-qty { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; font-weight: 600; }
+.sc-counted-qty span { background: #f1f5f9; border-radius: 6px; padding: 2px 8px; }
+.sc-pending { color: #b45309; background: #fef3c7 !important; }
+.sc-submit { margin-top: 12px; display: flex; justify-content: flex-end; }
+
+.sc-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.sc-sum { border-radius: 8px; padding: 4px 10px; background: #f1f5f9; font-weight: 600; }
+.sc-sum-short { background: #fee2e2; color: #991b1b; }
+.sc-sum-over { background: #dbeafe; color: #1e40af; }
+.sc-sum-match { background: #dcfce7; color: #166534; }
+.sc-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.sc-tabs button { border: 1px solid #cbd5e1; background: #fff; border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+.sc-tabs button.active { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+.sc-table-wrap { overflow-x: auto; }
+.sc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sc-table th, .sc-table td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; vertical-align: top; }
+.sc-table th { background: #f8fafc; white-space: nowrap; }
+.sc-neg { color: #b91c1c; font-weight: 700; }
+.sc-pos { color: #1d4ed8; font-weight: 700; }
+.sc-review-actions { margin-top: 12px; display: grid; gap: 10px; }
+.sc-review-buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.sc-check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
+
+/* parts of a car / orders */
+.jp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.jp-table th, .jp-table td { border-bottom: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; vertical-align: top; }
+.jp-table th { background: #f8fafc; white-space: nowrap; }
+.jp-state { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.jp-state-pick_code { background: #f1f5f9; color: #334155; }
+.jp-state-in_stock { background: #dcfce7; color: #166534; }
+.jp-state-to_order { background: #ffedd5; color: #9a3412; }
+.jp-state-ordered { background: #fef9c3; color: #854d0e; }
+.jp-state-arrived { background: #dbeafe; color: #1e40af; }
+.jp-state-used { background: #e0e7ff; color: #3730a3; }
+.jp-state-not_used, .jp-state-not_needed, .jp-state-cancelled { background: #f1f5f9; color: #64748b; }
+.jp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.jp-actions .btn { padding: 4px 10px; font-size: 13px; }
+.jp-offbill { color: #b45309; font-size: 12.5px; }
+.jp-notice { background: #fff7ed; border: 1px solid #fdba74; border-radius: 8px; padding: 8px 10px; font-size: 14px; margin: 6px 0; }
+.jp-picker { border: 2px solid #3b82f6; border-radius: 12px; padding: 10px; margin: 8px 0; background: #f8fbff; }
+.jp-cands { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.jp-cand { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; background: #fff; }
+.jp-cand.chosen { border-color: #2563eb; box-shadow: 0 0 0 2px #bfdbfe; }
+.jp-cand-head { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; }
+.jp-pos-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.jp-pos-grid label { display: grid; gap: 2px; font-size: 13px; }
+.jp-pos-grid input { width: 70px; padding: 6px; text-align: center; }
+.jp-group { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+.jp-group-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 6px; }
+.jp-group-head h3 { margin: 0; font-size: 17px; }
+.jp-message { white-space: pre-wrap; background: #f8fafc; border: 1px dashed #94a3b8; border-radius: 8px; padding: 8px 10px; font-size: 13.5px; margin: 8px 0; }
+.jp-settings { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.jp-settings input[type="text"] { padding: 6px 8px; min-width: 200px; }
+
+@media (max-width: 640px) {
+  .sc-counted button { grid-template-columns: 1fr; }
+  .sc-counted-qty { justify-content: flex-start; }
+  .jp-table thead { display: none; }
+  .jp-table tr { display: block; border-bottom: 1px solid #e2e8f0; padding: 6px 0; }
+  .jp-table td { display: block; border: none; padding: 2px 4px; }
+  .jp-table td[data-label]::before { content: attr(data-label) ": "; color: #64748b; font-size: 12.5px; font-family: inherit; font-weight: 400; }
+}

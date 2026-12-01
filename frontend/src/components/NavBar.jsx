@@ -14,6 +14,8 @@ const NAV_CATEGORIES = [
     items: [
       { to: "/stock-all", label: "สต๊อกรวม" },
       { to: "/stock-deduction", label: "ตัดสต๊อก", movesStock: true },
+      { to: "/stock-count", label: "นับสต๊อก", movesStock: true },
+      { to: "/parts-orders", label: "รายการสั่งอะไหล่", movesStock: true },
       { to: "/receipts", label: "บิลรับของเข้า", notFor: ["sales"] },
       { to: "/product-costs", label: "ต้นทุนสินค้า", min: "manager" },
       { to: "/stock-costs", label: "กรอกต้นทุนที่ยังขาด", movesStock: true },

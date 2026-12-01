@@ -1218,6 +1218,9 @@ async function initDatabase() {
   // replacement bills for old-system bills that were lost, kept out of sales (see receiptReissueSchema.js)
   await require('./receiptReissueSchema').migrateReceiptReissues(conn);
 
+  // stock counts and the parts each car's bill needs (see stockControlSchema.js)
+  await require('./stockControlSchema').migrateStockControl(conn);
+
   // Manager page starts from zero on 2026-10-30: only cars / quotations / deposits from that day on are counted
   // (INSERT IGNORE: a cutoff that is already stored is never moved)
   await conn.query("INSERT IGNORE INTO app_settings (shop_id, `key`, value) SELECT id, 'manager_page_since', '2026-10-30' FROM shops");

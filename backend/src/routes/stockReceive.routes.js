@@ -7,6 +7,8 @@ const { positionsFor, positionLabel } = require('../utils/stockPositions');
 const { recomputeItemCost, parseUnitCost } = require('../utils/stockCost');
 const { parseQty, cleanText, parseNewStockItem, insertStockItem, hideUnusedScanItem } = require('../utils/stockItemCreate');
 const { sideMarkers, likelySide, findPairs, oppositePosition, compactCode } = require('../utils/scanPairs');
+const { extractScanCode } = require('../utils/scanCode');
+const { getPartsSettings, markArrived } = require('../utils/jobParts');
 
 // รับเข้าสต๊อกรวมตามบิล (หน้าสแกน /scan โหมดรับเข้า) + พิมพ์ QR ของสต๊อกรวม
 //
@@ -52,23 +54,6 @@ function shapeMatch(row) {
     qty: Number(row.qty),
     min_stock: row.min_stock,
   };
-}
-
-// ข้อความที่ได้จากการสแกน → รหัสที่ใช้ค้นหา: ป้าย QR ของแร็คเป็นรหัสล้วน ๆ แต่ป้ายปีกนกที่ติดของไปแล้ว
-// เข้ารหัสเป็น JSON ({"id":..,"sku":"..","name":".."}) ต้องแกะ sku ออกมา ไม่งั้นป้ายปีกนกเดิมทุกใบ
-// สแกนไม่เจอในสต๊อกรวม (JSON อาจยาวเกิน 100 ตัวเพราะมีชื่อรายการ จึงแกะก่อนเช็คความยาว)
-function extractScanCode(raw) {
-  const text = String(raw ?? '').trim();
-  if (text.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(text);
-      const code = parsed && (parsed.sku ?? parsed.model_code ?? parsed.code);
-      if (typeof code === 'string' && code.trim()) return code.trim();
-    } catch {
-      // ไม่ใช่ JSON จริง — ใช้ข้อความเดิม
-    }
-  }
-  return text;
 }
 
 // ค้นหาด้วยรหัสที่สแกนได้ (ตรงทั้งสตริง ไม่สนตัวพิมพ์เล็กใหญ่ตาม collation) — ป้าย QR เดิมที่ติดของ
@@ -745,13 +730,17 @@ router.post('/sessions/:id/commit', async (req, res) => {
       totalQty += line.qty;
     }
     for (const itemId of itemIds) await recomputeItemCost(conn, itemId, req.shopId);
+    // parts ordered for a car (อะไหล่ของรถ) are kept for that car as they arrive
+    const forCars = (await getPartsSettings(conn, req.shopId)).enabled
+      ? await markArrived(conn, req.shopId, lines.map((l) => ({ itemId: l.item_id, position: l.position, qty: l.qty })))
+      : [];
     await conn.commit();
 
     itemIds.forEach((itemId) => {
       emitStockEvent('stock:item-updated', { shopId: req.shopId, entityType: 'stock_item', entityId: itemId, actorId: req.user.id });
     });
     emitStockTxEvent('stock:tx-created', { shopId: req.shopId, txType: 'IN', entityType: 'stock_item', entityId: null, actorId: req.user.id });
-    res.json({ success: true, applied: lines.length, total_qty: totalQty });
+    res.json({ success: true, applied: lines.length, total_qty: totalQty, for_cars: forCars });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     console.error('Error committing stock receive session:', err);

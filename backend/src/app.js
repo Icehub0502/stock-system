@@ -60,6 +60,8 @@ const ownerRoutes = require('./routes/owner.routes');
 const ownerStatsRoutes = require('./routes/ownerStats.routes');
 const devActivityRoutes = require('./routes/devActivity.routes');
 const suppliersRoutes = require('./routes/suppliers.routes');
+const stockCountsRoutes = require('./routes/stockCounts.routes');
+const jobPartsRoutes = require('./routes/jobParts.routes');
 const reportsRoutes = require('./routes/reports.routes');
 const { activityLogger } = require('./middleware/activityLogger');
 
@@ -188,6 +190,8 @@ function createApp() {
   app.use('/api/owner', ownerRoutes);
   app.use('/api/owner-stats', ownerStatsRoutes);
   app.use('/api/suppliers', suppliersRoutes);
+  app.use('/api/stock-counts', stockCountsRoutes);
+  app.use('/api/job-parts', jobPartsRoutes);
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.get('/api/landing-images', (req, res) => {
