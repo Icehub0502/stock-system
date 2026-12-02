@@ -91,6 +91,16 @@ async function migrateStockControl(conn) {
     await conn.query('ALTER TABLE job_parts ADD COLUMN sort_order INT NOT NULL DEFAULT 0 AFTER qty');
   }
 
+  // the code picked by the system from the stock's fitments (auto_picked), and the staff member who checked it.
+  // auto_tried: the system looked once; a row staff took back is never filled again by itself.
+  if (!(await hasColumn(conn, 'job_parts', 'auto_tried'))) {
+    await conn.query(`ALTER TABLE job_parts
+      ADD COLUMN auto_tried TINYINT(1) NOT NULL DEFAULT 0,
+      ADD COLUMN auto_picked TINYINT(1) NOT NULL DEFAULT 0,
+      ADD COLUMN checked_at DATETIME DEFAULT NULL,
+      ADD COLUMN checked_by INT DEFAULT NULL`);
+  }
+
   // where an item sits on the shelf (e.g. "A-3"), so a pick slip lists the parts in walking order
   if (!(await hasColumn(conn, 'stock_items', 'location'))) {
     await conn.query('ALTER TABLE stock_items ADD COLUMN location VARCHAR(30) DEFAULT NULL');

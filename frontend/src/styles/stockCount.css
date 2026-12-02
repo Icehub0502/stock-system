@@ -129,3 +129,12 @@
 }
 .sc-location { display: grid; gap: 4px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .sc-location input { padding: 8px; border-radius: 8px; border: 1px solid #94a3b8; }
+
+/* the codes the system picked from the stock's fitments, and staff checking them */
+.jp-check-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; font-size: 14px; }
+.jp-auto { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 12px; font-weight: 600; }
+.jp-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; font-size: 12.5px; }
+.jp-choice { border: 1px solid #2563eb; background: #fff; color: #1d4ed8; border-radius: 6px; padding: 3px 8px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.jp-choice:hover, .jp-choice:focus-visible { background: #2563eb; color: #fff; }
+.jp-fits { margin-left: 6px; padding: 0 6px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 11.5px; font-weight: 600; }
+.jp-remember { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 13px; }

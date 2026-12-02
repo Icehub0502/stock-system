@@ -27,12 +27,12 @@ let tieRod; // plain, none on the shelf
 let tieSupplier;
 let n = 0;
 
-async function addCar(model = 'City') {
+async function addCar(model = 'City', brand = 'Honda') {
   n += 1;
   const [c] = await pool.query('INSERT INTO customers (shop_id, customer_code, customer_name) VALUES (?, ?, ?)', [shop.shopId, `JP${unique}${n}`, `ลูกค้า ${n}`]);
   const [v] = await pool.query(
-    "INSERT INTO vehicles (shop_id, customer_id, brand, model, license_plate, province, year) VALUES (?, ?, 'Honda', ?, ?, 'กรุงเทพมหานคร', 2016)",
-    [shop.shopId, c.insertId, model, `กข ${1000 + n}`]
+    "INSERT INTO vehicles (shop_id, customer_id, brand, model, license_plate, province, year) VALUES (?, ?, ?, ?, ?, 'กรุงเทพมหานคร', 2016)",
+    [shop.shopId, c.insertId, brand, model, `กข ${1000 + n}`]
   );
   return { customerId: c.insertId, vehicleId: v.insertId };
 }
@@ -84,6 +84,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await pool.query('DELETE FROM pick_slips WHERE shop_id = ?', [shop.shopId]);
   await pool.query('DELETE FROM job_parts WHERE shop_id = ?', [shop.shopId]);
   await pool.query('DELETE qi FROM quotation_items qi JOIN quotations q ON q.id = qi.quotation_id WHERE q.shop_id IN (?, ?)', [shop.shopId, otherShop.shopId]);
   await pool.query('DELETE FROM stock_receive_lines WHERE receipt_session_id IN (SELECT id FROM receipt_sessions WHERE shop_id = ?)', [shop.shopId]);
@@ -275,5 +276,98 @@ describe('the parts of a car', () => {
     }
     const rows = (await partsOf(job.jobId)).rows;
     expect(rows.map((r) => [r.code, r.qty, r.state])).toEqual([[`SBL${unique}`, 1, 'in_stock'], [`SBR${unique}`, 1, 'in_stock']]);
+  });
+});
+
+describe('the system fills in the codes from the stock\'s fitments; staff check them', () => {
+  const CAMRY = 'Camry ASV50 (ปี 2012-2018)';
+  const fit = (itemId, model, from, to, brand = 'TOYOTA') => pool.query(
+    'INSERT INTO stock_item_fitments (item_id, brand, model, year_from, year_to) VALUES (?, ?, ?, ?, ?)', [itemId, brand, model, from, to]
+  );
+  const category = async (name) => (await pool.query('INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, ?, 9)', [shop.shopId, name]))[0].insertId;
+  let upperArm;
+  let bushVios;
+  let rackJob;
+  let armJob;
+
+  beforeAll(async () => {
+    const rackCat = await category('แร็ค');
+    const rack = await addItem(rackCat, `RK50${unique}`, 'แร็คพวงมาลัย OEM', { qty: 1 });
+    await fit(rack, 'CAMRY ACV50', 2012, 2018);
+    // the generation before, and the next one sharing only the year 2018
+    await fit(await addItem(rackCat, `RK30${unique}`, 'แร็คพวงมาลัย OEM', { qty: 3 }), 'CAMRY ACV30', 2002, 2006);
+    await fit(await addItem(rackCat, `RK70${unique}`, 'แร็คพวงมาลัย OEM', { qty: 3 }), 'CAMRY AXVH70', 2018, 2024);
+    const armCat = await category('ปีกนกบน');
+    upperArm = await addItem(armCat, `UA${unique}`, 'ปีกนกบน', { sides: true, left: 1, right: 1 });
+    await fit(upperArm, 'CAMRY', 2012, 2018);
+    bushVios = await addItem(await category('ยางกันโคลง'), `BV${unique}`, 'ยางกันโคลงหน้า', { qty: 4 });
+    await fit(bushVios, 'VIOS', 2013, 2019);
+  });
+
+  test('one item fits the car: its code is picked, marked for checking, and kept off a pick slip until checked', async () => {
+    rackJob = await addJob(await addCar(CAMRY, 'Toyota'), [['แร็คพวงมาลัย', 1, 9000]], '21');
+    const [row] = (await partsOf(rackJob.jobId)).rows;
+    expect(row).toMatchObject({ code: `RK50${unique}`, state: 'in_stock', auto_picked: true, needs_check: true });
+    const refused = await request(app).post('/api/pick-slips').set(as(shop.token)).send({ job_id: rackJob.jobId });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toMatch(/ยังไม่ได้ตรวจ/);
+    expect((await request(app).post(`/api/job-parts/job/${rackJob.jobId}/check`).set(as(techToken)).send({ row_ids: [row.id] })).status).toBe(403);
+    const checked = await request(app).post(`/api/job-parts/job/${rackJob.jobId}/check`).set(as(shop.token)).send({ row_ids: [row.id] });
+    expect(checked.body.changed).toBe(1);
+    expect((await partsOf(rackJob.jobId)).rows[0]).toMatchObject({ auto_picked: true, needs_check: false });
+    expect((await request(app).post('/api/pick-slips').set(as(shop.token)).send({ job_id: rackJob.jobId })).status).toBe(201);
+  });
+
+  test('a two-sided item: the left row takes the left code, the right row the right one', async () => {
+    armJob = await addJob(await addCar(CAMRY, 'Toyota'), [['ปีกนกบน L+R', 1, 5000]], '22');
+    const rows = (await partsOf(armJob.jobId)).rows;
+    expect(rows.map((r) => [r.line_name, r.code, r.position, r.needs_check])).toEqual([
+      ['ปีกนกบน ซ้าย', `UA${unique}-L`, 'left', true],
+      ['ปีกนกบน ขวา', `UA${unique}-R`, 'right', true],
+    ]);
+  });
+
+  test('a code staff take back is not filled in again; the row offers the fitting codes as one-tap choices', async () => {
+    const right = (await partsOf(armJob.jobId)).rows[1];
+    expect((await request(app).post(`/api/job-parts/rows/${right.id}/unpick`).set(as(shop.token))).status).toBe(200);
+    const again = byName((await partsOf(armJob.jobId)).rows, 'ขวา')[0];
+    expect(again).toMatchObject({ state: 'pick_code', item_id: null });
+    expect(again.choices).toEqual([expect.objectContaining({ item_id: upperArm, code: `UA${unique}-R`, stock: 1, fits: true, pick: { positions: { right: 1 } } })]);
+    const pick = await request(app).post(`/api/job-parts/rows/${again.id}/pick`).set(as(shop.token)).send({ item_id: upperArm, ...again.choices[0].pick });
+    expect(pick.status).toBe(200);
+    expect(byName((await partsOf(armJob.jobId)).rows, 'ขวา')[0]).toMatchObject({ code: `UA${unique}-R`, auto_picked: false, needs_check: false });
+  });
+
+  test('nothing in the stock is for the car: Pre-Order, checked before it reaches the order list', async () => {
+    const job = await addJob(await addCar(CAMRY, 'Toyota'), [['ยางกันโคลงหน้า', 2, 400]], '23');
+    const [row] = (await partsOf(job.jobId)).rows;
+    expect(row).toMatchObject({ item_id: null, state: 'to_order', auto_picked: true, needs_check: true });
+    const orders = (await request(app).get('/api/job-parts/orders').set(as(shop.token))).body.data;
+    expect(orders.to_check.map((r) => r.id)).toContain(row.id);
+    expect(orders.groups.flatMap((g) => g.rows).map((r) => r.id)).not.toContain(row.id);
+    // staff know it is on the shelf after all: back to picking, by hand from now on
+    expect((await request(app).patch(`/api/job-parts/rows/${row.id}`).set(as(shop.token)).send({ order_without_code: false })).status).toBe(200);
+    const back = (await partsOf(job.jobId)).rows[0];
+    expect(back).toMatchObject({ state: 'pick_code', auto_picked: false });
+    expect(back.choices).toEqual([]);
+    // picking a code the stock does not list for the car, and remembering it
+    const pick = await request(app).post(`/api/job-parts/rows/${row.id}/pick`).set(as(shop.token)).send({ item_id: bushVios, remember_fitment: true });
+    expect(pick.body.learned).toEqual({ brand: 'Toyota', model: 'Camry ASV50', year_from: 2012, year_to: 2018 });
+    // the next Camry of that generation gets it by itself
+    const next = await addJob(await addCar(CAMRY, 'Toyota'), [['ยางกันโคลงหน้า', 2, 400]], '24');
+    expect((await partsOf(next.jobId)).rows[0]).toMatchObject({ code: `BV${unique}`, qty: 2, auto_picked: true });
+    // remembered once only
+    const [nextRow] = (await partsOf(next.jobId)).rows;
+    await request(app).post(`/api/job-parts/rows/${nextRow.id}/unpick`).set(as(shop.token));
+    const reopened = (await partsOf(next.jobId)).rows[0];
+    const repick = await request(app).post(`/api/job-parts/rows/${reopened.id}/pick`).set(as(shop.token)).send({ item_id: bushVios, remember_fitment: true });
+    expect(repick.body.learned).toBeNull();
+    const [[count]] = await pool.query('SELECT COUNT(*) AS n FROM stock_item_fitments WHERE item_id = ?', [bushVios]);
+    expect(count.n).toBe(2);
+  });
+
+  test('a car whose model is not known is left to staff', async () => {
+    const job = await addJob(await addCar('', 'Toyota'), [['แร็คพวงมาลัย', 1, 9000]], '26');
+    expect((await partsOf(job.jobId)).rows[0]).toMatchObject({ state: 'pick_code', auto_picked: false });
   });
 });

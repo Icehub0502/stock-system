@@ -6,7 +6,8 @@
 //   PUT   /settings              manager and above
 //   GET   /job/:jobId            the parts of a car (brought in line with its approved bill first)
 //   GET   /rows/:id/candidates   stock items to pick for a part (?q= searches every category)
-//   POST  /rows/:id/pick         { item_id, positions: { left: 1, ... } | qty }   office and above
+//   POST  /rows/:id/pick         { item_id, positions: { left: 1, ... } | qty, remember_fitment }   office and above
+//   POST  /job/:jobId/check      { row_ids } the codes the system picked are right   office and above
 //   POST  /rows/:id/unpick       office and above
 //   PATCH /rows/:id              { supplier_id, not_needed, order_without_code, note }   office and above
 //   GET   /orders                what to order, grouped by supplier, with the message to send each one
@@ -19,6 +20,7 @@ const { loadBillsForJobs } = require('../utils/stockOutReport');
 const {
   getPartsSettings, syncJobParts, loadPartStates, suggestSuppliers, rankCandidates, suggestPositions,
   buildOrderMessage, noSupplierNotice, openJobSql, OPEN_JOB_STATUSES,
+  carOf, carLabel, fits, loadCategoryItems, matchRows, choicesOf, pickRow, fitmentToLearn,
 } = require('../utils/jobParts');
 
 const router = express.Router();
@@ -56,8 +58,10 @@ async function sync(shopId, jobIds = null) {
   try {
     await conn.beginTransaction();
     const [jobs] = await conn.query(
-      `SELECT j.id, j.customer_id, j.vehicle_id, DATE_FORMAT(j.job_date, '%Y-%m-%d') AS job_date, j.quotation_id, j.claim_id
-       FROM jobs j WHERE j.shop_id = ? AND ${jobIds ? 'j.id IN (?)' : openJobSql()} ORDER BY j.id FOR UPDATE`,
+      `SELECT j.id, j.customer_id, j.vehicle_id, DATE_FORMAT(j.job_date, '%Y-%m-%d') AS job_date, j.quotation_id, j.claim_id,
+              v.brand, v.model, v.year
+       FROM jobs j LEFT JOIN vehicles v ON v.id = j.vehicle_id
+       WHERE j.shop_id = ? AND ${jobIds ? 'j.id IN (?)' : openJobSql()} ORDER BY j.id FOR UPDATE`,
       jobIds ? [shopId, jobIds] : [shopId, ...OPEN_JOB_STATUSES]
     );
     if (jobs.length > 0) {
@@ -109,6 +113,9 @@ function shapeRow(r, supplier, { showCost }) {
     ordered_by_name: r.ordered_by_name,
     arrived_at: r.arrived_at,
     note: r.note,
+    // the system picked the code (or found nothing in the stock for the car) and nobody has checked it yet
+    auto_picked: Boolean(r.auto_picked),
+    needs_check: Boolean(r.auto_picked) && !r.checked_at && !['used', 'cancelled', 'not_needed'].includes(r.state),
     car: {
       queue_no: r.queue_no,
       job_date: r.job_date ? String(r.job_date instanceof Date ? r.job_date.toISOString() : r.job_date).slice(0, 10) : null,
@@ -164,13 +171,22 @@ router.get('/job/:jobId', async (req, res) => {
     const jobs = await sync(req.shopId, [jobId]);
     if (jobs.length === 0) return res.status(404).json({ error: 'ไม่พบงานนี้' });
     const rows = await loadPartStates(pool, req.shopId, { jobIds: [jobId] });
+    const shaped = await shapeRows(req.shopId, rows, req.user);
+    // the stock items that fit the car, as one-tap choices on the rows still to pick
+    const toPick = rows.filter((r) => r.state === 'pick_code');
+    if (toPick.length > 0) {
+      const items = await loadCategoryItems(pool, req.shopId, [...new Set(toPick.map((r) => r.category_id))]);
+      const matches = matchRows(toPick, items);
+      for (const r of toPick) shaped.find((x) => x.id === r.id).choices = choicesOf(r, matches.get(r.id));
+    }
     res.json({
       success: true,
       data: {
         enabled: true,
         buyer_name: settings.buyer_name,
         no_supplier_notice: noSupplierNotice(settings.buyer_name),
-        rows: await shapeRows(req.shopId, rows, req.user),
+        car_label: rows.length > 0 ? carLabel(carOf(rows[0])) : '',
+        rows: shaped,
       },
     });
   } catch (err) {
@@ -217,8 +233,10 @@ router.get('/rows/:id/candidates', requireEnabled, async (req, res) => {
     const [fitments] = await pool.query('SELECT item_id, brand, model, year_from, year_to FROM stock_item_fitments WHERE item_id IN (?)', [ids]);
     const enriched = items.map((i) => ({ ...i, fitments: fitments.filter((f) => f.item_id === i.id) }));
     const ranked = rankCandidates(enriched, { brand: row.brand, model: row.model, year: row.year, text: row.line_name }).slice(0, 12);
+    const car = carOf(row);
     res.json({
       success: true,
+      car_label: carLabel(car),
       data: ranked.map((i) => {
         const slots = positionsFor(i.has_sides, i.has_axles, i.has_levels);
         return {
@@ -228,6 +246,7 @@ router.get('/rows/:id/candidates', requireEnabled, async (req, res) => {
           category_name: i.category_name,
           stock_qty: i.stock_qty,
           score: i.score,
+          fits: Boolean(car.base) && i.fitments.some((f) => fits(f, car)),
           positions: slots.map((p) => {
             const pos = positions.find((x) => x.item_id === i.id && x.position === p);
             return { position: p, position_label: positionLabel(p), qty: pos ? pos.qty : 0, code: pos ? pos.oem_code : null };
@@ -296,24 +315,46 @@ router.post('/rows/:id/pick', requireRole('office'), requireEnabled, async (req,
       await conn.rollback();
       return res.status(400).json({ error: `จำนวนรวมต้องอยู่ระหว่าง 1 ถึง ${row.qty} ชิ้น` });
     }
-    for (const [position, qty] of take) {
-      await conn.execute(
-        `INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, item_id, position, qty, supplier_id, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [req.shopId, row.job_id, row.source_key, row.line_name, item.category_id, item.id, position, qty, row.supplier_id, row.sort_order]
-      );
-    }
     // what is left of the bill line stays to be picked (e.g. the rear shocks after the front ones)
-    if (total < row.qty) await conn.execute('UPDATE job_parts SET qty = ? WHERE id = ? AND shop_id = ?', [row.qty - total, id, req.shopId]);
-    else await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [id, req.shopId]);
+    await pickRow(conn, req.shopId, row, item, take);
+    // staff know this code fits the car although the stock does not list it: remembered, so next time it is picked by itself
+    let learned = null;
+    if (req.body?.remember_fitment === true) {
+      const [fitments] = await conn.execute('SELECT brand, model, year_from, year_to FROM stock_item_fitments WHERE item_id = ?', [item.id]);
+      learned = fitmentToLearn({ fitments }, row);
+      if (learned) {
+        await conn.execute(
+          'INSERT INTO stock_item_fitments (item_id, brand, model, year_from, year_to) VALUES (?, ?, ?, ?, ?)',
+          [item.id, learned.brand, learned.model, learned.year_from, learned.year_to]
+        );
+      }
+    }
     await conn.commit();
-    res.json({ success: true });
+    res.json({ success: true, learned });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     console.error('Error picking a part code:', err);
     res.status(500).json({ error: 'เลือกรหัสอะไหล่ไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
+  }
+});
+
+// Staff checked the codes the system picked (or its Pre-Order) and they are right
+router.post('/job/:jobId/check', requireRole('office'), requireEnabled, async (req, res) => {
+  const jobId = parseId(req.params.jobId);
+  const ids = Array.isArray(req.body?.row_ids) ? req.body.row_ids.map(parseId) : [];
+  if (!jobId || ids.length === 0 || ids.length > 200 || ids.some((x) => !x)) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  try {
+    const [result] = await pool.query(
+      `UPDATE job_parts SET checked_at = NOW(), checked_by = ?
+       WHERE shop_id = ? AND job_id = ? AND id IN (?) AND auto_picked = 1 AND checked_at IS NULL`,
+      [req.user.id, req.shopId, jobId, ids]
+    );
+    res.json({ success: true, changed: result.affectedRows });
+  } catch (err) {
+    console.error('Error checking auto-picked parts:', err);
+    res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
   }
 });
 
@@ -338,10 +379,11 @@ router.post('/rows/:id/unpick', requireRole('office'), requireEnabled, async (re
        LIMIT 1 FOR UPDATE`,
       [req.shopId, row.job_id, row.source_key]
     );
-    if (open) await conn.execute('UPDATE job_parts SET qty = ? WHERE id = ? AND shop_id = ?', [open.qty + row.qty, open.id, req.shopId]);
+    // staff took the code back: the system does not fill this row again by itself
+    if (open) await conn.execute('UPDATE job_parts SET qty = ?, auto_tried = 1 WHERE id = ? AND shop_id = ?', [open.qty + row.qty, open.id, req.shopId]);
     else {
       await conn.execute(
-        'INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, qty, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, qty, sort_order, auto_tried) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
         [req.shopId, row.job_id, row.source_key, row.line_name, row.category_id, row.qty, row.sort_order]
       );
     }
@@ -384,7 +426,7 @@ router.patch('/rows/:id', requireRole('office'), requireEnabled, async (req, res
     }
     if (body.order_without_code !== undefined) {
       if (typeof body.order_without_code !== 'boolean') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
-      sets.push('order_without_code = ?');
+      sets.push('order_without_code = ?', 'auto_picked = 0', 'auto_tried = 1');
       params.push(body.order_without_code ? 1 : 0);
     }
     if (body.note !== undefined) {
@@ -405,7 +447,7 @@ router.get('/orders', requireEnabled, async (req, res) => {
     await sync(req.shopId);
     const rows = await shapeRows(req.shopId, await loadPartStates(pool, req.shopId), req.user);
     const [[shop]] = await pool.execute('SELECT name FROM shops WHERE id = ?', [req.shopId]);
-    const toOrder = rows.filter((r) => r.state === 'to_order');
+    const toOrder = rows.filter((r) => r.state === 'to_order' && !r.needs_check);
     const groups = new Map();
     for (const r of toOrder) {
       const key = r.supplier_id || 0;
@@ -425,6 +467,8 @@ router.get('/orders', requireEnabled, async (req, res) => {
             message: g.supplier_id ? buildOrderMessage({ shopName: shop?.name || 'ร้าน', supplierName: g.supplier_name, rows: g.rows }) : null,
           })),
         pick_code: rows.filter((r) => r.state === 'pick_code'),
+        // to order, but the code (or the Pre-Order) is the system's and nobody has checked it yet
+        to_check: rows.filter((r) => r.state === 'to_order' && r.needs_check),
         ordered: rows.filter((r) => r.state === 'ordered'),
         arrived: rows.filter((r) => r.state === 'arrived'),
       },

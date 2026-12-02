@@ -168,6 +168,196 @@ function rankCandidates(items, { brand, model, year, text }) {
   }).sort((a, b) => b.score - a.score || b.stock_qty - a.stock_qty || String(a.oem_code).localeCompare(String(b.oem_code)));
 }
 
+// ---- The code of a part from the stock's fitments (รุ่นรถที่ใช้ได้) ----
+// A car's model reads "Camry ASV50 (ปี 2012-2018)" or "CRV G4 (ปี 2012-2016)"; a fitment reads "CAMRY ACV50" or
+// "CR-V GEN 5" with its own years. The chassis codes rarely agree, so a car fits when the first word of the model
+// agrees, the generation agrees when both name one, and the years overlap.
+
+// { base, gen, from, to, open, name, brand } of a vehicle ({ brand, model, year }); base '' = model unknown
+function carOf(v) {
+  const now = new Date().getFullYear();
+  const text = String(v.model || '');
+  const name = text.split('(')[0].replace(/\s+/g, ' ').trim();
+  const tokens = name.split(' ').filter(Boolean);
+  const first = normPart(tokens[0] || '');
+  // "CR V" / "D MAX": a short first word belongs with the next one
+  const base = first.length >= 3 || tokens.length < 2 ? first : normPart(tokens.slice(0, 2).join(''));
+  const range = text.match(/ปี\s*(\d{4})\s*(?:-\s*(\d{4}|ปัจจุบัน))?/);
+  let from = null;
+  let to = null;
+  let open = false;
+  if (range) {
+    from = Number(range[1]);
+    open = range[2] === 'ปัจจุบัน';
+    to = range[2] ? (open ? now : Number(range[2])) : from;
+  } else if (v.year) {
+    from = Number(v.year);
+    to = from;
+  }
+  const gen = name.match(/\b(?:G|GEN)\s*-?\s*(\d)\b/i);
+  return { base, gen: gen ? gen[1] : null, from, to, open, name, brand: normPart(v.brand), brandText: String(v.brand || '').trim() };
+}
+
+// "Camry ASV50 (2012-2018)": the car as the learn-a-fitment question names it
+function carLabel(car) {
+  if (!car.name) return '';
+  if (!car.from) return car.name;
+  return `${car.name} (${car.from === car.to ? car.from : `${car.from}-${car.open ? 'ปัจจุบัน' : car.to}`})`;
+}
+
+function fits(f, car) {
+  const now = new Date().getFullYear();
+  const fm = normPart(f.model).replace(/^allnew/, '');
+  if (!car.base || !fm || !(fm.startsWith(car.base) || car.base.startsWith(fm))) return false;
+  // a fitment's brand typed in Thai is left out of the check (old data)
+  if (car.brand && normPart(f.brand) && !/^[ก-๙]/.test(f.brand) && normPart(f.brand) !== car.brand) return false;
+  const fg = String(f.model).match(/(?:^|[\s-])(?:G|GEN)\s*-?\s*(\d)\b/i);
+  if (car.gen && fg && fg[1] !== car.gen) return false;
+  if (car.from) {
+    const a = Math.max(car.from, f.year_from || 0);
+    const b = Math.min(car.to, f.year_to || now);
+    // sharing only a boundary year ("2012-2018" and "2018-2024") is the next generation
+    if (a > b || (a === b && car.from !== car.to && (f.year_from || 0) !== (f.year_to || now))) return false;
+  }
+  return true;
+}
+
+// The item is not for the level / axle / side the bill line names (a two-sided item covers both sides)
+function sideOk(item, h) {
+  const d = item.description || '';
+  if (h.level === 'upper' && /ล่าง/.test(d) && !/บน/.test(d)) return false;
+  if (h.level === 'lower' && /บน/.test(d) && !/ล่าง/.test(d)) return false;
+  if (h.axle === 'front' && /หลัง/.test(d) && !/หน้า/.test(d)) return false;
+  if (h.axle === 'rear' && /หน้า/.test(d) && !/หลัง/.test(d)) return false;
+  if (!item.has_sides && h.side === 'left' && /ขวา/.test(d) && !/ซ้าย/.test(d)) return false;
+  if (!item.has_sides && h.side === 'right' && /ซ้าย/.test(d) && !/ขวา/.test(d)) return false;
+  return true;
+}
+
+// Stock items of the rows' categories with their positions and fitments
+async function loadCategoryItems(db, shopId, categoryIds) {
+  if (categoryIds.length === 0) return [];
+  const [items] = await db.query(
+    `SELECT id, category_id, oem_code, description, stock_qty, has_sides, has_axles, has_levels
+     FROM stock_items WHERE shop_id = ? AND is_active = 1 AND category_id IN (?)`,
+    [shopId, categoryIds]
+  );
+  if (items.length === 0) return [];
+  const ids = items.map((i) => i.id);
+  // tenant-ok: item ids come from the shop's own rows above
+  const [positions] = await db.query('SELECT item_id, position, qty, oem_code FROM stock_item_positions WHERE item_id IN (?)', [ids]);
+  // tenant-ok: item ids come from the shop's own rows above
+  const [fitments] = await db.query('SELECT item_id, brand, model, year_from, year_to FROM stock_item_fitments WHERE item_id IN (?)', [ids]);
+  return items.map((i) => ({
+    ...i,
+    positions: positions.filter((p) => p.item_id === i.id),
+    fitments: fitments.filter((f) => f.item_id === i.id),
+  }));
+}
+
+// What a pick of `item` for `row` takes: [[position, qty]], or null when the bill line does not say which positions
+function pickOf(item, row) {
+  const slots = positionsFor(item.has_sides, item.has_axles, item.has_levels);
+  if (slots.length === 0) return [[null, row.qty]];
+  const suggested = suggestPositions(item, row.line_name, row.qty) || {};
+  const take = Object.entries(suggested).filter(([, q]) => q > 0);
+  return take.reduce((s, [, q]) => s + q, 0) === row.qty ? take : null;
+}
+
+// The items each row may take, for rows of { id, line_name, category_id, qty, brand, model, year }:
+// Map row id → { car, fit: items whose fitments name the car, named: items without fitments whose name names it }
+function matchRows(rows, items) {
+  const out = new Map();
+  for (const row of rows) {
+    const car = carOf(row);
+    const h = hintsOf(row.line_name);
+    const own = items.filter((i) => i.category_id === row.category_id && sideOk(i, h));
+    const fit = car.base ? own.filter((i) => i.fitments.some((f) => fits(f, car))) : [];
+    const named = car.base.length >= 3 && fit.length === 0
+      ? own.filter((i) => i.fitments.length === 0 && normPart(i.description).includes(car.base)) : [];
+    out.set(row.id, { car, fit, named });
+  }
+  return out;
+}
+
+// One-tap choices for a row still to pick: the code, what is on the shelf for the row's side, and the pick to send
+function choicesOf(row, match) {
+  const list = match.fit.length > 0 ? match.fit : match.named;
+  return rankCandidates(list, { brand: row.brand, model: row.model, year: row.year, text: row.line_name }).slice(0, 6)
+    .map((i) => {
+      const take = pickOf(i, row);
+      const one = take && take.length === 1 && take[0][0] ? i.positions.find((p) => p.position === take[0][0]) : null;
+      return {
+        item_id: i.id,
+        code: one?.oem_code || i.oem_code,
+        description: i.description,
+        stock: one ? one.qty : i.stock_qty,
+        fits: match.fit.length > 0,
+        pick: take ? (take[0][0] ? { positions: Object.fromEntries(take) } : { qty: take[0][1] }) : null,
+      };
+    });
+}
+
+// Puts a code on a row: one row per position taken, what is left of the bill line stays to pick. row: a job_parts
+// row ({ id, job_id, source_key, line_name, qty, supplier_id, sort_order }), item: { id, category_id }.
+async function pickRow(conn, shopId, row, item, take, { auto = false } = {}) {
+  const total = take.reduce((s, [, q]) => s + q, 0);
+  for (const [position, qty] of take) {
+    await conn.execute(
+      `INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, item_id, position, qty, supplier_id, sort_order,
+                              auto_tried, auto_picked)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [shopId, row.job_id, row.source_key, row.line_name, item.category_id, item.id, position, qty, row.supplier_id ?? null,
+        row.sort_order, auto ? 1 : 0]
+    );
+  }
+  if (total < row.qty) await conn.execute('UPDATE job_parts SET qty = ?, auto_tried = 1 WHERE id = ? AND shop_id = ?', [row.qty - total, row.id, shopId]);
+  else await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [row.id, shopId]);
+}
+
+// The system's own pass over the rows nobody has looked at yet (inside the caller's transaction): one item fits the
+// car → its code is picked (auto_picked, staff check it); nothing in the stock is for the car → Pre-Order; several →
+// left for staff, who get them as one-tap choices. jobs: [{ id, brand, model, year }].
+async function autoFill(conn, shopId, jobs) {
+  const cars = new Map(jobs.filter((j) => j.model).map((j) => [j.id, j]));
+  if (cars.size === 0) return;
+  const [rows] = await conn.query(
+    `SELECT id, job_id, source_key, line_name, category_id, qty, supplier_id, sort_order FROM job_parts
+     WHERE shop_id = ? AND job_id IN (?) AND auto_tried = 0 AND item_id IS NULL AND order_status IS NULL
+       AND order_without_code = 0 AND off_bill = 0 AND category_id IS NOT NULL`,
+    [shopId, [...cars.keys()]]
+  );
+  const todo = rows.map((r) => ({ ...r, ...pickVehicle(cars.get(r.job_id)) })).filter((r) => carOf(r).base);
+  if (todo.length === 0) return;
+  const items = await loadCategoryItems(conn, shopId, [...new Set(todo.map((r) => r.category_id))]);
+  const matches = matchRows(todo, items);
+  for (const row of todo) {
+    const { fit, named } = matches.get(row.id);
+    const take = fit.length === 1 ? pickOf(fit[0], row) : null;
+    if (take) await pickRow(conn, shopId, row, fit[0], take, { auto: true });
+    else if (fit.length === 0 && named.length === 0) {
+      await conn.execute('UPDATE job_parts SET order_without_code = 1, auto_tried = 1, auto_picked = 1 WHERE id = ? AND shop_id = ?', [row.id, shopId]);
+    } else await conn.execute('UPDATE job_parts SET auto_tried = 1 WHERE id = ? AND shop_id = ?', [row.id, shopId]);
+  }
+}
+
+function pickVehicle(j) {
+  return { brand: j.brand, model: j.model, year: j.year };
+}
+
+// The fitment to remember when staff pick a code the stock does not yet list for this car; null when it already fits
+// or the car's model is unknown
+function fitmentToLearn(item, vehicle) {
+  const car = carOf(vehicle);
+  if (!car.base || (item.fitments || []).some((f) => fits(f, car))) return null;
+  return {
+    brand: (car.brandText || '-').slice(0, 100),
+    model: car.name.slice(0, 100),
+    year_from: car.from,
+    year_to: car.open ? null : car.to,
+  };
+}
+
 async function getPartsSettings(db, shopId) {
   const [rows] = await db.query(
     "SELECT `key`, value FROM app_settings WHERE shop_id = ? AND `key` IN ('parts_tracking', 'parts_buyer_name')",
@@ -182,7 +372,7 @@ function openJobSql(alias = 'j') {
 }
 
 // Brings the rows of these jobs in line with their approved bills, inside the caller's transaction.
-// jobs: [{ id, customer_id, vehicle_id, job_date, quotation_id, claim_id }]. billsByJob: Map job id → bills
+// jobs: [{ id, customer_id, vehicle_id, job_date, quotation_id, claim_id, brand, model, year }]. billsByJob: Map job id → bills
 // (utils/stockOutReport.js loadBillsForJobs). A part taken off the bill disappears when nobody touched it, and is
 // kept with off_bill = 1 when a code was picked or it was ordered.
 async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
@@ -230,6 +420,7 @@ async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
       else if (!r.off_bill) await conn.execute('UPDATE job_parts SET off_bill = 1 WHERE id = ? AND shop_id = ?', [r.id, shopId]);
     }
   }
+  await autoFill(conn, shopId, jobs);
 }
 
 const slotKey = (itemId, position) => `${itemId}|${position || ''}`;
@@ -309,6 +500,7 @@ async function loadPartStates(db, shopId, { jobIds = null } = {}) {
   const [rows] = await db.query(
     `SELECT jp.id, jp.job_id, jp.source_key, jp.line_name, jp.category_id, jp.item_id, jp.position, jp.qty,
             jp.supplier_id, jp.order_status, jp.order_without_code, jp.off_bill, jp.ordered_at, jp.arrived_at, jp.note,
+            jp.auto_picked, jp.checked_at,
             s.name AS supplier_name, uo.full_name AS ordered_by_name,
             j.queue_no, j.job_date, j.status AS job_status, v.license_plate, v.province, v.brand, v.model, v.year,
             i.description AS item_description, i.has_sides, i.has_axles, i.has_levels,
@@ -519,6 +711,14 @@ module.exports = {
   parseBillLines,
   suggestPositions,
   rankCandidates,
+  carOf,
+  carLabel,
+  fits,
+  loadCategoryItems,
+  matchRows,
+  choicesOf,
+  pickRow,
+  fitmentToLearn,
   getPartsSettings,
   syncJobParts,
   loadPartStates,

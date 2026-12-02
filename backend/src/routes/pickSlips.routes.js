@@ -169,13 +169,19 @@ router.post('/', requireRole('office'), async (req, res) => {
       [req.shopId, jobId]
     );
     const listed = new Map(onSlips.map((r) => [r.job_part_id, Number(r.left_qty)]));
+    // a code the system picked goes on a slip once staff checked it
+    const unchecked = rows.filter((r) => r.auto_picked && !r.checked_at && ['in_stock', 'arrived'].includes(r.state)).length;
     const lines = rows
-      .filter((r) => r.item_id && ['in_stock', 'arrived'].includes(r.state) && r.covered > 0)
+      .filter((r) => r.item_id && ['in_stock', 'arrived'].includes(r.state) && r.covered > 0 && !(r.auto_picked && !r.checked_at))
       .map((r) => ({ row: r, qty: r.covered - (listed.get(r.id) || 0) }))
       .filter((l) => l.qty > 0);
     if (lines.length === 0) {
       await conn.rollback();
-      return res.status(400).json({ error: 'ไม่มีอะไหล่ที่พร้อมให้หยิบ (ยังไม่เลือกรหัส ของยังไม่มา หรืออยู่ในใบเบิกที่ออกไปแล้ว)' });
+      return res.status(400).json({
+        error: unchecked > 0
+          ? `มี ${unchecked} รายการที่ระบบเลือกรหัสให้ ยังไม่ได้ตรวจ — กด "✓ ถูกต้อง" ก่อนออกใบเบิก`
+          : 'ไม่มีอะไหล่ที่พร้อมให้หยิบ (ยังไม่เลือกรหัส ของยังไม่มา หรืออยู่ในใบเบิกที่ออกไปแล้ว)',
+      });
     }
     const day = thaiToday().slice(2).replace(/-/g, '');
     const prefix = `PK${day}-`;
