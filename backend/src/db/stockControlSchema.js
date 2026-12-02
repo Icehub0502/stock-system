@@ -101,6 +101,16 @@ async function migrateStockControl(conn) {
       ADD COLUMN checked_by INT DEFAULT NULL`);
   }
 
+  // covers_key: a row holding a pair item (one code, "L/R" in its name: one piece is the left and the right) also stands
+  //             for the other side's bill line, whose source_key this is.
+  // with_arm:   a ball joint / bushing line of a wing arm on the same bill: it comes with the arm, nothing to pick or order
+  //             (order_status 'not_needed').
+  if (!(await hasColumn(conn, 'job_parts', 'covers_key'))) {
+    await conn.query(`ALTER TABLE job_parts
+      ADD COLUMN covers_key VARCHAR(300) DEFAULT NULL,
+      ADD COLUMN with_arm TINYINT(1) NOT NULL DEFAULT 0`);
+  }
+
   // where an item sits on the shelf (e.g. "A-3"), so a pick slip lists the parts in walking order
   if (!(await hasColumn(conn, 'stock_items', 'location'))) {
     await conn.query('ALTER TABLE stock_items ADD COLUMN location VARCHAR(30) DEFAULT NULL');

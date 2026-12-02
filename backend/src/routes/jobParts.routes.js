@@ -21,6 +21,7 @@ const {
   getPartsSettings, syncJobParts, loadPartStates, suggestSuppliers, rankCandidates, suggestPositions,
   buildOrderMessage, noSupplierNotice, openJobSql, OPEN_JOB_STATUSES,
   carOf, carLabel, fits, loadCategoryItems, matchRows, choicesOf, pickRow, fitmentToLearn, otherCarOf,
+  isPairItem, sideName,
 } = require('../utils/jobParts');
 
 const router = express.Router();
@@ -116,6 +117,10 @@ function shapeRow(r, supplier, { showCost }) {
     // the system picked the code (or found nothing in the stock for the car) and nobody has checked it yet
     auto_picked: Boolean(r.auto_picked),
     needs_check: Boolean(r.auto_picked) && !r.checked_at && !['used', 'cancelled', 'not_needed'].includes(r.state),
+    // one pair item (one piece = left + right) stands for the left and the right line of the bill
+    pair: Boolean(r.covers_key),
+    // a ball joint / bushing that comes with the wing arm on the bill
+    with_arm: Number(r.with_arm) === 1,
     car: {
       queue_no: r.queue_no,
       job_date: r.job_date ? String(r.job_date instanceof Date ? r.job_date.toISOString() : r.job_date).slice(0, 10) : null,
@@ -198,7 +203,7 @@ router.get('/job/:jobId', async (req, res) => {
 async function loadRow(db, id, shopId, { lock = false } = {}) {
   const [[row]] = await db.execute(
     `SELECT jp.id, jp.job_id, jp.source_key, jp.line_name, jp.category_id, jp.item_id, jp.position, jp.qty,
-            jp.order_status, jp.supplier_id, jp.sort_order, v.brand, v.model, v.year
+            jp.order_status, jp.supplier_id, jp.sort_order, jp.covers_key, jp.with_arm, v.brand, v.model, v.year
      FROM job_parts jp
      JOIN jobs j ON j.id = jp.job_id AND j.shop_id = jp.shop_id
      LEFT JOIN vehicles v ON v.id = j.vehicle_id
@@ -249,6 +254,8 @@ router.get('/rows/:id/candidates', requireEnabled, async (req, res) => {
           fits: Boolean(car.base) && i.fitments.some((f) => fits(f, car)),
           // the item's own record says it is for another car: picking it is a warning, not something to remember
           other_car: otherCarOf(i, car),
+          // one piece is the left and the right
+          pair: isPairItem(i),
           positions: slots.map((p) => {
             const pos = positions.find((x) => x.item_id === i.id && x.position === p);
             return { position: p, position_label: positionLabel(p), qty: pos ? pos.qty : 0, code: pos ? pos.oem_code : null };
@@ -281,7 +288,7 @@ router.post('/rows/:id/pick', requireRole('office'), requireEnabled, async (req,
       return res.status(409).json({ error: 'รายการนี้เลือกรหัสหรือสั่งไปแล้ว' });
     }
     const [[item]] = await conn.execute(
-      'SELECT id, category_id, has_sides, has_axles, has_levels FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1',
+      'SELECT id, category_id, description, has_sides, has_axles, has_levels FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1',
       [itemId, req.shopId]
     );
     if (!item) {
@@ -376,18 +383,24 @@ router.post('/rows/:id/unpick', requireRole('office'), requireEnabled, async (re
       await conn.rollback();
       return res.status(409).json({ error: 'รายการนี้สั่งไปแล้ว — ยกเลิกการสั่งก่อนเปลี่ยนรหัส' });
     }
-    const [[open]] = await conn.execute(
-      `SELECT id, qty FROM job_parts WHERE shop_id = ? AND job_id = ? AND source_key = ? AND item_id IS NULL AND order_status IS NULL
-       LIMIT 1 FOR UPDATE`,
-      [req.shopId, row.job_id, row.source_key]
-    );
-    // staff took the code back: the system does not fill this row again by itself
-    if (open) await conn.execute('UPDATE job_parts SET qty = ?, auto_tried = 1 WHERE id = ? AND shop_id = ?', [open.qty + row.qty, open.id, req.shopId]);
-    else {
-      await conn.execute(
-        'INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, qty, sort_order, auto_tried) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
-        [req.shopId, row.job_id, row.source_key, row.line_name, row.category_id, row.qty, row.sort_order]
+    // staff took the code back: the system does not fill this row again by itself (nor mark it as coming with an arm).
+    // A pair row goes back to a left row and a right row.
+    const lines = row.covers_key
+      ? [[row.source_key, sideName(row.line_name, row.source_key), row.sort_order], [row.covers_key, sideName(row.line_name, row.covers_key), row.sort_order + 1]]
+      : [[row.source_key, row.line_name, row.sort_order]];
+    for (const [key, name, order] of lines) {
+      const [[open]] = await conn.execute(
+        `SELECT id, qty FROM job_parts WHERE shop_id = ? AND job_id = ? AND source_key = ? AND item_id IS NULL AND order_status IS NULL
+         LIMIT 1 FOR UPDATE`,
+        [req.shopId, row.job_id, key]
       );
+      if (open) await conn.execute('UPDATE job_parts SET qty = ?, auto_tried = 1, with_arm = 2 WHERE id = ? AND shop_id = ?', [open.qty + row.qty, open.id, req.shopId]);
+      else {
+        await conn.execute(
+          'INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, qty, sort_order, auto_tried, with_arm) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 2)',
+          [req.shopId, row.job_id, key, name, row.category_id, row.qty, order]
+        );
+      }
     }
     await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [id, req.shopId]);
     await conn.commit();
@@ -425,6 +438,8 @@ router.patch('/rows/:id', requireRole('office'), requireEnabled, async (req, res
       if (['ordered', 'arrived'].includes(row.order_status)) return res.status(409).json({ error: 'รายการนี้สั่งไปแล้ว — ยกเลิกการสั่งก่อน' });
       sets.push('order_status = ?');
       params.push(body.not_needed ? 'not_needed' : null);
+      // a ball joint / bushing staff want after all although the arm is on the bill: it stays theirs to pick or order
+      if (!body.not_needed && Number(row.with_arm) === 1) sets.push('with_arm = 2');
     }
     if (body.order_without_code !== undefined) {
       if (typeof body.order_without_code !== 'boolean') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });

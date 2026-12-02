@@ -21,6 +21,11 @@ const LABOUR_RE = /^(ค่าแรง|ค่าบริการ|ค่าต
 const COUNT_RE = /(\d{1,2})\s*(ต้น|ตัว|ชิ้น|เส้น|ลูก|หัว|อัน)/;
 // a bill line naming both sides: "L+R", "ซ้าย+ขวา", "ซ้าย-ขวา", "ซ้ายขวา" ("คู่" is left alone: brake pads come in pairs)
 const PAIR_RE = /L\s*[+&/]\s*R|ซ้าย\s*[+&/-]\s*ขวา|ซ้ายขวา/i;
+// a stock item whose name says it is both sides ("… L/R", "LH/RH", "ซ้าย-ขวา"): one piece in the stock is a pair
+const PAIR_ITEM_RE = /(^|[^a-z])LH?\s*[+&/]\s*RH?(?![a-z])|ซ้าย\s*[+&/-]?\s*ขวา/i;
+// a wing arm on a bill ("ปีกนกล่าง L+R" is the whole arm), and the lines naming what comes with it
+const ARM_RE = /^ปีกนก/;
+const ARM_PART_RE = /^(ลูกหมาก|(ยาง)?บู[๊็่]?[ชซสท])ปีกนก/;
 
 const STATE_LABEL = {
   pick_code: 'ยังไม่เลือกรหัส',
@@ -33,6 +38,8 @@ const STATE_LABEL = {
   not_needed: 'ไม่ต้องสั่ง',
   cancelled: 'ยกเลิก',
 };
+// a ball joint / bushing line that comes with the wing arm on the same bill
+const WITH_ARM_LABEL = 'มากับปีกนก (ไม่ต้องเบิก/สั่ง)';
 
 // Compare part names ignoring case, spaces, punctuation and the ways shock / rack are spelt
 function normPart(text) {
@@ -293,26 +300,137 @@ function choicesOf(row, match) {
         description: i.description,
         stock: one ? one.qty : i.stock_qty,
         fits: match.fit.length > 0,
+        // one piece is the left and the right
+        pair: isPairItem(i),
         pick: take ? (take[0][0] ? { positions: Object.fromEntries(take) } : { qty: take[0][1] }) : null,
       };
     });
 }
 
+// A pair item: one code with no left / right stock of its own whose name says "L/R" — one piece is the left and the right
+function isPairItem(item) {
+  return Boolean(item) && !Number(item.has_sides) && PAIR_ITEM_RE.test(String(item.description || ''));
+}
+
+// The source_key of the other side's bill line ("…ซ้าย#1" ↔ "…ขวา#1"); null when the row names no single side
+function otherSideKey(key) {
+  const k = String(key || '');
+  if (k.includes('ซ้าย') && !k.includes('ขวา')) return k.replace('ซ้าย', 'ขวา');
+  if (k.includes('ขวา') && !k.includes('ซ้าย')) return k.replace('ขวา', 'ซ้าย');
+  return null;
+}
+
+// "ลูกหมากคันชักนอก ขวา" → "ลูกหมากคันชักนอก ซ้าย+ขวา", the name of a row holding a pair item for both sides
+function pairName(name) {
+  return String(name || '').replace(/ซ้าย\+ขวา|ซ้าย|ขวา/, 'ซ้าย+ขวา').slice(0, 255);
+}
+
+// The name of one side of a pair row, for the side its key names
+function sideName(pairLine, key) {
+  return String(pairLine || '').replace('ซ้าย+ขวา', String(key).includes('ซ้าย') ? 'ซ้าย' : 'ขวา');
+}
+
+// When `item` is a pair item, the other side's row of the same bill: { holder } already holds the item (it covers this
+// side too), or { open } is still to pick for as many pieces (one pick covers both). null otherwise.
+async function pairPartner(conn, shopId, row, item, [position, qty]) {
+  const key = otherSideKey(row.source_key);
+  if (!key || !isPairItem(item)) return null;
+  const [rows] = await conn.query(
+    `SELECT id, source_key, line_name, item_id, position, qty, order_status, order_without_code, auto_picked, checked_at
+     FROM job_parts WHERE shop_id = ? AND job_id = ? AND source_key = ? AND covers_key IS NULL AND off_bill = 0 AND qty = ?
+     FOR UPDATE`,
+    [shopId, row.job_id, key, qty]
+  );
+  const holder = rows.find((r) => r.item_id === item.id && (r.position || null) === (position || null)
+    && !['cancelled', 'not_needed'].includes(r.order_status));
+  if (holder) return { holder };
+  const open = rows.find((r) => !r.item_id && !r.order_status && (!r.order_without_code || (r.auto_picked && !r.checked_at)));
+  return open ? { open } : null;
+}
+
 // Puts a code on a row: one row per position taken, what is left of the bill line stays to pick. row: a job_parts
-// row ({ id, job_id, source_key, line_name, qty, supplier_id, sort_order }), item: { id, category_id }.
+// row ({ id, job_id, source_key, line_name, qty, supplier_id, sort_order }), item: { id, category_id, has_sides,
+// description }. A pair item picked for one side covers the other side's row as well: the two become one row
+// ("… ซ้าย+ขวา") that takes one piece per pair. Returns the id of the other side's row it took in, if any.
 async function pickRow(conn, shopId, row, item, take, { auto = false } = {}) {
   const total = take.reduce((s, [, q]) => s + q, 0);
-  for (const [position, qty] of take) {
-    await conn.execute(
-      `INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, item_id, position, qty, supplier_id, sort_order,
-                              auto_tried, auto_picked)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      [shopId, row.job_id, row.source_key, row.line_name, item.category_id, item.id, position, qty, row.supplier_id ?? null,
-        row.sort_order, auto ? 1 : 0]
-    );
+  const pair = take.length === 1 ? await pairPartner(conn, shopId, row, item, take[0]) : null;
+  if (pair?.holder) {
+    await conn.execute('UPDATE job_parts SET covers_key = ?, line_name = ? WHERE id = ? AND shop_id = ?',
+      [row.source_key, pairName(pair.holder.line_name), pair.holder.id, shopId]);
+  } else {
+    for (const [position, qty] of take) {
+      await conn.execute(
+        `INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, item_id, position, qty, supplier_id, sort_order,
+                                auto_tried, auto_picked, covers_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [shopId, row.job_id, row.source_key, pair ? pairName(row.line_name) : row.line_name, item.category_id, item.id, position, qty,
+          row.supplier_id ?? null, row.sort_order, auto ? 1 : 0, pair ? pair.open.source_key : null]
+      );
+    }
+    if (pair) await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [pair.open.id, shopId]);
   }
   if (total < row.qty) await conn.execute('UPDATE job_parts SET qty = ?, auto_tried = 1 WHERE id = ? AND shop_id = ?', [row.qty - total, row.id, shopId]);
   else await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [row.id, shopId]);
+  return pair?.open ? pair.open.id : null;
+}
+
+// Rows still to pick whose other side already holds a pair item (picked before pair items were known, or by hand):
+// that one piece covers them, so the two become one row
+async function pairUp(conn, shopId, jobIds) {
+  const [rows] = await conn.query(
+    `SELECT jp.id, jp.job_id, jp.source_key, jp.line_name, jp.item_id, jp.qty, jp.order_status, jp.order_without_code,
+            jp.auto_picked, jp.checked_at, jp.covers_key, i.has_sides, i.description
+     FROM job_parts jp LEFT JOIN stock_items i ON i.id = jp.item_id AND i.shop_id = jp.shop_id
+     WHERE jp.shop_id = ? AND jp.job_id IN (?) AND jp.off_bill = 0`,
+    [shopId, jobIds]
+  );
+  const gone = new Set();
+  for (const open of rows) {
+    if (open.item_id || open.order_status || open.covers_key) continue;
+    // a Pre-Order staff chose themselves is left alone; the system's own, not checked yet, is not
+    if (open.order_without_code && !(open.auto_picked && !open.checked_at)) continue;
+    const key = otherSideKey(open.source_key);
+    const holder = key && rows.find((h) => !gone.has(h.id) && h.job_id === open.job_id && h.source_key === key && h.item_id
+      && !h.covers_key && h.qty === open.qty && !['cancelled', 'not_needed'].includes(h.order_status) && isPairItem(h));
+    if (!holder) continue;
+    await conn.execute('UPDATE job_parts SET covers_key = ?, line_name = ? WHERE id = ? AND shop_id = ?',
+      [open.source_key, pairName(holder.line_name), holder.id, shopId]);
+    await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [open.id, shopId]);
+    holder.covers_key = open.source_key;
+    gone.add(open.id);
+  }
+}
+
+// Bill lines naming the same level / axle / side (a line with none, or "ซ้าย+ขวา", matches either)
+function sameSpot(a, b) {
+  const ha = hintsOf(a);
+  const hb = hintsOf(b);
+  const ok = (x, y) => !x || !y || x === y;
+  return ok(ha.level, hb.level) && ok(ha.axle, hb.axle) && (ha.side === 'both' || hb.side === 'both' || ok(ha.side, hb.side));
+}
+
+// A wing arm in the stock comes with its ball joint and bushings: "ปีกนกล่าง L+R" on a bill is the whole arm, and the
+// "ลูกหมากปีกนกล่าง L+R" / "บูชปีกนกล่าง L+R" lines with it tell the customer what it includes. Such a line, of the same
+// spot as an arm on the bill, is marked with_arm (not_needed: nothing to pick or order). A ball joint or bushing with
+// no arm on the bill is changed on its own and stays a part. with_arm = 2: staff took it back to order it on its own.
+async function markWithArm(conn, shopId, jobIds) {
+  const [rows] = await conn.query(
+    `SELECT id, job_id, line_name, item_id, order_status, order_without_code, auto_picked, checked_at, with_arm
+     FROM job_parts WHERE shop_id = ? AND job_id IN (?) AND off_bill = 0`,
+    [shopId, jobIds]
+  );
+  const arms = rows.filter((a) => a.order_status !== 'cancelled' && ARM_RE.test(normPart(a.line_name)));
+  for (const r of rows) {
+    if (r.with_arm || r.item_id || r.order_status || !ARM_PART_RE.test(normPart(r.line_name))) continue;
+    if (r.order_without_code && !(r.auto_picked && !r.checked_at)) continue;
+    if (!arms.some((a) => a.job_id === r.job_id && sameSpot(a.line_name, r.line_name))) continue;
+    await conn.execute(
+      `UPDATE job_parts SET order_status = 'not_needed', with_arm = 1, auto_tried = 1, auto_picked = 0, order_without_code = 0
+       WHERE id = ? AND shop_id = ?`,
+      [r.id, shopId]
+    );
+  }
 }
 
 // The system's own pass over the rows nobody has looked at yet (inside the caller's transaction): one item fits the
@@ -331,10 +449,13 @@ async function autoFill(conn, shopId, jobs) {
   if (todo.length === 0) return;
   const items = await loadCategoryItems(conn, shopId, [...new Set(todo.map((r) => r.category_id))]);
   const matches = matchRows(todo, items);
+  // the other side's rows a pair item already covered
+  const gone = new Set();
   for (const row of todo) {
+    if (gone.has(row.id)) continue;
     const { fit, named } = matches.get(row.id);
     const take = fit.length === 1 ? pickOf(fit[0], row) : null;
-    if (take) await pickRow(conn, shopId, row, fit[0], take, { auto: true });
+    if (take) gone.add(await pickRow(conn, shopId, row, fit[0], take, { auto: true }));
     else if (fit.length === 0 && named.length === 0) {
       await conn.execute('UPDATE job_parts SET order_without_code = 1, auto_tried = 1, auto_picked = 1 WHERE id = ? AND shop_id = ?', [row.id, shopId]);
     } else await conn.execute('UPDATE job_parts SET auto_tried = 1 WHERE id = ? AND shop_id = ?', [row.id, shopId]);
@@ -394,7 +515,7 @@ function openJobSql(alias = 'j') {
 async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
   if (jobs.length === 0) return;
   const [existing] = await conn.query(
-    'SELECT id, job_id, source_key, item_id, qty, order_status, off_bill, sort_order FROM job_parts WHERE shop_id = ? AND job_id IN (?)',
+    'SELECT id, job_id, source_key, covers_key, item_id, qty, order_status, off_bill, sort_order FROM job_parts WHERE shop_id = ? AND job_id IN (?)',
     [shopId, jobs.map((j) => j.id)]
   );
   for (const job of jobs) {
@@ -405,7 +526,9 @@ async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
     const keys = new Set(wanted.map((w) => w.key));
     for (const [order, w] of wanted.entries()) {
       const group = rows.filter((r) => r.source_key === w.key);
-      if (group.length === 0) {
+      // a pair row of the other side's line (still on the bill) stands for this line's pieces too
+      const pairs = rows.filter((r) => r.covers_key === w.key && keys.has(r.source_key));
+      if (group.length === 0 && pairs.length === 0) {
         await conn.execute(
           'INSERT INTO job_parts (shop_id, job_id, source_key, line_name, category_id, qty, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [shopId, job.id, w.key, w.name, w.category_id, w.qty, order]
@@ -417,7 +540,7 @@ async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
         await conn.query('UPDATE job_parts SET off_bill = 0, sort_order = ? WHERE shop_id = ? AND id IN (?)', [order, shopId, group.map((r) => r.id)]);
       }
       // the bill now asks for more or fewer pieces: the part not picked yet takes the difference
-      const have = group.filter((r) => r.order_status !== 'cancelled').reduce((s, r) => s + r.qty, 0);
+      const have = [...group, ...pairs].filter((r) => r.order_status !== 'cancelled').reduce((s, r) => s + r.qty, 0);
       if (have !== w.qty) {
         const open = group.find((r) => !r.item_id && !r.order_status);
         const nextQty = (open ? open.qty : 0) + (w.qty - have);
@@ -431,12 +554,18 @@ async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
         }
       }
     }
+    // the other side's line left the bill: the pair row stands for its own line only
+    const lost = rows.filter((r) => r.covers_key && !keys.has(r.covers_key)).map((r) => r.id);
+    if (lost.length > 0) await conn.query('UPDATE job_parts SET covers_key = NULL WHERE shop_id = ? AND id IN (?)', [shopId, lost]);
     for (const r of rows.filter((x) => !keys.has(x.source_key))) {
       if (!r.item_id && !r.order_status) await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [r.id, shopId]);
       else if (!r.off_bill) await conn.execute('UPDATE job_parts SET off_bill = 1 WHERE id = ? AND shop_id = ?', [r.id, shopId]);
     }
   }
+  const jobIds = jobs.map((j) => j.id);
+  await markWithArm(conn, shopId, jobIds);
   await autoFill(conn, shopId, jobs);
+  await pairUp(conn, shopId, jobIds);
 }
 
 const slotKey = (itemId, position) => `${itemId}|${position || ''}`;
@@ -516,7 +645,7 @@ async function loadPartStates(db, shopId, { jobIds = null } = {}) {
   const [rows] = await db.query(
     `SELECT jp.id, jp.job_id, jp.source_key, jp.line_name, jp.category_id, jp.item_id, jp.position, jp.qty,
             jp.supplier_id, jp.order_status, jp.order_without_code, jp.off_bill, jp.ordered_at, jp.arrived_at, jp.note,
-            jp.auto_picked, jp.checked_at,
+            jp.auto_picked, jp.checked_at, jp.covers_key, jp.with_arm,
             s.name AS supplier_name, uo.full_name AS ordered_by_name,
             j.queue_no, j.job_date, j.status AS job_status, v.license_plate, v.province, v.brand, v.model, v.year,
             i.description AS item_description, i.has_sides, i.has_axles, i.has_levels,
@@ -542,7 +671,7 @@ async function loadPartStates(db, shopId, { jobIds = null } = {}) {
       year: r.year || null,
       position_label: positionLabel(r.position),
       state,
-      state_label: STATE_LABEL[state],
+      state_label: state === 'not_needed' && Number(r.with_arm) === 1 ? WITH_ARM_LABEL : STATE_LABEL[state],
       used: a ? a.used : 0,
       covered: a ? a.covered : 0,
       short: a ? a.short : (['to_order', 'ordered'].includes(state) ? r.qty : 0),
@@ -734,6 +863,9 @@ module.exports = {
   matchRows,
   choicesOf,
   pickRow,
+  isPairItem,
+  otherSideKey,
+  sideName,
   fitmentToLearn,
   otherCarOf,
   getPartsSettings,

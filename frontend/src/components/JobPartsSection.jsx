@@ -94,7 +94,7 @@ function PartPicker({ row, onDone, onCancel }) {
           {candidates.map((c) => (
             <li key={c.item_id} className={`jp-cand ${chosen?.item_id === c.item_id ? 'chosen' : ''}`}>
               <div className="jp-cand-head" onClick={() => choose(c)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') choose(c); }}>
-                <span><strong className="sc-code">{c.code}</strong> {c.description} <span className="sc-muted">· {c.category_name}</span>{c.fits && <span className="jp-fits">ใช้กับรถคันนี้</span>}</span>
+                <span><strong className="sc-code">{c.code}</strong> {c.description} <span className="sc-muted">· {c.category_name}</span>{c.fits && <span className="jp-fits">ใช้กับรถคันนี้</span>}{c.pair && <span className="jp-pair">1 ชิ้น = 1 คู่ (ซ้าย+ขวา)</span>}</span>
                 <span className="sc-muted">
                   {c.positions.length ? c.positions.map((p) => `${p.position_label} ${p.qty}`).join(' · ') : `คงเหลือ ${c.stock_qty}`}
                 </span>
@@ -264,6 +264,8 @@ export default function JobPartsSection({ jobId }) {
                     </td>
                     <td>
                       {r.code ? <><span className="sc-code">{r.code}</span><div className="sc-muted">{r.item_description}</div></> : <span className="sc-muted">{r.category_name ? `หมวด ${r.category_name}` : 'ไม่ได้อยู่ในสต๊อก'}</span>}
+                      {r.pair && <div className="jp-pair">1 ชิ้น = 1 คู่ ใช้ทั้งซ้ายและขวา</div>}
+                      {r.with_arm && <div className="sc-muted">ปีกนกในบิลนี้มีลูกหมากและบูชมาด้วยแล้ว</div>}
                       {r.needs_check && <div className="jp-auto">{r.code ? 'ระบบเลือก · รอตรวจ' : 'ระบบไม่พบในสต๊อกสำหรับรถคันนี้ · รอตรวจ'}</div>}
                       {r.needs_check && r.state === 'to_order' && <div className="sc-muted">กด ✓ แล้วจึงขึ้นในรายการสั่งอะไหล่</div>}
                       {r.state === 'pick_code' && r.choices?.length > 0 && (
@@ -271,8 +273,8 @@ export default function JobPartsSection({ jobId }) {
                           <span className="sc-muted">{r.choices[0].fits ? 'รหัสที่ใช้กับรถคันนี้:' : 'รหัสที่ชื่อตรงกับรุ่นรถ:'}</span>
                           {r.choices.map((c) => (
                             editable
-                              ? <button key={c.item_id} type="button" className="jp-choice" title={c.description} onClick={() => pickChoice(r, c)}>{c.code} · มี {c.stock}</button>
-                              : <span key={c.item_id} className="jp-choice">{c.code} · มี {c.stock}</span>
+                              ? <button key={c.item_id} type="button" className="jp-choice" title={c.description} onClick={() => pickChoice(r, c)}>{c.code} · มี {c.stock}{c.pair ? ' คู่ (ซ้าย+ขวา)' : ''}</button>
+                              : <span key={c.item_id} className="jp-choice">{c.code} · มี {c.stock}{c.pair ? ' คู่ (ซ้าย+ขวา)' : ''}</span>
                           ))}
                         </div>
                       )}
@@ -318,7 +320,7 @@ export default function JobPartsSection({ jobId }) {
                             </>
                           )}
                           {r.state === 'not_needed' && (
-                            <button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: false })}>กลับมาสั่ง</button>
+                            <button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: false })}>{r.with_arm ? 'สั่งแยก' : 'กลับมาสั่ง'}</button>
                           )}
                         </div>
                       </td>

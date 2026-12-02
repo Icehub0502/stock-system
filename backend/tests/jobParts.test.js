@@ -384,3 +384,85 @@ describe('the system fills in the codes from the stock\'s fitments; staff check 
     expect((await partsOf(job.jobId)).rows[0]).toMatchObject({ state: 'pick_code', auto_picked: false });
   });
 });
+
+describe('one code for both sides ("L/R"), and the ball joint / bushing that come with a wing arm', () => {
+  const { isPairItem } = require('../src/utils/jobParts');
+  let pairCat;
+  let pairItem;
+  let jointCat;
+
+  beforeAll(async () => {
+    pairCat = (await pool.query("INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, 'ลูกหมากแร็ค', 9)", [shop.shopId]))[0].insertId;
+    // one piece on the shelf is the left and the right
+    pairItem = await addItem(pairCat, `PR${unique}`, 'ลูกหมากแร็ค HONDA CITY ,JAZZ,MOBILIO L/R', { qty: 1 });
+    await pool.query("INSERT INTO stock_item_fitments (item_id, brand, model, year_from, year_to) VALUES (?, 'HONDA', 'MOBILIO', 2014, 2020)", [pairItem]);
+    jointCat = (await pool.query("INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, 'ลูกหมากปีกนก', 9)", [shop.shopId]))[0].insertId;
+  });
+
+  test('a pair item is one whose name says both sides, with no left / right stock of its own', () => {
+    expect(isPairItem({ has_sides: 0, description: 'ลูกหมากคันชักนอก HONDA CITY ,JAZZ,BRIO,MOBILIO L/R' })).toBe(true);
+    expect(isPairItem({ has_sides: 0, description: 'ปีกนกล่าง LH/RH' })).toBe(true);
+    expect(isPairItem({ has_sides: 0, description: 'ลูกหมากกันโคลง ซ้าย-ขวา' })).toBe(true);
+    expect(isPairItem({ has_sides: 1, description: 'ปีกนกล่าง L/R' })).toBe(false);
+    expect(isPairItem({ has_sides: 0, description: 'ซีลข้อเหวี่ยง OIL/RING' })).toBe(false);
+    expect(isPairItem({ has_sides: 0, description: 'ลูกหมากคันชักนอก ซ้าย' })).toBe(false);
+  });
+
+  test('"L+R" on the bill and a pair item: one row for both sides that takes one piece, back to two rows when taken back', async () => {
+    const job = await addJob(await addCar('Mobilio', 'Honda'), [['ลูกหมากแร็ค L+R', 1, 1500]], '31');
+    let rows = (await partsOf(job.jobId)).rows;
+    expect(rows.map((r) => [r.line_name, r.code, r.qty, r.pair, r.state])).toEqual([['ลูกหมากแร็ค ซ้าย+ขวา', `PR${unique}`, 1, true, 'in_stock']]);
+    // brought in line with the bill again: still one row
+    rows = (await partsOf(job.jobId)).rows;
+    expect(rows).toHaveLength(1);
+
+    expect((await request(app).post(`/api/job-parts/rows/${rows[0].id}/unpick`).set(as(shop.token))).status).toBe(200);
+    rows = (await partsOf(job.jobId)).rows;
+    expect(rows.map((r) => [r.line_name, r.state])).toEqual([['ลูกหมากแร็ค ซ้าย', 'pick_code'], ['ลูกหมากแร็ค ขวา', 'pick_code']]);
+    expect(rows[1].choices[0]).toMatchObject({ item_id: pairItem, pair: true, stock: 1 });
+
+    // picking it for one side covers the other
+    expect((await request(app).post(`/api/job-parts/rows/${rows[1].id}/pick`).set(as(shop.token)).send({ item_id: pairItem, ...rows[1].choices[0].pick })).status).toBe(200);
+    rows = (await partsOf(job.jobId)).rows;
+    expect(rows.map((r) => [r.line_name, r.qty, r.pair, r.state])).toEqual([['ลูกหมากแร็ค ซ้าย+ขวา', 1, true, 'in_stock']]);
+    const slip = await request(app).post('/api/pick-slips').set(as(shop.token)).send({ job_id: job.jobId });
+    expect(slip.status).toBe(201);
+    const [lines] = await pool.query('SELECT item_id, qty FROM pick_slip_lines WHERE slip_id = ?', [slip.body.id]);
+    expect(lines).toEqual([{ item_id: pairItem, qty: 1 }]);
+  });
+
+  test('a side picked before pair items were known: the other side joins it', async () => {
+    const job = await addJob(await addCar('Mobilio', 'Honda'), [['ลูกหมากแร็ค L+R', 1, 1500]], '32');
+    const [row] = (await partsOf(job.jobId)).rows;
+    await request(app).post(`/api/job-parts/rows/${row.id}/unpick`).set(as(shop.token));
+    // what an older pick left behind: the right holds the item, the left is still to pick
+    await pool.query(
+      "UPDATE job_parts SET item_id = ? WHERE shop_id = ? AND job_id = ? AND line_name = 'ลูกหมากแร็ค ขวา'", [pairItem, shop.shopId, job.jobId]
+    );
+    const rows = (await partsOf(job.jobId)).rows;
+    expect(rows.map((r) => [r.line_name, r.code, r.qty])).toEqual([['ลูกหมากแร็ค ซ้าย+ขวา', `PR${unique}`, 1]]);
+  });
+
+  test('the ball joint and bushing lines of a wing arm on the bill come with the arm; staff can still order one on its own', async () => {
+    const job = await addJob(await addCar('City', 'Honda'), [
+      ['ชุดโปรปีกนก', 1, 9000], ['- ปีกนกล่าง L+R', 1, 0], ['- ลูกหมากปีกนกล่าง L+R', 1, 0], ['- บูชปีกนกล่าง L+R', 1, 0],
+      ['ลูกหมากปีกนกบน L+R', 1, 2000],
+    ], '33');
+    let rows = (await partsOf(job.jobId)).rows;
+    const extras = rows.filter((r) => /^(ลูกหมาก|บูช)ปีกนกล่าง/.test(r.line_name));
+    expect(extras).toHaveLength(4);
+    extras.forEach((r) => expect(r).toMatchObject({ state: 'not_needed', with_arm: true, needs_check: false, state_label: expect.stringMatching(/มากับปีกนก/) }));
+    // an upper ball joint with no upper arm on the bill is changed on its own
+    byName(rows, 'ลูกหมากปีกนกบน').forEach((r) => expect(r).toMatchObject({ with_arm: false, state: 'to_order' }));
+    const orders = (await request(app).get('/api/job-parts/orders').set(as(shop.token))).body.data;
+    const listed = [...orders.groups.flatMap((g) => g.rows), ...orders.to_check].map((r) => r.id);
+    extras.forEach((r) => expect(listed).not.toContain(r.id));
+
+    // "สั่งแยก": this one is wanted after all, and stays so
+    expect((await request(app).patch(`/api/job-parts/rows/${extras[0].id}`).set(as(shop.token)).send({ not_needed: false })).status).toBe(200);
+    rows = (await partsOf(job.jobId)).rows;
+    expect(rows.find((r) => r.id === extras[0].id)).toMatchObject({ with_arm: false, state: 'pick_code' });
+    expect(rows.filter((r) => r.with_arm)).toHaveLength(3);
+    expect(jointCat).toBeTruthy();
+  });
+});
