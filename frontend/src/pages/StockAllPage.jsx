@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import client from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { canMoveStock } from '../utils/roles';
+import { canMoveStock, hasRole } from '../utils/roles';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import StockPairModal, { StockPairButton } from '../components/StockPairModal';
 import { positionsFor, positionLabel, POSITION_COLOR, NEUTRAL_POSITION_COLOR } from '../utils/stockPositions';
@@ -11,8 +11,16 @@ const ALL_TAB = 'all';
 const emptyFitment = { brand: '', model: '', year_from: '', year_to: '' };
 const emptyForm = {
   category_id: '', oem_code: '', description: '', has_sides: false, has_axles: false, has_levels: false,
-  stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, fitments: [],
+  stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, fitments: [], qty_reason: '', qty_note: '',
 };
+// why a manager changes a quantity by hand (backend QTY_REASONS); staff change stock through bills, deductions and counts
+const QTY_REASONS = [
+  ['recount', 'นับใหม่แล้วไม่ตรง'],
+  ['damaged', 'ของเสีย/ชำรุด'],
+  ['returned', 'คืนร้านอะไหล่'],
+  ['found', 'เจอของเพิ่ม'],
+  ['other', 'อื่นๆ (พิมพ์รายละเอียด)'],
+];
 function PositionChip({ position }) {
   const color = POSITION_COLOR[position] || NEUTRAL_POSITION_COLOR;
   return (
@@ -79,6 +87,8 @@ function formatDateTime(value) {
 export default function StockAllPage() {
   const { user } = useAuth();
   const mayEditStock = canMoveStock(user);
+  // quantities change through bills, deductions and stock counts; by hand only a manager, with a reason
+  const mayEditQty = hasRole(user, 'manager') && mayEditStock;
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -94,6 +104,10 @@ export default function StockAllPage() {
   const [showPair, setShowPair] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  // the quantities typed differ from the item's (an edit then needs a reason)
+  const qtyChanged = Boolean(editingItem) && (editingItem.positions.length > 0
+    ? editingItem.positions.some((p) => Number(form.stocks[p.position]) !== p.qty)
+    : Number(form.stock_qty) !== editingItem.stock_qty);
   const [saving, setSaving] = useState(false);
   const [movements, setMovements] = useState([]);
 
@@ -246,6 +260,8 @@ export default function StockAllPage() {
       fitments: item.fitments.map((f) => ({
         brand: f.brand, model: f.model, year_from: f.year_from ?? '', year_to: f.year_to ?? '',
       })),
+      qty_reason: '',
+      qty_note: '',
     });
     setMovements([]);
     setErrorMsg('');
@@ -283,16 +299,22 @@ export default function StockAllPage() {
         fitments: form.fitments.filter((f) => f.brand.trim() || f.model.trim()),
       };
       if (editingItem) {
-        const note = 'แก้ไขจากหน้าแก้ไขรายการ';
+        if (qtyChanged && !form.qty_reason) {
+          setErrorMsg('กรุณาเลือกเหตุผลที่แก้จำนวน');
+          setSaving(false);
+          return;
+        }
+        const note = form.qty_note;
+        const reason = form.qty_reason;
         if (editingItem.positions.length > 0) {
           for (const { position, qty } of editingItem.positions) {
             const value = Number(form.stocks[position]);
             if (value !== qty) {
-              await client.patch(`/stock-items/${editingItem.id}/qty`, { position, set_to: value, expected_qty: qty, note });
+              await client.patch(`/stock-items/${editingItem.id}/qty`, { position, set_to: value, expected_qty: qty, reason, note });
             }
           }
         } else if (Number(form.stock_qty) !== editingItem.stock_qty) {
-          await client.patch(`/stock-items/${editingItem.id}/qty`, { set_to: Number(form.stock_qty), expected_qty: editingItem.stock_qty, note });
+          await client.patch(`/stock-items/${editingItem.id}/qty`, { set_to: Number(form.stock_qty), expected_qty: editingItem.stock_qty, reason, note });
         }
         await client.put(`/stock-items/${editingItem.id}`, payload);
       } else {
@@ -678,7 +700,7 @@ export default function StockAllPage() {
                         maxLength={100}
                         onChange={(e) => setForm({ ...form, codes: { ...form.codes, [position]: e.target.value } })}
                       />
-                      <input type="number" min="0" step="1" value={form.stocks[position] ?? 0}
+                      <input type="number" min="0" step="1" value={form.stocks[position] ?? 0} disabled={!mayEditQty}
                         onChange={(e) => setForm({ ...form, stocks: { ...form.stocks, [position]: e.target.value } })} required />
                     </div>
                   ))}
@@ -686,9 +708,27 @@ export default function StockAllPage() {
               ) : (
                 <>
                   <label>จำนวนคงเหลือ</label>
-                  <input type="number" min="0" step="1" value={form.stock_qty}
+                  <input type="number" min="0" step="1" value={form.stock_qty} disabled={!mayEditQty}
                     onChange={(e) => setForm({ ...form, stock_qty: e.target.value })} required />
                 </>
+              )}
+              {!mayEditQty && (
+                <p className="stock-all-qty-hint">
+                  {editingItem
+                    ? 'จำนวนแก้ไม่ได้ที่นี่ — ของเข้าให้รับผ่านบิลที่หน้าสแกน ของออกให้ตัดสต๊อก ถ้ายอดไม่ตรงให้แจ้งผู้จัดการเปิด "นับสต๊อก"'
+                    : 'รายการใหม่เริ่มที่ 0 — ของที่มีให้รับเข้าผ่านบิลร้านอะไหล่ที่หน้าสแกน'}
+                </p>
+              )}
+              {mayEditQty && qtyChanged && (
+                <div className="stock-all-qty-reason">
+                  <label>เหตุผลที่แก้จำนวน (บันทึกในประวัติ)</label>
+                  <select value={form.qty_reason} onChange={(e) => setForm({ ...form, qty_reason: e.target.value })} required>
+                    <option value="">— เลือกเหตุผล —</option>
+                    {QTY_REASONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                  <input placeholder={form.qty_reason === 'other' ? 'รายละเอียด (ต้องกรอก)' : 'รายละเอียดเพิ่มเติม (ถ้ามี)'} value={form.qty_note} maxLength={200}
+                    required={form.qty_reason === 'other'} onChange={(e) => setForm({ ...form, qty_note: e.target.value })} />
+                </div>
               )}
 
               <label>แจ้งเตือนเมื่อต่ำกว่าหรือเท่ากับ</label>

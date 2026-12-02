@@ -42,6 +42,8 @@ function todayLocal() {
 const CAR_LOOKBACK_DAYS = 14;
 const ACTIVE_JOB_STATUSES = ['received', 'inspecting', 'quoted', 'approved', 'repairing', 'aligning', 'ready'];
 const MAX_PLATE = 30;
+// how many days back staff may date a deduction; older ones are a manager's
+const BACKDATE_DAYS = 3;
 
 function addDays(date, days) {
   const d = new Date(`${date}T00:00:00Z`);
@@ -192,6 +194,10 @@ router.post('/', async (req, res) => {
     movedAt = isRealDate(date) ? resolveTransactionDate(date) : null;
     if (!movedAt) return res.status(400).json({ error: 'รูปแบบวันที่ไม่ถูกต้อง' });
     if (date > todayLocal()) return res.status(400).json({ error: 'เลือกวันที่ในอนาคตไม่ได้' });
+    // a part is paid out the day it is used: staff may date it a few days back, older than that only a manager
+    if (date < addDays(todayLocal(), -BACKDATE_DAYS) && roleRank(req.user.role) < roleRank('manager')) {
+      return res.status(403).json({ error: `ตัดสต๊อกย้อนหลังได้ไม่เกิน ${BACKDATE_DAYS} วัน — เกินกว่านั้นให้ผู้จัดการเป็นผู้ตัด` });
+    }
     if (date === todayLocal()) movedAt = null;
   }
 

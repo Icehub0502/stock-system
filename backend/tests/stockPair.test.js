@@ -112,7 +112,7 @@ describe('/api/stock-items pairs', () => {
 
   test('history and bill lines move with their side, and an open bill still confirms', async () => {
     const { left, right } = await makePair(1, 1);
-    const session = await as(request(app).post('/api/transactions/receipt-session')).send({ invoice_no: `PAIR-${suffix}-${counter}` });
+    const session = await as(request(app).post('/api/transactions/receipt-session')).send({ invoice_no: `PAIR-${suffix}-${counter}`, supplier_name: 'ร้านทดสอบ' });
     sessionIds.push(session.body.id);
     await as(request(app).post('/api/stock-receive/lines')).send({ item_id: right, position: null, qty: 4, unit_cost: 100, receipt_session_id: session.body.id });
     await as(request(app).post('/api/stock-receive/lines')).send({ item_id: left, position: null, qty: 2, unit_cost: 200, receipt_session_id: session.body.id });

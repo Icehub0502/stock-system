@@ -19,6 +19,7 @@ const { saveDataUrlToFile, deleteUploadedFile } = require('../utils/photoStorage
 const { ownsRow } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
 const { undoApproval } = require('../utils/undoApproval');
+const { unpaidPartsOfJob } = require('../utils/jobParts');
 // ใช้ตรรกะออกเลขที่/กรองรายการชุดเดียวกับ quotations.routes.js — กันไม่ให้เลขที่
 // เอกสาร/กติกากรองรายการแยกกันเป็น 2 ชุดที่อาจเพี้ยนไม่ตรงกันในอนาคต (ดู
 // promoteDraftToQuotation ด้านล่าง ที่ใช้ตอน "โปรโมท" quote_draft เป็นใบเสนอราคาจริง)
@@ -589,6 +590,30 @@ router.patch('/:id/status', async (req, res) => {
       }
     }
 
+    // A car leaves with the parts of its bill: when none of them was paid out of the stock (or, where the branch tracks
+    // the parts of each car, some are still to pay out), delivering asks why, so parts do not leave the shop unrecorded
+    let historyNote = null;
+    if (status === 'delivered' && job.status !== 'delivered' && !job.claim_id) {
+      const unpaid = await unpaidPartsOfJob(conn, req.shopId, {
+        id: job.id,
+        customer_id: job.customer_id,
+        vehicle_id: job.vehicle_id,
+        job_date: String(job.job_date).slice(0, 10),
+        quotation_id: job.quotation_id,
+        claim_id: job.claim_id,
+      });
+      const reason = String(req.body?.parts_reason ?? '').trim().slice(0, 200);
+      if (unpaid.length > 0 && reason.length < 3) {
+        await conn.rollback();
+        return res.status(409).json({
+          code: 'PARTS_NOT_PAID_OUT',
+          parts: unpaid,
+          error: `อะไหล่ในบิลยังไม่ได้ตัดสต๊อก: ${unpaid.join(', ')} — ตัดสต๊อกให้รถคันนี้ก่อน หรือระบุเหตุผลที่ส่งรถได้`,
+        });
+      }
+      if (unpaid.length > 0) historyNote = `ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก (${unpaid.join(', ')}): ${reason}`.slice(0, 255);
+    }
+
     // เข้าสถานะ "รอตั้งศูนย์" แล้วจองช่องตั้งศูนย์ให้อัตโนมัติถ้าว่าง — ถ้าไม่ว่างก็
     // คาช่องเดิมไว้รอคิว ไม่ไล่คันที่อยู่ก่อนออก (ตามกติกา nextAlignBay ของ ChamppowerD)
     let nextBay = job.bay;
@@ -605,8 +630,8 @@ router.patch('/:id/status', async (req, res) => {
       [status, nextBay, isClosed ? new Date() : null, job.id, req.shopId]
     );
     await conn.execute(
-      'INSERT INTO job_status_history (job_id, status, changed_by) VALUES (?,?,?)',
-      [job.id, status, req.user.id]
+      'INSERT INTO job_status_history (job_id, status, changed_by, note) VALUES (?,?,?,?)',
+      [job.id, status, req.user.id, historyNote]
     );
 
     await conn.commit();

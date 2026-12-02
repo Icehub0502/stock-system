@@ -239,3 +239,9 @@
     font-size: 1.2rem;
   }
 }
+
+/* สต๊อกผิดปกติวันนี้ */
+.dr-alerts { border-left: 4px solid #f97316; }
+.dr-alert-title { font-size: 15px; margin: 10px 0 4px; }
+.dr-alert-list { margin: 0 0 6px; padding-left: 20px; font-size: 14px; }
+.dr-alert-list li { margin: 2px 0; }

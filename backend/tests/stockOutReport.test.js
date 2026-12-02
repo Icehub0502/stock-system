@@ -122,13 +122,13 @@ describe('every deduction names its car, and สรุปสินค้าอ�
     expect((await deduct({ job_id: 99999999 })).status).toBe(404);
     // another shop cannot pay a part out to this shop's car
     const otherItem = await as(request(app).post('/api/stock-items/categories'), otherShop.token).send({ name: `SO-B-${suffix}` });
-    const bItem = await as(request(app).post('/api/stock-items'), otherShop.token).send({ category_id: otherItem.body.id, oem_code: `SOB-${suffix}`, stock_qty: 3 });
+    const bItem = await as(request(app).post('/api/stock-items'), otherShop.managerToken).send({ category_id: otherItem.body.id, oem_code: `SOB-${suffix}`, stock_qty: 3 });
     const cross = await as(request(app).post('/api/stock-deductions'), otherShop.token)
       .send({ item_id: bItem.body.id, lines: [{ qty: 1 }], job_id: doneJob.jobId });
     expect(cross.status).toBe(404); // the other shop's item and category go with dropShop
     expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [itemId]))[0][0].stock_qty).toBe(before);
 
-    const picked = await deduct({ job_id: doneJob.jobId, lines: [{ qty: 2 }] }, techToken);
+    const picked = await deduct({ job_id: doneJob.jobId, lines: [{ qty: 2 }] }); // dated years back: a manager's
     expect(picked.status).toBe(201);
     const [[row]] = await pool.query('SELECT job_id, vehicle_plate, vehicle_model, no_vehicle FROM stock_item_movements WHERE id = ?', [picked.body.movement_ids[0]]);
     // the plate is kept as it was shown, and the car's model fills the model for the old usage report
@@ -136,7 +136,7 @@ describe('every deduction names its car, and สรุปสินค้าอ�
 
     expect((await deduct({ vehicle_plate: `  ${plate.replace(' ', '')}  ` })).status).toBe(201); // typed, same car
     // after a refresh the scan page lists what the technician paid out, with the car
-    const recent = await as(request(app).get('/api/stock-deductions/mine/recent'), techToken);
+    const recent = await as(request(app).get('/api/stock-deductions/mine/recent'), managerToken);
     expect(recent.body.data.find((d) => d.id === picked.body.movement_ids[0]).car_text).toBe(`คิว 3 · ${plate} กรุงเทพมหานคร`);
     expect((await deduct({ vehicle_plate: 'ขข 9999' })).status).toBe(201); // typed, not on the board
     expect((await deduct({ no_vehicle: true, note: NOTE })).status).toBe(201);

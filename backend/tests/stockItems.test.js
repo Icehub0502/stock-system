@@ -87,13 +87,13 @@ describe('/api/stock-items — สต๊อกรวม', () => {
   test('ปรับ +/− และตั้งยอด มีประวัติ และห้ามติดลบ', async () => {
     const { body } = await createItem({ stock_qty: 2 });
     const id = body.id;
-    const up = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ delta: 3 });
+    const up = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', delta: 3 });
     expect(up.body.stock_qty).toBe(5);
-    const below = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ delta: -6 });
+    const below = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', delta: -6 });
     expect(below.status).toBe(400);
-    const set = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ set_to: 1, note: 'นับจริง' });
+    const set = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', set_to: 1, note: 'นับจริง' });
     expect(set.body.stock_qty).toBe(1);
-    const both = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ delta: 1, set_to: 1 });
+    const both = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', delta: 1, set_to: 1 });
     expect(both.status).toBe(400);
     const moves = await auth(request(app).get(`/api/stock-items/${id}/movements`));
     expect(moves.body.map((m) => m.reason)).toEqual(['set', 'adjust', 'create']);
@@ -102,12 +102,12 @@ describe('/api/stock-items — สต๊อกรวม', () => {
   test('ตั้งยอดจากฟอร์มที่เปิดค้างไว้ ไม่ทับยอดที่เพิ่งเปลี่ยนจากเครื่องอื่น', async () => {
     const { body } = await createItem({ stock_qty: 5 });
     // another device deducts 2 while the edit form still shows 5
-    await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ delta: -2 });
-    const stale = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ set_to: 6, expected_qty: 5 });
+    await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', delta: -2 });
+    const stale = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', set_to: 6, expected_qty: 5 });
     expect(stale.status).toBe(409);
-    const fresh = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ set_to: 6, expected_qty: 3 });
+    const fresh = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', set_to: 6, expected_qty: 3 });
     expect(fresh.body.stock_qty).toBe(6);
-    expect((await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ set_to: 1, expected_qty: 'x' })).status).toBe(400);
+    expect((await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', set_to: 1, expected_qty: 'x' })).status).toBe(400);
   });
 
   test('ซ่อนรายการแล้วไม่โผล่ในรายการ และเพิ่มรหัสเดิมกลับมาได้', async () => {
@@ -149,15 +149,15 @@ describe('/api/stock-items — สต๊อกรวม', () => {
       ],
     });
 
-    const up = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ position: 'right', delta: 2 });
+    const up = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', position: 'right', delta: 2 });
     expect(up.body).toMatchObject({ stock_qty: 7, position: 'right', qty: 5 });
     expect((await get()).positions.map((p) => p.qty)).toEqual([2, 5]);
 
-    const noPos = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ delta: 1 });
+    const noPos = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', delta: 1 });
     expect(noPos.status).toBe(400);
-    const wrongPos = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ position: 'front', delta: 1 });
+    const wrongPos = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', position: 'front', delta: 1 });
     expect(wrongPos.status).toBe(400);
-    const below = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ position: 'left', delta: -3 });
+    const below = await auth(request(app).patch(`/api/stock-items/${id}/qty`)).send({ reason: 'recount', position: 'left', delta: -3 });
     expect(below.status).toBe(400);
 
     const moves = await auth(request(app).get(`/api/stock-items/${id}/movements`));
@@ -193,9 +193,9 @@ describe('/api/stock-items — สต๊อกรวม', () => {
     });
     expect(noCode.status).toBe(400);
     expect(item.positions.map((p) => p.position)).toEqual(['front_left', 'front_right', 'rear_left', 'rear_right']);
-    const res = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ position: 'rear_right', set_to: 0 });
+    const res = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', position: 'rear_right', set_to: 0 });
     expect(res.body).toMatchObject({ stock_qty: 6, qty: 0 });
-    const left = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ position: 'left', delta: 1 });
+    const left = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', position: 'left', delta: 1 });
     expect(left.status).toBe(400);
   });
 
@@ -211,7 +211,7 @@ describe('/api/stock-items — สต๊อกรวม', () => {
 
   test('ของธรรมดาห้ามส่ง position', async () => {
     const { body } = await createItem({ stock_qty: 2 });
-    const res = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ position: 'left', delta: 1 });
+    const res = await auth(request(app).patch(`/api/stock-items/${body.id}/qty`)).send({ reason: 'recount', position: 'left', delta: 1 });
     expect(res.status).toBe(400);
   });
 

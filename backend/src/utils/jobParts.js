@@ -470,7 +470,36 @@ function noSupplierNotice(buyerName) {
   return `ยังไม่ได้กำหนดร้านสำหรับอะไหล่รายการนี้ กรุณาสอบถามผู้รับผิดชอบการสั่งซื้ออะไหล่${buyerName ? ` (${buyerName})` : ''} ก่อนสั่ง`;
 }
 
+// Parts of a car's approved bill that never left the stock, checked when the car is delivered: a part the bill names
+// from a stock category, and no deduction made for this car at all (or, where the branch tracks the parts of each car,
+// the parts still to pay out). Returns their names; empty when the car is fine. job: { id, customer_id, vehicle_id,
+// job_date (YYYY-MM-DD), quotation_id, claim_id }.
+async function unpaidPartsOfJob(db, shopId, job) {
+  const { loadBillsForJobs } = require('./stockOutReport');
+  const bills = (await loadBillsForJobs(shopId, [job])).get(job.id) || [];
+  const items = bills.filter((b) => b.kind === 'quotation')
+    .flatMap((b) => b.items.map((i) => ({ product_name: i.name, quantity: i.qty, unit_price: i.unit_price })));
+  if (items.length === 0) return [];
+  const [categories] = await db.query('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
+  const stockParts = parseBillLines(items, categories).filter((p) => p.category_id);
+  if (stockParts.length === 0) return [];
+  if ((await getPartsSettings(db, shopId)).enabled) {
+    const rows = await loadPartStates(db, shopId, { jobIds: [job.id] });
+    if (rows.length > 0) {
+      return [...new Set(rows.filter((r) => ['pick_code', 'in_stock', 'arrived', 'to_order', 'ordered'].includes(r.state))
+        .map((r) => `${r.line_name}${r.position_label ? ` (${r.position_label})` : ''}`))];
+    }
+  }
+  const [[paid]] = await db.query(
+    `SELECT COUNT(*) AS n FROM stock_item_movements m JOIN stock_items i ON i.id = m.item_id
+     WHERE i.shop_id = ? AND m.job_id = ? AND m.reason = 'deduct' AND m.voided_at IS NULL`,
+    [shopId, job.id]
+  );
+  return Number(paid.n) > 0 ? [] : stockParts.map((p) => p.name);
+}
+
 module.exports = {
+  unpaidPartsOfJob,
   OPEN_JOB_STATUSES,
   STATE_LABEL,
   normPart,

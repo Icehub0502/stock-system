@@ -1,6 +1,6 @@
 const express = require('express');
 const pool = require('../db/pool');
-const { authenticate, requireRole, requireManager } = require('../middleware/auth');
+const { authenticate, requireRole, requireManager, roleRank } = require('../middleware/auth');
 const { emitStockEvent } = require('../realtime');
 const { positionsFor } = require('../utils/stockPositions');
 const {
@@ -158,6 +158,10 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const parsed = parseNewStockItem(req.body || {});
   if (parsed.error) return res.status(400).json({ error: parsed.error });
+  // stock on the shelf comes in on a supplier bill; only a manager may type an opening quantity
+  if (parsed.item.stockQty > 0 && roleRank(req.user.role) < roleRank('manager')) {
+    return res.status(403).json({ error: 'ยอดตั้งต้นต้องรับเข้าผ่านบิลร้านอะไหล่ (หน้าสแกน) หรือให้ผู้จัดการเป็นผู้เพิ่ม' });
+  }
 
   let conn;
   try {
@@ -255,10 +259,21 @@ router.put('/:id', async (req, res) => {
   }
 });
 
+// Why a manager changes a quantity by hand. The stock moves through bills, deductions and counts; anything else needs
+// one of these, and "other" needs the details typed in.
+const QTY_REASONS = {
+  recount: 'นับใหม่แล้วไม่ตรง',
+  damaged: 'ของเสีย/ชำรุด',
+  returned: 'คืนร้านอะไหล่',
+  found: 'เจอของเพิ่ม',
+  other: 'อื่นๆ',
+};
+
 // ปรับจำนวน: ส่ง { delta } (เพิ่ม/ลด) หรือ { set_to } (ตั้งยอดตรง ๆ) อย่างใดอย่างหนึ่ง
+// Managers only, with a reason (QTY_REASONS): staff change the stock through bills, deductions and stock counts.
 // ของแยกตำแหน่งต้องส่ง position (เช่น 'left', 'front_right') ที่ตรงกับชิ้นนั้น ของธรรมดาห้ามส่ง
 // ล็อกแถวก่อนอ่านยอดเดิม กันสองเครื่องกดพร้อมกันแล้วยอดเพี้ยน ยอดติดลบไม่ได้
-router.patch('/:id/qty', async (req, res) => {
+router.patch('/:id/qty', requireManager, async (req, res) => {
   const id = parseId(req.params.id);
   const hasDelta = req.body?.delta !== undefined;
   const hasSetTo = req.body?.set_to !== undefined;
@@ -274,7 +289,15 @@ router.patch('/:id/qty', async (req, res) => {
   if (hasSetTo && setTo === null) {
     return res.status(400).json({ error: 'ยอดต้องเป็นเลขจำนวนเต็มตั้งแต่ 0 ขึ้นไป' });
   }
-  const note = cleanText(req.body?.note, 255) || null;
+  const reason = req.body?.reason;
+  const detail = cleanText(req.body?.note, 200);
+  if (!Object.hasOwn(QTY_REASONS, reason)) {
+    return res.status(400).json({ error: 'กรุณาเลือกเหตุผลที่แก้ยอด' });
+  }
+  if (reason === 'other' && detail.length < 3) {
+    return res.status(400).json({ error: 'เหตุผล "อื่นๆ" ต้องพิมพ์รายละเอียด' });
+  }
+  const note = `แก้ยอดเอง: ${QTY_REASONS[reason]}${detail ? ` — ${detail}` : ''}`.slice(0, 255);
   // the quantity the editing form showed: if it changed meanwhile (a scan or deduction from another device),
   // setting a fixed number would silently undo that change
   const hasExpected = req.body?.expected_qty !== undefined;

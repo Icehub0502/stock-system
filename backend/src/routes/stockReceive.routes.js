@@ -718,6 +718,23 @@ router.post('/sessions/:id/commit', async (req, res) => {
       await conn.rollback();
       return res.status(400).json({ error: 'ไม่มีรายการรอยืนยันในบิลนี้' });
     }
+    // every line carries its price from the paper bill before the stock goes up, so what each part cost is never lost
+    const [noCost] = await conn.execute(
+      `SELECT l.id, COALESCE(p.oem_code, i.oem_code) AS code
+       FROM stock_receive_lines l
+       JOIN stock_items i ON i.id = l.item_id AND i.shop_id = ?
+       LEFT JOIN stock_item_positions p ON p.item_id = l.item_id AND p.position = l.position
+       WHERE l.receipt_session_id = ? AND l.applied_at IS NULL AND l.unit_cost IS NULL`,
+      [req.shopId, sessionId]
+    );
+    if (noCost.length > 0) {
+      await conn.rollback();
+      return res.status(400).json({
+        code: 'COST_MISSING',
+        line_ids: noCost.map((l) => l.id),
+        error: `กรุณาใส่ราคาทุนต่อชิ้นให้ครบก่อนบันทึก (ยังขาด ${noCost.length} รายการ: ${noCost.map((l) => l.code).slice(0, 5).join(', ')}${noCost.length > 5 ? ' …' : ''}) — ดูราคาจากบิลของร้าน`,
+      });
+    }
     const itemIds = new Set();
     let totalQty = 0;
     for (const line of lines) {

@@ -42,13 +42,14 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
   }
 
   async function openSession(as = asOffice) {
-    const res = await as(request(app).post('/api/transactions/receipt-session')).send({ invoice_no: `INV-${suffix}-${Math.random().toString(36).slice(2, 6)}` });
+    const res = await as(request(app).post('/api/transactions/receipt-session')).send({ invoice_no: `INV-${suffix}-${Math.random().toString(36).slice(2, 6)}`, supplier_name: 'ร้านทดสอบ' });
     sessionIds.push(res.body.id);
     return res.body.id;
   }
 
   const getItem = async (code) => (await asOffice(request(app).get('/api/stock-items')).query({ q: code })).body[0];
-  const addLine = (as, body) => as(request(app).post('/api/stock-receive/lines')).send(body);
+  // a bill line carries its price (required before the bill is confirmed)
+  const addLine = (as, body) => as(request(app).post('/api/stock-receive/lines')).send({ unit_cost: 100, ...body });
   const commit = (as, sessionId) => as(request(app).post(`/api/stock-receive/sessions/${sessionId}/commit`));
 
   test('lookup: รหัสของตำแหน่งและรหัสของธรรมดา เจอ / ไม่เจอคืนว่าง', async () => {
@@ -198,10 +199,10 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
     expect((await asTech(request(app).delete(`/api/stock-receive/movements/${movementId}`))).status).toBe(403);
 
     // ของถูกใช้ไปแล้ว (ตั้งยอดลงเหลือ 1) → ยกเลิกไม่ได้เพราะจะติดลบ
-    await asOffice(request(app).patch(`/api/stock-items/${itemId}/qty`)).send({ set_to: 1 });
+    await asOffice(request(app).patch(`/api/stock-items/${itemId}/qty`)).send({ reason: 'recount', set_to: 1 });
     expect((await asOffice(request(app).delete(`/api/stock-receive/movements/${movementId}`))).status).toBe(400);
 
-    await asOffice(request(app).patch(`/api/stock-items/${itemId}/qty`)).send({ set_to: 2 });
+    await asOffice(request(app).patch(`/api/stock-items/${itemId}/qty`)).send({ reason: 'recount', set_to: 2 });
     expect((await asOffice(request(app).delete(`/api/stock-receive/movements/${movementId}`))).status).toBe(200);
     expect((await getItem(`U-${suffix}`)).stock_qty).toBe(0);
     expect((await asOffice(request(app).get(`/api/transactions/receipt-sessions/${sessionId}`))).body.items).toHaveLength(0);
@@ -242,7 +243,7 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
 
   // a code that is not in สต๊อกรวม yet, typed in on the scan page
   const newItem = async (as, body) => {
-    const res = await as(request(app).post('/api/stock-receive/new-item')).send({ category_id: categoryId, description: 'ของใหม่จากหน้าสแกน', ...body });
+    const res = await as(request(app).post('/api/stock-receive/new-item')).send({ category_id: categoryId, description: 'ของใหม่จากหน้าสแกน', unit_cost: 100, ...body });
     if (res.body.item_id) itemIds.push(res.body.item_id);
     return res;
   };

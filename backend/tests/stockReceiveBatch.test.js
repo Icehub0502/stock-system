@@ -50,7 +50,7 @@ describe('/api/stock-receive/batch — continuous scanning: sort the codes, then
   }
 
   async function openSession() {
-    const res = await asOffice(request(app).post('/api/transactions/receipt-session')).send({ invoice_no: `BATCH-${suffix}-${sessionIds.length}` });
+    const res = await asOffice(request(app).post('/api/transactions/receipt-session')).send({ invoice_no: `BATCH-${suffix}-${sessionIds.length}`, supplier_name: 'ร้านทดสอบ' });
     sessionIds.push(res.body.id);
     return res.body.id;
   }
@@ -157,6 +157,12 @@ describe('/api/stock-receive/batch — continuous scanning: sort the codes, then
     const filled = await asOffice(request(app).get('/api/stock-receive/lookup')).query({ code: blankRight });
     expect(filled.body.matches[0]).toMatchObject({ item_id: blank, position: 'right' });
 
+    // the bill cannot be confirmed until every line has its price from the paper bill
+    const noPrice = await asOffice(request(app).post(`/api/stock-receive/sessions/${sessionId}/commit`));
+    expect(noPrice.status).toBe(400);
+    expect(noPrice.body.code).toBe('COST_MISSING');
+    expect(noPrice.body.line_ids).toHaveLength(3);
+    await pool.query('UPDATE stock_receive_lines SET unit_cost = 80 WHERE receipt_session_id = ? AND unit_cost IS NULL', [sessionId]);
     const commit = await asOffice(request(app).post(`/api/stock-receive/sessions/${sessionId}/commit`));
     expect(commit.body).toMatchObject({ applied: 5, total_qty: 12 });
     expect(await stockOf(plain)).toBe(7);

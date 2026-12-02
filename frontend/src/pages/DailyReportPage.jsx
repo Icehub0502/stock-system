@@ -49,6 +49,73 @@ function OutcomeBadge({ outcome }) {
   );
 }
 
+// สต๊อกผิดปกติวันนี้: what the manager should clear the same evening (backend reports.routes.js loadStockAlerts)
+function StockAlerts({ alerts }) {
+  const total = alerts.edits.length + alerts.delivered.length + alerts.no_bill.length + alerts.no_stock.length;
+  return (
+    <Section title="สต๊อกผิดปกติวันนี้ (ตรวจและแก้ให้ตรงภายในวัน)" count={total === 0 ? 'ไม่มี' : `${total} เรื่อง`} className={total > 0 ? 'dr-alerts' : ''}>
+      {total === 0 && alerts.counts.length === 0 ? <p className="dr-empty">วันนี้ไม่มีเรื่องผิดปกติเรื่องสต๊อก 👍</p> : (
+        <>
+          {alerts.no_stock.length > 0 && (
+            <>
+              <h3 className="dr-alert-title">🚗 ส่งรถแล้ว มีอะไหล่ในบิล แต่ไม่ได้ตัดสต๊อกเลย ({alerts.no_stock.length} คัน)</h3>
+              <ul className="dr-alert-list">
+                {alerts.no_stock.map((c) => <li key={c.job_id}><Link to={`/jobs/${c.job_id}`}>{c.car}</Link> — {c.parts.join(', ')}</li>)}
+              </ul>
+            </>
+          )}
+          {alerts.delivered.length > 0 && (
+            <>
+              <h3 className="dr-alert-title">✍️ ส่งรถโดยระบุเหตุผลว่าไม่ได้ตัดสต๊อก ({alerts.delivered.length} คัน)</h3>
+              <ul className="dr-alert-list">
+                {alerts.delivered.map((d) => <li key={d.job_id}><Link to={`/jobs/${d.job_id}`}>{d.car}</Link> — {d.note.replace(/^ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก /, '')} <span className="dr-sub">({d.user_name || '-'})</span></li>)}
+              </ul>
+            </>
+          )}
+          {alerts.no_bill.length > 0 && (
+            <>
+              <h3 className="dr-alert-title">📦 ตัดอะไหล่ให้รถที่ไม่มีบิลอนุมัติ ({alerts.no_bill.length} คัน)</h3>
+              <ul className="dr-alert-list">
+                {alerts.no_bill.map((c) => <li key={c.job_id}><Link to={`/jobs/${c.job_id}`}>{c.car}</Link> — {c.deducted_qty} ชิ้น</li>)}
+              </ul>
+            </>
+          )}
+          {alerts.edits.length > 0 && (
+            <>
+              <h3 className="dr-alert-title">✏️ แก้ยอดสต๊อกเอง / ยกเลิกรายการ ({alerts.edits.length} ครั้ง)</h3>
+              <div className="dr-table-wrap">
+                <table className="dr-table">
+                  <thead><tr><th>เวลา</th><th>รหัส</th><th>รายการ</th><th className="num">จาก → เป็น</th><th>เหตุผล</th><th>ผู้แก้</th></tr></thead>
+                  <tbody>
+                    {alerts.edits.map((e) => (
+                      <tr key={e.id}>
+                        <td>{formatDbTime(e.at)}</td>
+                        <td>{e.part_code || '-'}</td>
+                        <td className="dr-wrap">{e.part_name || '-'}</td>
+                        <td className="num">{e.qty_before} → {e.qty_after}</td>
+                        <td className="dr-wrap">{e.note || 'ไม่ระบุเหตุผล'}</td>
+                        <td>{e.user_name || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          {alerts.counts.length > 0 && (
+            <>
+              <h3 className="dr-alert-title">🔢 นับสต๊อกและปรับยอดวันนี้</h3>
+              <ul className="dr-alert-list">
+                {alerts.counts.map((c) => <li key={c.id}><Link to={`/stock-count/${c.id}`}>รอบ #{c.id} {c.title}</Link> — ปรับ {c.changed} ตำแหน่ง (เพิ่ม {c.plus} ลด {c.minus} ชิ้น) · {c.user_name || '-'}</li>)}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
 export default function DailyReportPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const paramDate = searchParams.get('date');
@@ -348,6 +415,8 @@ export default function DailyReportPage() {
               </div>
             )}
           </Section>
+
+          {report.stock_alerts && <StockAlerts alerts={report.stock_alerts} />}
 
           <Section title="อะไหล่ที่ตัดมากที่สุดวันนี้">
             <HBarChart items={topParts} emptyText="วันนี้ไม่มีการตัดสต๊อก" />

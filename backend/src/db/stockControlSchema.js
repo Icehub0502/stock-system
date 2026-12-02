@@ -91,6 +91,11 @@ async function migrateStockControl(conn) {
     await conn.query('ALTER TABLE job_parts ADD COLUMN sort_order INT NOT NULL DEFAULT 0 AFTER qty');
   }
 
+  // why a car was delivered with parts of its bill never paid out of the stock (asked on delivery)
+  if (!(await hasColumn(conn, 'job_status_history', 'note'))) {
+    await conn.query('ALTER TABLE job_status_history ADD COLUMN note VARCHAR(255) DEFAULT NULL');
+  }
+
   const [[reasonCol]] = await conn.query(
     `SELECT COLUMN_TYPE AS t FROM information_schema.columns
      WHERE table_schema = DATABASE() AND table_name = 'stock_item_movements' AND column_name = 'reason'`

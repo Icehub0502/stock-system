@@ -30,12 +30,13 @@ router.post('/receipt-session', async (req, res) => {
     return res.status(400).json({ error: 'รูปแบบวันที่ไม่ถูกต้อง' });
   }
   try {
-    // the shop the parts came from (one bill = one supplier): picked from the list or typed, a new name is added to it
-    let supplier = { id: null, name: null };
-    if (supplier_name && String(supplier_name).trim()) {
-      supplier = await findOrCreateSupplier(pool, req.shopId, supplier_name);
-      if (supplier.error) return res.status(400).json({ error: supplier.error });
+    // the shop the parts came from (one bill = one supplier), required: without it nobody can tell later where a part
+    // came from or what it cost. Picked from the list or typed; a new name is added to it.
+    if (!supplier_name || !String(supplier_name).trim()) {
+      return res.status(400).json({ error: 'กรุณาเลือกร้านอะไหล่ที่ออกบิลนี้' });
     }
+    const supplier = await findOrCreateSupplier(pool, req.shopId, supplier_name);
+    if (supplier.error) return res.status(400).json({ error: supplier.error });
     // the same bill number from the same supplier is most likely the same paper bill keyed twice
     if (allow_duplicate !== true) {
       const [[same]] = await pool.execute(

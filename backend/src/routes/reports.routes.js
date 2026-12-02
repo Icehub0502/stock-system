@@ -8,6 +8,7 @@ const { authenticate, requireManager } = require('../middleware/auth');
 const { MAIN_PATH } = require('../utils/jobStatusFlow');
 const { loadReceiptsByDate, methodBreakdown } = require('../utils/receiptsByDate');
 const { loadDeductions, buildCarGroups } = require('../utils/stockOutReport');
+const { parseBillLines } = require('../utils/jobParts');
 
 const router = express.Router();
 router.use(authenticate);
@@ -172,6 +173,78 @@ async function loadReceived(shopId, date) {
   return rows;
 }
 
+// สต๊อกผิดปกติ of a day, for the manager to clear the same evening:
+//   edits        quantities changed by hand (and undone deductions / receipts)
+//   counts       stock counts applied, with how much they moved
+//   delivered    cars delivered with parts of their bill never paid out of the stock, and the reason given
+//   no_bill      cars that took parts with no approved bill
+//   no_stock     cars delivered that day whose bill has parts, with nothing paid out for them
+async function loadStockAlerts(shopId, date, deductions, dayJobs) {
+  const [fromUtc, toUtc] = utcRangeOfThaiDay(date);
+  const [edits] = await pool.execute(
+    `SELECT m.id, m.created_at AS at, m.position, m.qty_before, m.qty_after, m.note,
+            COALESCE(p.oem_code, i.oem_code) AS part_code, i.description AS part_name, u.full_name AS user_name
+     FROM stock_item_movements m
+     JOIN stock_items i ON i.id = m.item_id
+     LEFT JOIN stock_item_positions p ON p.item_id = m.item_id AND p.position = m.position
+     LEFT JOIN users u ON u.id = m.user_id
+     WHERE i.shop_id = ? AND m.reason IN ('set', 'adjust') AND m.created_at >= ? AND m.created_at < ?
+     ORDER BY m.created_at`,
+    [shopId, fromUtc, toUtc]
+  );
+  const [counts] = await pool.execute(
+    `SELECT t.id, t.kind, c.name AS category_name, u.full_name AS user_name, t.closed_at AS at,
+            SUM(l.applied_diff <> 0) AS changed,
+            COALESCE(SUM(GREATEST(l.applied_diff, 0)), 0) AS plus, COALESCE(SUM(LEAST(l.applied_diff, 0)), 0) AS minus
+     FROM stock_takes t
+     LEFT JOIN stock_categories c ON c.id = t.category_id AND c.shop_id = t.shop_id
+     LEFT JOIN users u ON u.id = t.closed_by
+     LEFT JOIN stock_take_lines l ON l.count_id = t.id
+     WHERE t.shop_id = ? AND t.status = 'applied' AND t.closed_at >= ? AND t.closed_at < ?
+     GROUP BY t.id ORDER BY t.closed_at`,
+    [shopId, fromUtc, toUtc]
+  );
+  const [delivered] = await pool.execute(
+    `SELECT h.job_id, h.note, h.changed_at AS at, j.queue_no, v.license_plate, v.province, u.full_name AS user_name
+     FROM job_status_history h
+     JOIN jobs j ON j.id = h.job_id AND j.shop_id = ?
+     LEFT JOIN vehicles v ON v.id = j.vehicle_id
+     LEFT JOIN users u ON u.id = h.changed_by
+     WHERE h.status = 'delivered' AND h.note IS NOT NULL AND h.changed_at >= ? AND h.changed_at < ?
+     ORDER BY h.changed_at`,
+    [shopId, fromUtc, toUtc]
+  );
+  const deliveredIds = dayJobs.filter((j) => j.status === 'delivered').map((j) => j.id);
+  const [categories] = await pool.execute('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
+  const groups = await buildCarGroups(shopId, deductions, deliveredIds);
+  const carText = (c) => [c.queue_no ? `คิว ${c.queue_no}` : null, c.plate].filter(Boolean).join(' · ');
+  return {
+    edits: edits.map((e) => ({
+      id: e.id, at: e.at, part_code: e.part_code, part_name: e.part_name, position: e.position,
+      qty_before: e.qty_before, qty_after: e.qty_after, note: e.note, user_name: e.user_name,
+      kind: String(e.note || '').startsWith('ยกเลิก') ? 'undo' : 'edit',
+    })),
+    counts: counts.map((c) => ({
+      id: c.id, title: c.kind === 'spot' ? 'สุ่มนับ' : `หมวด ${c.category_name || '-'}`, at: c.at, user_name: c.user_name,
+      changed: Number(c.changed || 0), plus: Number(c.plus), minus: -Number(c.minus),
+    })),
+    delivered: delivered.map((d) => ({
+      job_id: d.job_id, at: d.at, note: d.note, user_name: d.user_name,
+      car: [d.queue_no ? `คิว ${d.queue_no}` : null, [d.license_plate, d.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
+    })),
+    no_bill: groups.cars.filter((c) => c.flags.includes('no_bill')).map((c) => ({ job_id: c.job_id, car: carText(c), deducted_qty: c.deducted_qty })),
+    // only bills that name parts of a stock category: a bill of labour or alignment pays nothing out
+    no_stock: groups.cars.filter((c) => c.flags.includes('no_stock'))
+      .map((c) => ({
+        job_id: c.job_id,
+        car: carText(c),
+        parts: parseBillLines(c.bills.flatMap((b) => b.items.map((i) => ({ product_name: i.name, quantity: i.qty, unit_price: i.unit_price }))), categories)
+          .filter((p) => p.category_id).map((p) => p.name),
+      }))
+      .filter((c) => c.parts.length > 0),
+  };
+}
+
 async function loadSalesTrend(shopId, from, to) {
   const [rows] = await pool.execute(
     `SELECT DATE_FORMAT(receipt_date, '%Y-%m-%d') AS date, COUNT(*) AS bill_count, COALESCE(SUM(total_amount), 0) AS total
@@ -227,6 +300,7 @@ router.get('/daily', requireManager, async (req, res) => {
     // the cars of this day that were approved and are not delivered yet (older ones are moved to a later day from
     // the "รถที่รอส่งมอบ" page)
     const pending = dayJobs.filter((j) => PENDING_DELIVERY_STATUSES.includes(j.status));
+    const stockAlerts = await loadStockAlerts(req.shopId, date, deductions, dayJobs);
 
     const trend = [];
     for (let i = 0; i < TREND_DAYS; i += 1) {
@@ -248,6 +322,7 @@ router.get('/daily', requireManager, async (req, res) => {
         pending,
         deductions,
         received,
+        stock_alerts: stockAlerts,
         trend,
       },
     });

@@ -287,7 +287,7 @@ describe('stock (combined stock is per shop)', () => {
     expect(itemsA.body.map((i) => i.id)).toEqual([itemA]);
 
     const results = await Promise.all([
-      request(app).patch(`/api/stock-items/${itemA}/qty`).set(as(tokenB)).send({ delta: 5 }),
+      request(app).patch(`/api/stock-items/${itemA}/qty`).set(as(shopB.managerToken)).send({ delta: 5, reason: 'recount' }),
       request(app).put(`/api/stock-items/${itemA}`).set(as(tokenB)).send({ category_id: catB, oem_code: 'X', min_stock: 1 }),
       request(app).get(`/api/stock-items/${itemA}/movements`).set(as(tokenB)),
       request(app).delete(`/api/stock-items/${itemA}`).set(as(tokenB)),
@@ -322,9 +322,9 @@ describe('stock (combined stock is per shop)', () => {
     expect(search.body.matches.every((m) => m.item_id === itemB)).toBe(true);
 
     // receipt sessions (bills for receiving stock)
-    const sessionA = await request(app).post('/api/transactions/receipt-session').set(as(tokenA)).send({ invoice_no: `ISO2-INV-A-${Date.now().toString(36)}` });
+    const sessionA = await request(app).post('/api/transactions/receipt-session').set(as(tokenA)).send({ invoice_no: `ISO2-INV-A-${Date.now().toString(36)}`, supplier_name: 'ร้านทดสอบ' });
     expect(sessionA.status).toBe(201);
-    const sessionB = await request(app).post('/api/transactions/receipt-session').set(as(tokenB)).send({ invoice_no: `ISO2-INV-B-${Date.now().toString(36)}` });
+    const sessionB = await request(app).post('/api/transactions/receipt-session').set(as(tokenB)).send({ invoice_no: `ISO2-INV-B-${Date.now().toString(36)}`, supplier_name: 'ร้านทดสอบ' });
     const sessionsB = await request(app).get('/api/transactions/receipt-sessions').set(as(tokenB));
     expect(sessionsB.body.map((s) => s.id)).toEqual([sessionB.body.id]);
     expect((await request(app).get(`/api/transactions/receipt-sessions/${sessionA.body.id}`).set(as(tokenB))).status).toBe(404);

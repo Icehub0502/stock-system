@@ -20,6 +20,15 @@ import { hasRole } from '../utils/roles';
 
 const ALL_TAB = 'all';
 
+// staff may date a deduction this many days back (the server refuses older ones unless a manager makes them)
+const BACKDATE_DAYS = 3;
+
+function localDateDaysAgo(days) {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function todayLocalDate() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -340,7 +349,8 @@ export default function StockDeductionPage() {
               )}
 
               <label>วันที่ตัดสต๊อก</label>
-              <input type="date" value={txDate} max={todayLocalDate()} onChange={(e) => { setTxDate(e.target.value); setCar(null); }} required />
+              <input type="date" value={txDate} max={todayLocalDate()} min={hasRole(user, 'manager') ? undefined : localDateDaysAgo(BACKDATE_DAYS)}
+                onChange={(e) => { setTxDate(e.target.value); setCar(null); }} required />
               {txDate !== todayLocalDate() && (
                 <p style={{ margin: '4px 0 0', color: '#92400e', fontSize: 13 }}>
                   ⚠️ กำลังตัดสต๊อกย้อนหลัง — จะถูกบันทึกเป็นวันที่ {txDate}

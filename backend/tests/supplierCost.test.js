@@ -4,6 +4,7 @@ const request = require('supertest');
 const pool = require('../src/db/pool');
 const { createApp } = require('../src/app');
 const { createShop, dropShop } = require('./helpers');
+const { recomputeItemCost } = require('../src/utils/stockCost');
 
 const app = createApp();
 const as = (token) => ({ Authorization: `Bearer ${token}` });
@@ -30,6 +31,14 @@ async function newSession(supplierName, invoice = `INV${unique}${(n += 1)}`) {
 const addLine = (session, itemId, qty, unitCost) => request(app).post('/api/stock-receive/lines').set(as(shopA.token))
   .send({ receipt_session_id: session.id, item_id: itemId, qty, unit_cost: unitCost });
 const commit = (session) => request(app).post(`/api/stock-receive/sessions/${session.id}/commit`).set(as(shopA.token));
+// A bill closed before every line needed a price (stock received before 2026-12): closed with a price, which is then
+// taken off again as it was in those bills
+async function closeWithoutPrice(session, itemId, qty) {
+  await addLine(session, itemId, qty, 1);
+  expect((await commit(session)).status).toBe(200);
+  await pool.query('UPDATE stock_receive_lines SET unit_cost = NULL WHERE receipt_session_id = ?', [session.id]);
+  await recomputeItemCost(pool, itemId, shopA.shopId);
+}
 const avgCost = async (itemId) => {
   const value = (await pool.query('SELECT avg_cost FROM stock_items WHERE id = ?', [itemId]))[0][0].avg_cost;
   return value === null ? null : Number(value);
@@ -68,10 +77,10 @@ describe('suppliers', () => {
     expect((await request(app).post('/api/suppliers').set(as(shopA.token)).send({ name: '   ' })).status).toBe(400);
   });
 
-  test('a bill without a supplier is still allowed; renaming and hiding are for managers', async () => {
+  test('a bill must name its supplier; renaming and hiding are for managers', async () => {
     const plain = await request(app).post('/api/transactions/receipt-session').set(as(shopA.token)).send({ invoice_no: `NOSUP${unique}` });
-    expect(plain.status).toBe(201);
-    expect(plain.body.supplier_id).toBeNull();
+    expect(plain.status).toBe(400);
+    expect(plain.body.error).toContain('ร้านอะไหล่');
 
     const sup = await newSession('TEIN');
     expect((await request(app).put(`/api/suppliers/${sup.supplier_id}`).set(as(shopA.token)).send({ name: 'TEIN Thai' })).status).toBe(403);
@@ -115,11 +124,21 @@ describe('cost of what is received', () => {
     expect(await avgCost(item)).toBe(75);
   });
 
-  test('lines closed without a price are listed, and filling them in later updates the average', async () => {
+  test('a bill cannot be confirmed with a line without its price', async () => {
     const item = await newItem();
     const s = await newSession('YOSHI');
     await addLine(s, item, 4, undefined);
-    await commit(s);
+    const refused = await commit(s);
+    expect(refused.status).toBe(400);
+    expect(refused.body.code).toBe('COST_MISSING');
+    expect(refused.body.error).toContain(`SC${unique}`);
+    expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [item]))[0][0].stock_qty).toBe(0);
+  });
+
+  test('lines closed without a price (old bills) are listed, and filling them in later updates the average', async () => {
+    const item = await newItem();
+    const s = await newSession('YOSHI');
+    await closeWithoutPrice(s, item, 4);
     expect(await avgCost(item)).toBeNull(); // no cost known yet
 
     const missing = await request(app).get('/api/stock-receive/costs/missing').set(as(shopA.token));
@@ -250,7 +269,7 @@ describe('bills of other staff', () => {
     const item = await newItem();
     const bill = await newSession('PMC'); // opened by the office user
     const byOwner = await request(app).post('/api/stock-receive/lines').set(as(shopA.ownerToken))
-      .send({ receipt_session_id: bill.id, item_id: item, qty: 1 });
+      .send({ receipt_session_id: bill.id, item_id: item, qty: 1, unit_cost: 90 });
     expect(byOwner.status).toBe(201);
     expect((await request(app).get(`/api/stock-receive/sessions/${bill.id}/lines`).set(as(shopA.ownerToken))).body.lines).toHaveLength(1);
     expect((await request(app).post(`/api/stock-receive/sessions/${bill.id}/commit`).set(as(shopA.ownerToken))).status).toBe(200);
@@ -320,8 +339,7 @@ describe('product cost page: costs from receive bills', () => {
     await addLine(newer, item, 1, 130);
     await commit(newer);
     const unpriced = await newSession('PMC');
-    await addLine(unpriced, item, 1);
-    await commit(unpriced);
+    await closeWithoutPrice(unpriced, item, 1);
 
     expect((await request(app).get('/api/product-costs/received').set(as(shopA.token))).status).toBe(403);
 

@@ -7297,3 +7297,7 @@ a.dash-stat-card.dash-stat-link { text-decoration: none; color: inherit; display
   .modal-danger-row { margin: 16px 0 24px; }
   .modal-danger-row .btn { width: 100%; }
 }
+
+/* สต๊อกรวม: quantities change by hand only for a manager, with a reason */
+.stock-all-qty-hint { margin: 4px 0 8px; padding: 6px 10px; border-radius: 8px; background: #f1f5f9; color: #475569; font-size: 13px; }
+.stock-all-qty-reason { display: grid; gap: 6px; margin: 6px 0 10px; padding: 8px 10px; border: 1px solid #fdba74; border-radius: 8px; background: #fff7ed; }

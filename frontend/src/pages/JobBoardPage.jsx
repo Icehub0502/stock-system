@@ -111,6 +111,26 @@ export default function JobBoardPage() {
   // แค่ทิศทางปุ่ม/status==='approved' เฉยๆ ไม่ได้เช็คสถานะใบเสนอราคาจริง พอเจอ 2 เคสนี้
   // ยิง PATCH /quotations/:id/approve ซ้ำ ฝั่ง backend ปฏิเสธ ("ใบเสนอราคานี้อนุมัติ
   // และสร้างใบเสร็จไปแล้ว") ทำให้ขยับสถานะงานไม่ได้เลย — บั๊กที่เจ้าของร้านแจ้ง)
+  // Delivering a car whose bill has parts never paid out of the stock asks why (the server refuses without a reason),
+  // so parts do not leave the shop unrecorded. Cancelling the question leaves the car where it is.
+  async function deliverOrMove(job, status) {
+    try {
+      await client.patch(`/jobs/${job.id}/status`, { status });
+    } catch (err) {
+      const data = err.response?.data;
+      if (data?.code !== 'PARTS_NOT_PAID_OUT') throw err;
+      const reason = window.prompt([
+        'อะไหล่ในบิลยังไม่ได้ตัดสต๊อก:',
+        ...data.parts.map((p) => `- ${p}`),
+        '',
+        'ถ้ายังไม่ได้ตัด ให้กดยกเลิกแล้วไปตัดสต๊อกให้รถคันนี้ก่อน',
+        'ถ้าส่งรถได้จริง ให้พิมพ์เหตุผล (เช่น ลูกค้านำอะไหล่มาเอง):',
+      ].join('\n'));
+      if (reason === null) return;
+      await client.patch(`/jobs/${job.id}/status`, { status, parts_reason: reason });
+    }
+  }
+
   async function changeStatus(job, status) {
     // "← เสนอราคา" from อนุมัติ takes the approval back: the server moves the receipt it issued to the trash
     // (refused if it is already paid), so it does not stay on the day's sales summary
@@ -127,7 +147,7 @@ export default function JobBoardPage() {
           await client.post(`/jobs/${job.id}/quotation/approve`);
         }
       } else {
-        await client.patch(`/jobs/${job.id}/status`, { status });
+        await deliverOrMove(job, status);
       }
       await load({ silent: true });
     } catch (err) {
