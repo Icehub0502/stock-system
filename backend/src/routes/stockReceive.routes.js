@@ -72,7 +72,27 @@ router.get('/lookup', async (req, res) => {
        LIMIT 20`,
       [req.shopId, code, code]
     );
-    res.json({ matches: rows.map(shapeMatch) });
+    if (rows.length > 0 || req.query.loose !== '1') return res.json({ matches: rows.map(shapeMatch) });
+    // Paying out (?loose=1): a supplier's box barcode is often written differently from the code in stock
+    // (3E3871 for 3E-3871, or the code with more printed around it). Compared without case and separators, then a stock
+    // code inside the scanned text (or the other way round, at least 5 characters). Never picked by itself: the page
+    // asks which item it is.
+    const compact = compactCode(code);
+    if (compact.length < 3) return res.json({ matches: [] });
+    const strip = (col) => `UPPER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col}, ' ', ''), '-', ''), '_', ''), '.', ''), '/', ''))`;
+    const codeCol = 'COALESCE(p.oem_code, i.oem_code)';
+    const [near] = await pool.execute(
+      `${MATCH_SELECT}
+       WHERE i.shop_id = ? AND i.is_active = 1 AND (p.item_id IS NOT NULL OR i.has_sides = 0 AND i.has_axles = 0 AND i.has_levels = 0)
+         AND ${codeCol} IS NOT NULL AND ${codeCol} <> ''
+         AND (${strip(codeCol)} = ?
+              OR (CHAR_LENGTH(${strip(codeCol)}) >= 5 AND LOCATE(${strip(codeCol)}, ?) > 0)
+              OR (? >= 5 AND LOCATE(?, ${strip(codeCol)}) > 0))
+       ORDER BY ${strip(codeCol)} = ? DESC, CHAR_LENGTH(${codeCol}) DESC, i.id, p.position
+       LIMIT 12`,
+      [req.shopId, compact, compact, compact.length, compact, compact]
+    );
+    res.json({ matches: near.map(shapeMatch), loose: near.length > 0 });
   } catch (err) {
     console.error('Error looking up stock code:', err);
     res.status(500).json({ error: 'ค้นหารหัสไม่สำเร็จ' });

@@ -46,6 +46,7 @@ const DailyReportPage = lazy(() => import("./pages/DailyReportPage"));
 const StockOutSummaryPage = lazy(() => import("./pages/StockOutSummaryPage"));
 const StockCountPage = lazy(() => import("./pages/StockCountPage"));
 const PartOrdersPage = lazy(() => import("./pages/PartOrdersPage"));
+const PickSlipPage = lazy(() => import("./pages/PickSlipPage"));
 const VehicleServiceHistoryPage = lazy(() => import("./pages/VehicleServiceHistoryPage"));
 const FollowUpPage = lazy(() => import("./pages/FollowUpPage"));
 const ClaimDocumentsPage = lazy(() => import("./pages/ClaimDocumentsPage"));
@@ -80,6 +81,7 @@ function Home() {
   // utils/isQueueHost.js) — พาไปหน้ารายการงานแทนเสมอไม่ว่า role ไหน
   if (isQueueHost()) return <Navigate to="/jobs" replace />;
   if (user.role === "owner") return <Navigate to="/owner" replace />;
+  if (user.role === "stockman") return <Navigate to="/pick-slips" replace />;
   return hasRole(user, "office") ? (
     <Navigate to="/dashboard" replace />
   ) : (
@@ -388,6 +390,22 @@ function AppRoutes() {
             element={
               <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
                 <StockCountPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/pick-slips"
+            element={
+              <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
+                <PickSlipPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/pick-slips/:id"
+            element={
+              <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
+                <PickSlipPage />
               </ProtectedRoute>
             }
           />

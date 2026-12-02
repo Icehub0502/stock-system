@@ -1,0 +1,236 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import client from '../api/client';
+import QRScanner from '../components/QRScanner';
+import Toast from '../components/Toast';
+import { useAuth } from '../context/AuthContext';
+import { canChange, isStockman } from '../utils/roles';
+import { formatDbDateTime } from '../utils/format';
+import '../styles/stockCount.css';
+
+// ใบเบิกอะไหล่: the office issues a slip of the parts on the shelf kept for a car (from อะไหล่ของรถ on the job page), prints
+// it with its QR, and the stockman scans the QR then each part: every scan pays that part out to the car.
+// Data from /pick-slips (backend/src/routes/pickSlips.routes.js).
+
+const errorOf = (err, fallback) => err.response?.data?.error || fallback;
+
+// the code a scanned label stands for (the old wing-arm labels hold JSON with the code as sku)
+function scannedCode(raw) {
+  const text = String(raw ?? '').trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      const code = parsed && (parsed.sku ?? parsed.model_code ?? parsed.code);
+      if (typeof code === 'string' && code.trim()) return code.trim();
+    } catch {
+      // not JSON: the text is the code
+    }
+  }
+  return text;
+}
+
+// a code without case or separators: ABC-123 and abc123 are the same code
+function compact(text) {
+  return String(text ?? '').toUpperCase().replace(/[\s\-_./]/g, '');
+}
+
+function SlipList() {
+  const [slips, setSlips] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    client.get('/pick-slips').then((res) => setSlips(res.data.data)).catch((err) => setError(errorOf(err, 'โหลดไม่สำเร็จ')));
+  }, []);
+  const open = (slips || []).filter((s) => ['open', 'partial'].includes(s.status));
+  const closed = (slips || []).filter((s) => !['open', 'partial'].includes(s.status));
+  const Item = ({ s }) => (
+    <li>
+      <Link to={`/pick-slips/${s.id}`} className="sc-round">
+        <span className="sc-round-title">{s.slip_no}</span>
+        <span className={`sc-chip ps-chip-${s.status}`}>{s.status_label}</span>
+        <span>{s.car.text} · {s.car.vehicle}</span>
+        <span className="sc-muted">จ่ายแล้ว {s.picked}/{s.qty} ชิ้น · ออกเมื่อ {formatDbDateTime(s.issued_at)} โดย {s.issued_by_name || '-'}</span>
+      </Link>
+    </li>
+  );
+  return (
+    <div className="quotation-page stock-count-page">
+      <div className="quotation-header">
+        <div>
+          <h1>ใบเบิกอะไหล่</h1>
+          <p className="subtitle">ออฟฟิศออกใบเบิกที่หน้างานของรถ (กล่อง "อะไหล่ของรถคันนี้") — สต๊อกแมนเปิดใบ แล้วสแกนอะไหล่ทีละชิ้นเพื่อจ่ายให้รถคันนั้น</p>
+        </div>
+      </div>
+      {error && <div className="error-message">{error}</div>}
+      <div className="dash-panel">
+        <div className="dash-panel-title">รอหยิบ ({open.length})</div>
+        {!slips ? <div className="loading">กำลังโหลด...</div> : open.length === 0 ? <div className="empty-message">ไม่มีใบเบิกที่รอหยิบ</div>
+          : <ul className="sc-rounds">{open.map((s) => <Item key={s.id} s={s} />)}</ul>}
+      </div>
+      {closed.length > 0 && (
+        <div className="dash-panel">
+          <div className="dash-panel-title">ปิดแล้ว (3 วันล่าสุด)</div>
+          <ul className="sc-rounds">{closed.map((s) => <Item key={s.id} s={s} />)}</ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SlipDetail({ id }) {
+  const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const printedRef = useRef(false);
+  const [slip, setSlip] = useState(null);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [choice, setChoice] = useState(null); // lines one scanned code fits (left and right of the same code)
+  const [busy, setBusy] = useState(false);
+  const office = canChange(user, 'office') && !isStockman(user) && user?.role !== 'sales';
+  const mayPick = user?.role !== 'sales' && user?.role !== 'accountant';
+  const pickable = slip && ['open', 'partial'].includes(slip.status);
+
+  const load = useCallback(() => {
+    return client.get(`/pick-slips/${id}`).then((res) => setSlip(res.data.data)).catch((err) => setError(errorOf(err, 'โหลดไม่สำเร็จ')));
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+  // issued from the job page: print straight away, once (the slip reloads after every part paid out)
+  useEffect(() => {
+    if (!slip || params.get('print') !== '1' || printedRef.current) return;
+    printedRef.current = true;
+    setParams({}, { replace: true });
+    setTimeout(() => window.print(), 300);
+  }, [slip, params, setParams]);
+
+  const pick = async (line) => {
+    setBusy(true);
+    setChoice(null);
+    try {
+      const res = await client.post(`/pick-slips/${id}/pick`, { item_id: line.item_id, position: line.position, qty: 1 });
+      setError('');
+      setToast(res.data.status === 'done'
+        ? 'จ่ายครบทุกรายการแล้ว ✅ ส่งของให้ช่างและให้ช่างเซ็นรับ'
+        : `จ่าย ${line.code}${line.position_label ? ` (${line.position_label})` : ''} แล้ว — เหลืออีก ${res.data.left} ชิ้น`);
+      await load();
+    } catch (err) {
+      setError(errorOf(err, 'จ่ายของไม่สำเร็จ'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onScan = useCallback((text) => {
+    setScanning(false);
+    const code = compact(scannedCode(text));
+    // the code itself, else a supplier's box barcode written differently (3E3871 for 3E-3871, or with more around it)
+    const same = (c) => compact(c) === code;
+    const near = (c) => { const k = compact(c); return (k.length >= 5 && code.includes(k)) || (code.length >= 5 && k.includes(code)); };
+    const open = (slip?.lines || []).filter((l) => l.left > 0);
+    let fits = open.filter((l) => l.codes.some(same));
+    if (fits.length === 0) fits = open.filter((l) => l.codes.some(near));
+    if (fits.length === 0) {
+      const done = (slip?.lines || []).some((l) => l.codes.some((c) => same(c) || near(c)));
+      setError(done ? 'รหัสนี้จ่ายครบตามใบเบิกแล้ว' : `รหัส ${scannedCode(text)} ไม่อยู่ในใบเบิกนี้ — ตรวจว่าหยิบถูกชิ้นหรือไม่`);
+      return;
+    }
+    if (fits.length === 1) pick(fits[0]);
+    else setChoice(fits);
+  }, [slip]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cancel = async () => {
+    if (!window.confirm('ยกเลิกใบเบิกนี้? ของที่จ่ายไปแล้วยังนับว่าจ่ายให้รถคันนี้')) return;
+    try {
+      await client.post(`/pick-slips/${id}/cancel`);
+      load();
+    } catch (err) {
+      setError(errorOf(err, 'ยกเลิกไม่สำเร็จ'));
+    }
+  };
+
+  const totals = useMemo(() => (slip ? slip.lines.reduce((t, l) => ({ qty: t.qty + l.qty, picked: t.picked + l.picked_qty }), { qty: 0, picked: 0 }) : null), [slip]);
+
+  if (!slip) return <div className="quotation-page">{error ? <div className="error-message">{error}</div> : <div className="loading">กำลังโหลด...</div>}</div>;
+
+  return (
+    <div className="quotation-page stock-count-page">
+      <div className="quotation-header ps-noprint">
+        <div>
+          <Link to="/pick-slips" className="sc-link">← ใบเบิกทั้งหมด</Link>
+          <h1>{slip.slip_no} <span className={`sc-chip ps-chip-${slip.status}`}>{slip.status_label}</span></h1>
+          <p className="subtitle">{slip.car.text} · {slip.car.vehicle} · จ่ายแล้ว {totals.picked}/{totals.qty} ชิ้น</p>
+        </div>
+      </div>
+      {error && <div className="error-message ps-noprint">{error}</div>}
+
+      <div className="dash-panel ps-noprint">
+        <div className="jp-actions">
+          {pickable && mayPick && (
+            <button type="button" className="btn btn-primary ps-scan" onClick={() => { setError(''); setScanning((s) => !s); }}>
+              {scanning ? 'ปิดกล้อง' : '📷 สแกนอะไหล่เพื่อจ่าย'}
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={() => window.print()}>🖨️ พิมพ์ใบเบิก</button>
+          {office && pickable && <button type="button" className="btn btn-danger" onClick={cancel}>ยกเลิกใบเบิก</button>}
+          <Link to={`/jobs/${slip.job_id}`} className="btn btn-secondary">หน้างานของรถ</Link>
+        </div>
+        {scanning && <QRScanner active={scanning} onResult={onScan} />}
+        {choice && (
+          <div className="jp-notice">
+            รหัสนี้ใช้ได้หลายตำแหน่ง เลือกข้างที่หยิบ:{' '}
+            {choice.map((l) => <button key={l.id} type="button" className="btn btn-primary" disabled={busy} onClick={() => pick(l)}>{l.position_label || 'ชิ้นนี้'}</button>)}
+          </div>
+        )}
+      </div>
+
+      {/* the printed slip */}
+      <div className="dash-panel ps-print">
+        <div className="ps-head">
+          <div>
+            <div className="ps-title">ใบเบิกอะไหล่ {slip.slip_no}</div>
+            <div><b>{slip.car.text}</b> · {slip.car.vehicle}</div>
+            <div className="sc-muted">ใบเสนอราคา {slip.quotation_no || '-'} · ออกเมื่อ {formatDbDateTime(slip.issued_at)} โดย {slip.issued_by_name || '-'}</div>
+          </div>
+          <img src={slip.qr} alt="QR ของใบเบิก" className="ps-qr" />
+        </div>
+        <table className="jp-table ps-table">
+          <thead>
+            <tr><th>ที่เก็บ</th><th>รหัส</th><th>รายการ</th><th>ตำแหน่ง</th><th>จำนวน</th><th>จ่ายแล้ว</th>{pickable && mayPick && <th className="ps-noprint" aria-label="จ่ายเอง" />}</tr>
+          </thead>
+          <tbody>
+            {slip.lines.map((l) => (
+              <tr key={l.id} className={l.left === 0 ? 'ps-done' : ''}>
+                <td data-label="ที่เก็บ"><b>{l.location || '-'}</b></td>
+                <td className="sc-code" data-label="รหัส">{l.code}</td>
+                <td>{l.description}<div className="sc-muted">{l.category_name}</div></td>
+                <td data-label="ตำแหน่ง">{l.position_label || '-'}</td>
+                <td data-label="จำนวน">{l.qty}</td>
+                <td data-label="จ่ายแล้ว">{l.left === 0 ? '✅' : '☐'} {l.picked_qty}/{l.qty}</td>
+                {pickable && mayPick && (
+                  <td className="ps-noprint">
+                    {l.left > 0 && (
+                      <button type="button" className="btn btn-secondary" disabled={busy}
+                        onClick={() => window.confirm(`ป้ายสแกนไม่ได้? ยืนยันจ่าย ${l.code}${l.position_label ? ` (${l.position_label})` : ''} 1 ชิ้นให้รถคันนี้`) && pick(l)}>
+                        จ่าย 1 ชิ้น
+                      </button>
+                    )}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="ps-signs">
+          <div>ผู้ออกใบเบิก</div>
+          <div>ผู้จ่ายของ (สต๊อกแมน)</div>
+          <div>ผู้รับของ (ช่าง)</div>
+        </div>
+      </div>
+      <Toast message={toast} onDone={() => setToast('')} />
+    </div>
+  );
+}
+
+export default function PickSlipPage() {
+  const { id } = useParams();
+  return id ? <SlipDetail id={id} /> : <SlipList />;
+}

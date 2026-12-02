@@ -51,11 +51,20 @@ function OutcomeBadge({ outcome }) {
 
 // สต๊อกผิดปกติวันนี้: what the manager should clear the same evening (backend reports.routes.js loadStockAlerts)
 function StockAlerts({ alerts }) {
-  const total = alerts.edits.length + alerts.delivered.length + alerts.no_bill.length + alerts.no_stock.length;
+  const openSlips = alerts.open_slips || [];
+  const total = alerts.edits.length + alerts.delivered.length + alerts.no_bill.length + alerts.no_stock.length + openSlips.length;
   return (
     <Section title="สต๊อกผิดปกติวันนี้ (ตรวจและแก้ให้ตรงภายในวัน)" count={total === 0 ? 'ไม่มี' : `${total} เรื่อง`} className={total > 0 ? 'dr-alerts' : ''}>
       {total === 0 && alerts.counts.length === 0 ? <p className="dr-empty">วันนี้ไม่มีเรื่องผิดปกติเรื่องสต๊อก 👍</p> : (
         <>
+          {openSlips.length > 0 && (
+            <>
+              <h3 className="dr-alert-title">🧾 ใบเบิกที่ยังจ่ายของไม่ครบ ({openSlips.length} ใบ)</h3>
+              <ul className="dr-alert-list">
+                {openSlips.map((s) => <li key={s.id}><Link to={`/pick-slips/${s.id}`}>{s.slip_no}</Link> — {s.car} · ยังไม่จ่าย {s.left_qty} ชิ้น</li>)}
+              </ul>
+            </>
+          )}
           {alerts.no_stock.length > 0 && (
             <>
               <h3 className="dr-alert-title">🚗 ส่งรถแล้ว มีอะไหล่ในบิล แต่ไม่ได้ตัดสต๊อกเลย ({alerts.no_stock.length} คัน)</h3>

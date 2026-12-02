@@ -69,6 +69,13 @@ const OWNER_ITEMS = [
   { to: '/settings', label: 'ตั้งค่า', icon: 'repair' },
 ];
 
+const STOCKMAN_ITEMS = [
+  { to: '/pick-slips', label: 'ใบเบิก', icon: 'receipt' },
+  { to: '/scan', label: 'สแกน', icon: 'scan' },
+  { to: '/stock-count', label: 'นับสต๊อก', icon: 'stock' },
+  { to: '/stock-all', label: 'สต๊อก', icon: 'home' },
+];
+
 const TECHNICIAN_ITEMS = [
   { to: '/scan', label: 'สแกน QR', icon: 'scan' },
   { to: '/stock-count', label: 'นับสต๊อก', icon: 'stock' },
@@ -84,6 +91,7 @@ export default function BottomNav() {
   if (isOwnerView(user)) items = OWNER_ITEMS;
   if (user.role === 'sales') items = SALES_ITEMS;
   if (user.role === 'accountant') items = ACCOUNTANT_ITEMS;
+  if (user.role === 'stockman') items = STOCKMAN_ITEMS;
 
   const openDrawer = () => {
     window.dispatchEvent(new CustomEvent('open-nav-drawer'));

@@ -21,7 +21,7 @@ function parseId(value) {
 // paired_from_id: the hidden item this one was joined with, which is what lets the join be undone
 // tenant-ok: r is reached through i, and every query using this filters i by shop
 const ITEM_COLUMNS = `i.id, i.category_id, c.name AS category_name, i.oem_code,
-  i.description, i.has_sides, i.has_axles, i.has_levels, i.stock_qty, i.min_stock, i.updated_at,
+  i.description, i.has_sides, i.has_axles, i.has_levels, i.stock_qty, i.min_stock, i.location, i.updated_at,
   (SELECT MAX(r.id) FROM stock_items r WHERE r.merged_into_id = i.id) AS paired_from_id`;
 
 // ---------- หมวดหมู่ ----------
@@ -195,6 +195,8 @@ router.put('/:id', async (req, res) => {
   const categoryId = parseId(body.category_id);
   const description = cleanText(body.description, 500);
   const minStock = parseQty(body.min_stock);
+  // where it sits on the shelf; left as it is when not sent
+  const location = body.location === undefined ? undefined : (cleanText(body.location, 30) || null);
   if (!id || !categoryId || minStock === null) {
     return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
   }
@@ -236,6 +238,7 @@ router.put('/:id', async (req, res) => {
        WHERE id = ? AND shop_id = ?`,
       [categoryId, oemCode, description, minStock, id, req.shopId]
     );
+    if (location !== undefined) await conn.execute('UPDATE stock_items SET location = ? WHERE id = ? AND shop_id = ?', [location, id, req.shopId]);
     for (const position of itemPositions) {
       await conn.execute(
         `INSERT INTO stock_item_positions (item_id, position, qty, oem_code) VALUES (?, ?, 0, ?)

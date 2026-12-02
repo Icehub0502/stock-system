@@ -285,7 +285,7 @@ router.get('/:id/find', async (req, res) => {
       ? { sql: 'i.category_id = ?', params: [count.category_id] }
       : { sql: 'EXISTS (SELECT 1 FROM stock_take_lines sl WHERE sl.count_id = ? AND sl.item_id = i.id)', params: [id] };
     const [items] = await pool.execute(
-      `SELECT i.id, i.description, i.oem_code, i.has_sides, i.has_axles, i.has_levels, c.name AS category_name
+      `SELECT i.id, i.description, i.oem_code, i.has_sides, i.has_axles, i.has_levels, i.location, c.name AS category_name
        FROM stock_items i JOIN stock_categories c ON c.id = i.category_id
        WHERE i.shop_id = ? AND i.is_active = 1 AND ${scope.sql} AND ${match.sql}
        ORDER BY i.oem_code LIMIT 20`,
@@ -315,6 +315,7 @@ router.get('/:id/find', async (req, res) => {
           description: i.description,
           code: i.oem_code,
           category_name: i.category_name,
+          location: i.location,
           positions: (slots.length ? slots : [null]).map((position) => ({
             position,
             position_label: positionLabel(position),
@@ -375,6 +376,11 @@ router.put('/:id/lines', async (req, res) => {
       }
     }
     const valid = positionsFor(item.has_sides, item.has_axles, item.has_levels);
+    // where the item sits, typed while standing at the shelf
+    if (req.body?.location !== undefined) {
+      const location = String(req.body.location ?? '').replace(/s+/g, ' ').trim().slice(0, 30) || null;
+      await conn.execute('UPDATE stock_items SET location = ? WHERE id = ? AND shop_id = ?', [location, itemId, req.shopId]);
+    }
     for (const c of counts) {
       const position = c.position ?? null;
       if (valid.length > 0 ? !valid.includes(position) : position !== null) {

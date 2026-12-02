@@ -214,6 +214,17 @@ async function loadStockAlerts(shopId, date, deductions, dayJobs) {
      ORDER BY h.changed_at`,
     [shopId, fromUtc, toUtc]
   );
+  // pick slips still not paid out in full (any day): the parts are on the shelf for a car and nobody handed them out
+  const [openSlips] = await pool.execute(
+    `SELECT s.id, s.slip_no, s.status, s.issued_at, j.queue_no, v.license_plate, v.province,
+            (SELECT COALESCE(SUM(l.qty - l.picked_qty), 0) FROM pick_slip_lines l WHERE l.slip_id = s.id) AS left_qty
+     FROM pick_slips s
+     JOIN jobs j ON j.id = s.job_id AND j.shop_id = s.shop_id
+     LEFT JOIN vehicles v ON v.id = j.vehicle_id
+     WHERE s.shop_id = ? AND s.status IN ('open', 'partial') AND s.issued_at < ?
+     ORDER BY s.issued_at`,
+    [shopId, toUtc]
+  );
   const deliveredIds = dayJobs.filter((j) => j.status === 'delivered').map((j) => j.id);
   const [categories] = await pool.execute('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
   const groups = await buildCarGroups(shopId, deductions, deliveredIds);
@@ -231,6 +242,10 @@ async function loadStockAlerts(shopId, date, deductions, dayJobs) {
     delivered: delivered.map((d) => ({
       job_id: d.job_id, at: d.at, note: d.note, user_name: d.user_name,
       car: [d.queue_no ? `คิว ${d.queue_no}` : null, [d.license_plate, d.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
+    })),
+    open_slips: openSlips.map((s) => ({
+      id: s.id, slip_no: s.slip_no, status: s.status, issued_at: s.issued_at, left_qty: Number(s.left_qty),
+      car: [s.queue_no ? `คิว ${s.queue_no}` : null, [s.license_plate, s.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
     })),
     no_bill: groups.cars.filter((c) => c.flags.includes('no_bill')).map((c) => ({ job_id: c.job_id, car: carText(c), deducted_qty: c.deducted_qty })),
     // only bills that name parts of a stock category: a bill of labour or alignment pays nothing out

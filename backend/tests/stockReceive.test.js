@@ -52,6 +52,24 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
   const addLine = (as, body) => as(request(app).post('/api/stock-receive/lines')).send({ unit_cost: 100, ...body });
   const commit = (as, sessionId) => as(request(app).post(`/api/stock-receive/sessions/${sessionId}/commit`));
 
+  test('lookup for paying out (loose): a box barcode written differently still finds the part, to be confirmed', async () => {
+    const tie = await createItem({ oem_code: `3E-38${suffix}`, stock_qty: 2 });
+    const look = (code, loose = true) => asTech(request(app).get('/api/stock-receive/lookup')).query({ code, ...(loose ? { loose: 1 } : {}) });
+    // receiving keeps the exact match only (a new code there starts a new item)
+    expect((await look(`3E38${suffix}`, false)).body.matches).toEqual([]);
+    const noDash = await look(`3e38${suffix}`);
+    expect(noDash.body.loose).toBe(true);
+    expect(noDash.body.matches.map((m) => m.item_id)).toEqual([tie]);
+    // more printed around the code on the box
+    const around = await look(`555 3E-38${suffix} L+R`);
+    expect(around.body.matches.map((m) => m.item_id)).toContain(tie);
+    // the exact code is still a plain match
+    const exact = await look(`3E-38${suffix}`);
+    expect(exact.body.loose).toBeUndefined();
+    expect(exact.body.matches).toHaveLength(1);
+    expect((await look('zz')).body.matches).toEqual([]);
+  });
+
   test('lookup: รหัสของตำแหน่งและรหัสของธรรมดา เจอ / ไม่เจอคืนว่าง', async () => {
     const shock = await createItem({
       has_sides: true, has_axles: true,

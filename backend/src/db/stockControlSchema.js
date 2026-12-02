@@ -91,6 +91,49 @@ async function migrateStockControl(conn) {
     await conn.query('ALTER TABLE job_parts ADD COLUMN sort_order INT NOT NULL DEFAULT 0 AFTER qty');
   }
 
+  // where an item sits on the shelf (e.g. "A-3"), so a pick slip lists the parts in walking order
+  if (!(await hasColumn(conn, 'stock_items', 'location'))) {
+    await conn.query('ALTER TABLE stock_items ADD COLUMN location VARCHAR(30) DEFAULT NULL');
+  }
+
+  // ใบเบิกอะไหล่: the office hands the stockman a slip of the parts a car needs that are on the shelf; the stockman
+  // scans the slip's QR, then each part, and every scan pays that part out to the car (a deduction with the job).
+  await conn.query(`
+    CREATE TABLE IF NOT EXISTS pick_slips (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      shop_id INT NOT NULL DEFAULT 1,
+      slip_no VARCHAR(20) NOT NULL,
+      job_id BIGINT UNSIGNED NOT NULL,
+      status ENUM('open','partial','done','cancelled') NOT NULL DEFAULT 'open',
+      issued_by INT NOT NULL,
+      issued_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      closed_at DATETIME DEFAULT NULL,
+      UNIQUE KEY uq_pick_slip_no (shop_id, slip_no),
+      KEY idx_pick_slips_job (job_id),
+      KEY idx_pick_slips_status (shop_id, status),
+      CONSTRAINT fk_pick_slips_shop FOREIGN KEY (shop_id) REFERENCES shops(id),
+      CONSTRAINT fk_pick_slips_job FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  await conn.query(`
+    CREATE TABLE IF NOT EXISTS pick_slip_lines (
+      id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+      slip_id INT NOT NULL,
+      job_part_id BIGINT UNSIGNED DEFAULT NULL,
+      item_id INT NOT NULL,
+      position VARCHAR(20) DEFAULT NULL,
+      qty INT NOT NULL,
+      picked_qty INT NOT NULL DEFAULT 0,
+      KEY idx_pick_lines_slip (slip_id),
+      CONSTRAINT fk_pick_lines_slip FOREIGN KEY (slip_id) REFERENCES pick_slips(id) ON DELETE CASCADE,
+      CONSTRAINT fk_pick_lines_item FOREIGN KEY (item_id) REFERENCES stock_items(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  // the slip a deduction was paid out on
+  if (!(await hasColumn(conn, 'stock_item_movements', 'pick_slip_id'))) {
+    await conn.query('ALTER TABLE stock_item_movements ADD COLUMN pick_slip_id INT DEFAULT NULL');
+  }
+
   // why a car was delivered with parts of its bill never paid out of the stock (asked on delivery)
   if (!(await hasColumn(conn, 'job_status_history', 'note'))) {
     await conn.query('ALTER TABLE job_status_history ADD COLUMN note VARCHAR(255) DEFAULT NULL');

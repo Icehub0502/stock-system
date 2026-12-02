@@ -103,3 +103,29 @@
   .jp-table td { display: block; border: none; padding: 2px 4px; }
   .jp-table td[data-label]::before { content: attr(data-label) ": "; color: #64748b; font-size: 12.5px; font-family: inherit; font-weight: 400; }
 }
+
+/* ใบเบิกอะไหล่ (PickSlipPage) */
+.ps-chip-open { background: #fef3c7; color: #92400e; }
+.ps-chip-partial { background: #dbeafe; color: #1e40af; }
+.ps-chip-done { background: #dcfce7; color: #166534; }
+.ps-chip-cancelled { background: #f1f5f9; color: #64748b; }
+.ps-scan { font-size: 16px; padding: 10px 16px; }
+.ps-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
+.ps-title { font-size: 20px; font-weight: 700; }
+.ps-qr { width: 120px; height: 120px; }
+.ps-done td { color: #64748b; background: #f0fdf4; }
+.ps-signs { display: flex; gap: 16px; margin-top: 28px; }
+.ps-signs div { flex: 1; border-top: 1px dotted #333; padding-top: 4px; text-align: center; font-size: 13px; }
+
+@media print {
+  body * { visibility: hidden; }
+  .ps-print, .ps-print * { visibility: visible; }
+  .ps-print { position: absolute; left: 0; top: 0; width: 100%; border: none; box-shadow: none; margin: 0; }
+  .ps-noprint { display: none !important; }
+  .ps-print .jp-table thead { display: table-header-group !important; }
+  .ps-print .jp-table tr { display: table-row !important; }
+  .ps-print .jp-table td { display: table-cell !important; border-bottom: 1px solid #999; }
+  .ps-print .jp-table td[data-label]::before { content: none !important; }
+}
+.sc-location { display: grid; gap: 4px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.sc-location input { padding: 8px; border-radius: 8px; border: 1px solid #94a3b8; }

@@ -7,7 +7,7 @@
 //     users page when they want the stricter rules
 // Idempotent: the data moves only happen when the ENUM did not yet contain 'manager'.
 
-const ROLES = ['technician', 'office', 'manager', 'owner', 'dev', 'sales', 'accountant'];
+const ROLES = ['technician', 'office', 'manager', 'owner', 'dev', 'sales', 'accountant', 'stockman'];
 
 async function migrateRoles(conn) {
   const [cols] = await conn.query(
@@ -17,8 +17,8 @@ async function migrateRoles(conn) {
   if (!cols[0]) return;
   const enumList = ROLES.map((r) => `'${r}'`).join(',');
   if (cols[0].t.includes("'manager'")) {
-    // sales and accountant (November 2026): the list only grows, nobody's role changes
-    if (!cols[0].t.includes("'accountant'")) await conn.query(`ALTER TABLE users MODIFY role ENUM(${enumList}) NOT NULL`);
+    // sales and accountant (November 2026), stockman (December 2026): the list only grows, nobody's role changes
+    if (!cols[0].t.includes("'stockman'")) await conn.query(`ALTER TABLE users MODIFY role ENUM(${enumList}) NOT NULL`);
     return;
   }
 

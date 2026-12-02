@@ -95,6 +95,8 @@ function CountList() {
 // The item just scanned / searched: one box per position, prefilled with what was counted before
 function CountItemCard({ item, onSave, onClose, busy }) {
   const [values, setValues] = useState(() => Object.fromEntries(item.positions.map((p) => [p.position || '', p.counted_qty ?? ''])));
+  // where the item sits, typed while standing at the shelf (a pick slip lists parts in this order)
+  const [location, setLocation] = useState(item.location || '');
   const positioned = item.positions.some((p) => p.position);
   const counted = item.positions.some((p) => p.counted_qty !== null);
 
@@ -104,7 +106,7 @@ function CountItemCard({ item, onSave, onClose, busy }) {
       .filter((p) => values[p.position || ''] !== '')
       .map((p) => ({ position: p.position, qty: Number(values[p.position || '']) }));
     if (counts.length === 0 || counts.some((c) => !Number.isInteger(c.qty) || c.qty < 0)) return;
-    onSave(item.item_id, counts);
+    onSave(item.item_id, counts, location.trim() === (item.location || '') ? undefined : location.trim());
   };
 
   return (
@@ -134,6 +136,10 @@ function CountItemCard({ item, onSave, onClose, busy }) {
           </label>
         ))}
       </div>
+      <label className="sc-location">
+        ที่เก็บ (ชั้น)
+        <input type="text" value={location} maxLength={30} placeholder="เช่น A-3" onChange={(e) => setLocation(e.target.value)} />
+      </label>
       <button type="submit" className="btn btn-primary sc-save" disabled={busy}>บันทึกจำนวนที่นับ</button>
     </form>
   );
@@ -333,10 +339,10 @@ function CountDetail({ id }) {
     find({ code: text });
   }, [find]);
 
-  const save = async (itemId, counts) => {
+  const save = async (itemId, counts, location) => {
     setBusy(true);
     try {
-      await client.put(`/stock-counts/${id}/lines`, { item_id: itemId, counts });
+      await client.put(`/stock-counts/${id}/lines`, { item_id: itemId, counts, ...(location === undefined ? {} : { location }) });
       setSelected(null);
       setQuery('');
       setToast('บันทึกแล้ว');

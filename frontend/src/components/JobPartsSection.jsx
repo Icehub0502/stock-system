@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import client from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { canChange } from '../utils/roles';
+import { canChange, isStockman } from '../utils/roles';
 import '../styles/stockCount.css';
 
 // อะไหล่ของรถคันนี้ on the job page: the parts the approved bill names, the stock code picked for each, and whether it is
@@ -117,8 +117,11 @@ function PartPicker({ row, onDone, onCancel }) {
 
 export default function JobPartsSection({ jobId }) {
   const { user } = useAuth();
-  const editable = canChange(user, 'office') && user?.role !== 'sales';
+  const editable = canChange(user, 'office') && user?.role !== 'sales' && !isStockman(user);
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
+  const [slips, setSlips] = useState([]);
+  const [issuing, setIssuing] = useState(false);
   const [suppliers, setSuppliers] = useState([]);
   const [picking, setPicking] = useState(null);
   const [error, setError] = useState('');
@@ -127,6 +130,9 @@ export default function JobPartsSection({ jobId }) {
     client.get(`/job-parts/job/${jobId}`).then((res) => setData(res.data.data)).catch((err) => setError(errorOf(err, 'โหลดอะไหล่ของรถไม่สำเร็จ')));
   }, [jobId]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (data?.enabled) client.get('/pick-slips', { params: { job_id: jobId } }).then((res) => setSlips(res.data.data || [])).catch(() => {});
+  }, [data?.enabled, jobId]);
   useEffect(() => {
     if (editable && data?.enabled) client.get('/suppliers').then((res) => setSuppliers(res.data.data || [])).catch(() => {});
   }, [editable, data?.enabled]);
@@ -150,8 +156,23 @@ export default function JobPartsSection({ jobId }) {
     }
   };
 
+  // a slip for the stockman: the parts on the shelf kept for this car, printed straight away
+  const issueSlip = async () => {
+    setIssuing(true);
+    try {
+      const res = await client.post('/pick-slips', { job_id: jobId });
+      navigate(`/pick-slips/${res.data.id}?print=1`);
+    } catch (err) {
+      setError(errorOf(err, 'ออกใบเบิกไม่สำเร็จ'));
+    } finally {
+      setIssuing(false);
+    }
+  };
+
   if (!data || !data.enabled) return null;
   const toOrder = data.rows.filter((r) => r.state === 'to_order').length;
+  const ready = data.rows.filter((r) => ['in_stock', 'arrived'].includes(r.state)).length;
+  const openSlips = slips.filter((sl) => ['open', 'partial'].includes(sl.status));
 
   return (
     <div className="dash-panel">
@@ -160,6 +181,16 @@ export default function JobPartsSection({ jobId }) {
         {toOrder > 0 && <Link to="/parts-orders" className="sc-link">ไปหน้ารายการสั่งอะไหล่ ({toOrder} รายการต้องสั่ง) →</Link>}
       </div>
       {error && <div className="error-message">{error}</div>}
+      {(ready > 0 || slips.length > 0) && (
+        <div className="jp-actions" style={{ marginBottom: 8, alignItems: 'center' }}>
+          {editable && ready > 0 && (
+            <button type="button" className="btn btn-primary" disabled={issuing} onClick={issueSlip}>🖨️ ออกใบเบิก ({ready} รายการพร้อมหยิบ)</button>
+          )}
+          {openSlips.map((sl) => (
+            <Link key={sl.id} to={`/pick-slips/${sl.id}`} className="sc-link">ใบเบิก {sl.slip_no} · {sl.status_label} ({sl.picked}/{sl.qty})</Link>
+          ))}
+        </div>
+      )}
       {data.rows.length === 0 ? (
         <div className="empty-message">ยังไม่มีรายการอะไหล่ — ระบบจะดึงจากใบเสนอราคาเมื่ออนุมัติแล้ว</div>
       ) : (

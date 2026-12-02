@@ -3,9 +3,17 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import ChangePasswordModal from "./ChangePasswordModal";
-import { canMoveStock, hasRole, isOwnerView, isReadOnly, ROLE_LABEL } from "../utils/roles";
+import { canMoveStock, hasRole, isOwnerView, isReadOnly, isStockman, ROLE_LABEL } from "../utils/roles";
 import { BranchSwitcher } from "./BranchSwitcher";
 import { useBranchIdentity } from "../hooks/useDocHeader";
+
+// the stockman sees only the stock pages of their work (the server refuses the rest)
+const STOCKMAN_PAGES = ["/stock-all", "/receipts", "/stock-count", "/pick-slips"];
+function navCategoriesFor(user) {
+  if (!isStockman(user)) return NAV_CATEGORIES;
+  return NAV_CATEGORIES.filter((c) => c.key === "stock")
+    .map((c) => ({ ...c, items: c.items.filter((it) => STOCKMAN_PAGES.includes(it.to)) }));
+}
 
 const NAV_CATEGORIES = [
   {
@@ -15,7 +23,8 @@ const NAV_CATEGORIES = [
       { to: "/stock-all", label: "สต๊อกรวม" },
       { to: "/stock-deduction", label: "ตัดสต๊อก", movesStock: true },
       { to: "/stock-count", label: "นับสต๊อก", movesStock: true },
-      { to: "/parts-orders", label: "รายการสั่งอะไหล่", movesStock: true },
+      { to: "/parts-orders", label: "รายการสั่งอะไหล่", movesStock: true, notFor: ["stockman"] },
+      { to: "/pick-slips", label: "ใบเบิกอะไหล่", movesStock: true },
       { to: "/receipts", label: "บิลรับของเข้า", notFor: ["sales"] },
       { to: "/product-costs", label: "ต้นทุนสินค้า", min: "manager" },
       { to: "/stock-costs", label: "กรอกต้นทุนที่ยังขาด", movesStock: true },
@@ -148,7 +157,7 @@ export default function NavBar() {
         {isOwnerView(user) && (
           <Link to="/owner" className={`navbar-standalone-link ${location.pathname === "/owner" ? "active" : ""}`} onClick={close}>ภาพรวม</Link>
         )}
-        {hasRole(user, "office") && !isOwnerView(user) && (
+        {hasRole(user, "office") && !isOwnerView(user) && !isStockman(user) && (
           <Link
             to="/dashboard"
             className={`navbar-standalone-link ${location.pathname === "/dashboard" ? "active" : ""}`}
@@ -158,7 +167,7 @@ export default function NavBar() {
           </Link>
         )}
         {hasRole(user, "office") && !isOwnerView(user) &&
-          NAV_CATEGORIES.map((cat) => (
+          navCategoriesFor(user).map((cat) => (
             <div
               className={`navbar-category ${openCategory === cat.key ? "open" : ""} ${isCategoryActive(cat.items) ? "active" : ""}`}
               key={cat.key}

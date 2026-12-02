@@ -11,7 +11,7 @@ const ALL_TAB = 'all';
 const emptyFitment = { brand: '', model: '', year_from: '', year_to: '' };
 const emptyForm = {
   category_id: '', oem_code: '', description: '', has_sides: false, has_axles: false, has_levels: false,
-  stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, fitments: [], qty_reason: '', qty_note: '',
+  stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, fitments: [], qty_reason: '', qty_note: '', location: '',
 };
 // why a manager changes a quantity by hand (backend QTY_REASONS); staff change stock through bills, deductions and counts
 const QTY_REASONS = [
@@ -257,6 +257,7 @@ export default function StockAllPage() {
       stocks: Object.fromEntries(item.positions.map((p) => [p.position, p.qty])),
       codes: Object.fromEntries(item.positions.map((p) => [p.position, p.oem_code || ''])),
       min_stock: item.min_stock,
+      location: item.location || '',
       fitments: item.fitments.map((f) => ({
         brand: f.brand, model: f.model, year_from: f.year_from ?? '', year_to: f.year_to ?? '',
       })),
@@ -295,6 +296,7 @@ export default function StockAllPage() {
         codes: Object.fromEntries(formPositions.map((p) => [p, form.codes[p] || ''])),
         description: form.description,
         min_stock: Number(form.min_stock),
+        location: form.location,
         // แถวที่ยังไม่กรอกยี่ห้อ/รุ่นเลย (กด "เพิ่มรุ่นรถ" ค้างไว้) ไม่ส่งไป
         fitments: form.fitments.filter((f) => f.brand.trim() || f.model.trim()),
       };
@@ -529,6 +531,7 @@ export default function StockAllPage() {
                       </span>
                     </div>
                   ))}
+                  {item.location && <div className="stock-all-location">📍 {item.location}</div>}
                 </td>
                 <td data-label="รายละเอียด">{item.description || '—'}</td>
                 <td data-label="ใช้กับรถ">
@@ -730,6 +733,10 @@ export default function StockAllPage() {
                     required={form.qty_reason === 'other'} onChange={(e) => setForm({ ...form, qty_note: e.target.value })} />
                 </div>
               )}
+
+              <label>ที่เก็บ (เช่น ชั้น A-3) — ใบเบิกจะเรียงตามที่เก็บ</label>
+              <input placeholder="เช่น A-3" value={form.location} maxLength={30}
+                onChange={(e) => setForm({ ...form, location: e.target.value })} />
 
               <label>แจ้งเตือนเมื่อต่ำกว่าหรือเท่ากับ</label>
               <input type="number" min="0" step="1" value={form.min_stock}

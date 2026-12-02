@@ -13,7 +13,7 @@ const DEFAULT_SHOP_ID = 1;
 // owner    = + user accounts of the shop (and all branches of the owner's group)
 // dev      = platform administrator (shops, groups, catalogue); can act inside any shop
 // sales and accountant sit beside office and manager for what they may open; rolePolicy.js takes away what they must not do
-const ROLE_RANK = { technician: 1, office: 2, sales: 2, manager: 3, accountant: 3, owner: 4, dev: 5 };
+const ROLE_RANK = { technician: 1, office: 2, sales: 2, stockman: 2, manager: 3, accountant: 3, owner: 4, dev: 5 };
 
 function roleRank(role) {
   return ROLE_RANK[role] || 0;

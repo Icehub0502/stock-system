@@ -195,6 +195,7 @@ function UsersSection() {
                   <option value="office">ออฟฟิศ</option>
                   <option value="sales">ฝ่ายขาย</option>
                   <option value="accountant">บัญชี</option>
+                  <option value="stockman">สต๊อกแมน</option>
                   <option value="manager">ผู้จัดการ</option>
                   <option value="owner">เจ้าของร้าน</option>
                 </select>

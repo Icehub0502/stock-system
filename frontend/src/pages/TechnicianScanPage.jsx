@@ -410,13 +410,13 @@ function MatchRow({ match, onPick }) {
 }
 
 // สแกนแล้วเจอหลายรายการที่รหัสซ้ำกัน — ให้เลือกเอง
-function MatchPickSheet({ matches, onPick, onCancel }) {
+function MatchPickSheet({ matches, onPick, onCancel, scanned = null, mode = 'IN' }) {
   return (
     <div className="scan-sheet-backdrop">
       <div className="scan-sheet scan-sheet--tall" role="dialog" aria-modal="true" aria-label="เลือกรายการ">
         <div className="scan-sheet-handle" />
-        <h2 className="scan-sheet-title">รหัสนี้ตรงกับหลายรายการ</h2>
-        <p className="scan-sheet-sub">เลือกรายการที่ต้องการรับเข้า</p>
+        <h2 className="scan-sheet-title">{scanned ? `รหัสหน้ากล่อง "${scanned}" ใกล้เคียงกับ` : 'รหัสนี้ตรงกับหลายรายการ'}</h2>
+        <p className="scan-sheet-sub">{scanned ? 'ตรวจว่าตรงกับของในมือ แล้วเลือกรายการ' : `เลือกรายการที่ต้องการ${mode === 'IN' ? 'รับเข้า' : 'จ่ายออก'}`}</p>
         <div className="scan-match-list">
           {matches.map((m) => <MatchRow key={`${m.item_id}-${m.position || 'one'}`} match={m} onPick={onPick} />)}
         </div>
@@ -517,7 +517,8 @@ export default function TechnicianScanPage() {
   const [codeLooking, setCodeLooking] = useState(false);
   const [scannedItem, setScannedItem] = useState(null);       // item ที่รอยืนยัน
   const [scannedType, setScannedType] = useState(null);       // 'rack' | 'wing-arm' | 'stock_item'
-  const [pickMatches, setPickMatches] = useState(null);       // สแกนเจอหลายรายการ (โหมดรับเข้า) รอเลือก
+  const [pickMatches, setPickMatches] = useState(null);
+  const [pickScanned, setPickScanned] = useState(null); // the box barcode a near match was found for (paying out)       // สแกนเจอหลายรายการ (โหมดรับเข้า) รอเลือก
   const [newItemCode, setNewItemCode] = useState(null);       // รหัสที่ไม่มีในสต๊อกรวม (โหมดรับเข้า) กำลังกรอกเป็นรายการใหม่
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
@@ -751,14 +752,24 @@ export default function TechnicianScanPage() {
     setScanning(false);
     fromCameraRef.current = true;
 
+    // the QR of a pick slip (ใบเบิก) is the slip's page: open it to pay its parts out
+    const slip = String(code).match(/\/pick-slips\/(\d+)/);
+    if (slip) {
+      navigate(`/pick-slips/${slip[1]}`);
+      return;
+    }
+
     // ทั้งรับเข้าและจ่ายออกใช้สต๊อกรวมเท่านั้น (ไม่ย้อนไปตารางเก่า) — ป้าย QR เป็นรหัส OEM ล้วน ๆ หรือ
     // JSON ของป้ายปีกนกเดิม (backend แกะ sku ให้เอง)
     try {
-      const res = await client.get('/stock-receive/lookup', { params: { code: String(code).trim() } });
+      // paying out also finds a part by the supplier's box barcode written differently from the stock code; such a
+      // near match is always shown for the person to confirm
+      const res = await client.get('/stock-receive/lookup', { params: { code: String(code).trim(), ...(mode === 'OUT' ? { loose: 1 } : {}) } });
       const found = res.data.matches || [];
-      if (found.length === 1) {
+      setPickScanned(res.data.loose ? cleanScannedCode(code) : null);
+      if (found.length === 1 && !res.data.loose) {
         handleStockPick(found[0]);
-      } else if (found.length > 1) {
+      } else if (found.length > 0) {
         setPickMatches(found);
       } else if (mode === 'IN' && session) {
         // ของใหม่ที่ยังไม่เคยมีในสต๊อกรวม — กรอกรายละเอียดแล้วเพิ่มเข้าบิลได้เลย
@@ -771,7 +782,7 @@ export default function TechnicianScanPage() {
       setToast({ ok: false, title: 'ค้นหารหัสไม่สำเร็จ', body: err?.response?.data?.error || '' });
       setScanning(true);
     }
-  }, [mode, session]);
+  }, [mode, session, navigate]);
 
   // ── พิมพ์รหัสเอง (ช่องบนหน้าสแกน / เครื่องยิงบาร์โค้ดที่พิมพ์แล้วกด Enter) ──
   // ตรงรหัสพอดี = ไปใส่จำนวนเลย, ไม่ตรงแต่ใกล้เคียง = เปิดผลค้นหาให้เลือก (มีปุ่มเพิ่มเป็นของใหม่),
@@ -1247,6 +1258,8 @@ export default function TechnicianScanPage() {
           {pickMatches && (
             <MatchPickSheet
               matches={pickMatches}
+              scanned={pickScanned}
+              mode={mode}
               onPick={handleStockPick}
               onCancel={() => { setPickMatches(null); setScanning(fromCameraRef.current); }}
             />
