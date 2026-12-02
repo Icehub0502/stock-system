@@ -37,6 +37,9 @@ function PartPicker({ row, onDone, onCancel }) {
   const boxRef = useRef(null);
   // the picker opens under its row: bring it into view (on a phone the row alone fills the screen)
   useEffect(() => { boxRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, []);
+  // once a code is chosen, its warning and the button to use it come into view
+  const useBtnRef = useRef(null);
+  useEffect(() => { if (chosen) useBtnRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, [chosen]);
 
   const load = useCallback((query = '') => {
     client.get(`/job-parts/rows/${row.id}/candidates`, { params: query ? { q: query } : {} })
@@ -123,7 +126,7 @@ function PartPicker({ row, onDone, onCancel }) {
                       จำไว้ว่ารหัสนี้ใช้กับ {carLabel} ด้วย (คันต่อไประบบจะเลือกให้เอง)
                     </label>
                   )}
-                  <button type="button" className="btn btn-primary" disabled={busy || total < 1 || total > row.qty} onClick={pick}>ใช้รหัสนี้</button>
+                  <button type="button" ref={useBtnRef} className="btn btn-primary jp-use" disabled={busy || total < 1 || total > row.qty} onClick={pick}>ใช้รหัสนี้</button>
                 </>
               )}
             </li>
