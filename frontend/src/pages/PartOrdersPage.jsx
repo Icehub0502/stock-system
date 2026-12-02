@@ -189,10 +189,10 @@ export default function PartOrdersPage() {
 
           {data.to_check?.length > 0 && (
             <div className="dash-panel">
-              <div className="dash-panel-title">ระบบเลือกให้ รอตรวจ ({data.to_check.length}) — ตรวจที่หน้างานก่อน แล้วจะขึ้นในรายการสั่ง</div>
+              <div className="dash-panel-title">⚠️ ระบบเลือกให้ รอตรวจ ({data.to_check.length}) — ยังไม่ขึ้นในรายการสั่ง จนกว่าจะตรวจที่หน้างานของรถ</div>
               <ul className="sc-rounds">
                 {data.to_check.map((r) => (
-                  <li key={r.id}><Link className="sc-round" to={`/jobs/${r.job_id}`}><span>{r.line_name}{r.code ? ` · ${r.code}` : ''}</span><span className="sc-muted">{carText(r.car)} · {r.qty} ชิ้น · {r.state_label}</span></Link></li>
+                  <li key={r.id}><Link className="sc-round" to={`/jobs/${r.job_id}`}><span>{r.line_name}{r.code ? ` · ${r.code}` : ''}</span><span className="sc-muted">{carText(r.car)} · {r.qty} ชิ้น · {r.state_label} · <b>กดเพื่อไปตรวจ →</b></span></Link></li>
                 ))}
               </ul>
             </div>

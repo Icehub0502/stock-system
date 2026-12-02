@@ -366,6 +366,19 @@ describe('the system fills in the codes from the stock\'s fitments; staff check 
     expect(count.n).toBe(2);
   });
 
+  test('a code recorded for another car warns when picked; a Pre-Order row is picked from in one step', async () => {
+    const job = await addJob(await addCar('City (ปี 2014-2019)', 'Honda'), [['ยางกันโคลงหน้า', 2, 400]], '27');
+    const [row] = (await partsOf(job.jobId)).rows;
+    expect(row).toMatchObject({ state: 'to_order', needs_check: true });
+    const cands = (await request(app).get(`/api/job-parts/rows/${row.id}/candidates`).set(as(shop.token))).body;
+    const bush = cands.data.find((c) => c.item_id === bushVios);
+    expect(bush).toMatchObject({ fits: false });
+    expect(bush.other_car).toMatch(/VIOS/);
+    // no need to put the row back to picking first
+    expect((await request(app).post(`/api/job-parts/rows/${row.id}/pick`).set(as(shop.token)).send({ item_id: bushVios })).status).toBe(200);
+    expect((await partsOf(job.jobId)).rows[0]).toMatchObject({ code: `BV${unique}`, qty: 2, state: 'to_order', needs_check: false }); // the 4 on the shelf are kept for the two Camrys before
+  });
+
   test('a car whose model is not known is left to staff', async () => {
     const job = await addJob(await addCar('', 'Toyota'), [['แร็คพวงมาลัย', 1, 9000]], '26');
     expect((await partsOf(job.jobId)).rows[0]).toMatchObject({ state: 'pick_code', auto_picked: false });

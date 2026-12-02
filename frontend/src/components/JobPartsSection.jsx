@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import client from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -34,6 +34,9 @@ function PartPicker({ row, onDone, onCancel }) {
   const [busy, setBusy] = useState(false);
   const [carLabel, setCarLabel] = useState('');
   const [remember, setRemember] = useState(true);
+  const boxRef = useRef(null);
+  // the picker opens under its row: bring it into view (on a phone the row alone fills the screen)
+  useEffect(() => { boxRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, []);
 
   const load = useCallback((query = '') => {
     client.get(`/job-parts/rows/${row.id}/candidates`, { params: query ? { q: query } : {} })
@@ -46,7 +49,8 @@ function PartPicker({ row, onDone, onCancel }) {
     setChosen(c);
     setAlloc(c.suggested || {});
     setQty(row.qty);
-    setRemember(true);
+    // a code whose own record names another car is not remembered unless staff say so
+    setRemember(!c.other_car);
   };
   // the stock does not list this car for the code yet: staff can teach it, so the next such car gets it by itself
   const canRemember = Boolean(chosen && !chosen.fits && carLabel);
@@ -70,13 +74,13 @@ function PartPicker({ row, onDone, onCancel }) {
   };
 
   return (
-    <div className="jp-picker">
+    <div className="jp-picker" ref={boxRef}>
       <div className="jp-group-head">
         <strong>เลือกรหัสสำหรับ "{row.line_name}" ({row.qty} ชิ้น)</strong>
         <button type="button" className="sc-link" onClick={onCancel}>ปิด</button>
       </div>
       <form onSubmit={(e) => { e.preventDefault(); load(q.trim()); }} className="sc-find-form">
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นรหัส/ชื่อจากทุกหมวด (ถ้าไม่เจอในรายการ)" aria-label="ค้นหารหัส" />
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นรหัส/ชื่อ (ทุกหมวด)" aria-label="ค้นหารหัส" />
         <button type="submit" className="btn btn-secondary" disabled={q.trim().length > 0 && q.trim().length < 2}>ค้นหา</button>
       </form>
       {error && <div className="error-message">{error}</div>}
@@ -110,6 +114,9 @@ function PartPicker({ row, onDone, onCancel }) {
                     </div>
                   )}
                   {total < row.qty && total > 0 && <p className="sc-note">เลือกรหัสนี้ {total} ชิ้น ที่เหลือ {row.qty - total} ชิ้นเลือกรหัสอื่นต่อได้ (เช่น โช๊คหน้ากับหลังคนละรหัส)</p>}
+                  {c.other_car && (
+                    <p className="jp-warn">⚠️ รหัสนี้บันทึกไว้ว่าเป็นของ {c.other_car} ไม่ใช่ {carLabel || 'รถคันนี้'} — ตรวจให้แน่ใจก่อนใช้</p>
+                  )}
                   {canRemember && (
                     <label className="jp-remember">
                       <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -219,7 +226,11 @@ export default function JobPartsSection({ jobId }) {
       {toCheck.length > 0 && (
         <div className="jp-check-banner">
           <span>🤖 ระบบเลือกรหัสจากรุ่นรถให้ {toCheck.length} รายการ — ตรวจว่าถูกต้อง{editable ? ' แล้วกด ✓ (ออกใบเบิก/สั่งของได้หลังตรวจ)' : ''}</span>
-          {editable && <button type="button" className="btn btn-primary" onClick={() => check(toCheck.map((r) => r.id))}>✓ ถูกต้องทั้งหมด ({toCheck.length})</button>}
+          {editable && (
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              if (window.confirm(`ยืนยันว่าตรวจครบทั้ง ${toCheck.length} รายการแล้ว และรหัส/Pre-Order ถูกต้องทุกแถว?`)) check(toCheck.map((r) => r.id));
+            }}>✓ ถูกต้องทั้งหมด ({toCheck.length})</button>
+          )}
         </div>
       )}
       {(ready > 0 || slips.length > 0) && (
@@ -251,6 +262,7 @@ export default function JobPartsSection({ jobId }) {
                     <td>
                       {r.code ? <><span className="sc-code">{r.code}</span><div className="sc-muted">{r.item_description}</div></> : <span className="sc-muted">{r.category_name ? `หมวด ${r.category_name}` : 'ไม่ได้อยู่ในสต๊อก'}</span>}
                       {r.needs_check && <div className="jp-auto">{r.code ? 'ระบบเลือก · รอตรวจ' : 'ระบบไม่พบในสต๊อกสำหรับรถคันนี้ · รอตรวจ'}</div>}
+                      {r.needs_check && r.state === 'to_order' && <div className="sc-muted">กด ✓ แล้วจึงขึ้นในรายการสั่งอะไหล่</div>}
                       {r.state === 'pick_code' && r.choices?.length > 0 && (
                         <div className="jp-choices">
                           <span className="sc-muted">{r.choices[0].fits ? 'รหัสที่ใช้กับรถคันนี้:' : 'รหัสที่ชื่อตรงกับรุ่นรถ:'}</span>
@@ -288,7 +300,7 @@ export default function JobPartsSection({ jobId }) {
                             </>
                           )}
                           {!r.item_id && r.order_without_code && !r.order_status && (
-                            <button type="button" className="btn btn-secondary" onClick={() => patch(r, { order_without_code: false })}>{r.needs_check ? 'มีในสต๊อก? เลือกเอง' : 'เลือกรหัสจากสต๊อก'}</button>
+                            <button type="button" className="btn btn-secondary" onClick={() => setPicking(r.id)}>{r.needs_check ? 'มีในสต๊อก? เลือกเอง' : 'เลือกรหัสจากสต๊อก'}</button>
                           )}
                           {r.item_id && !['ordered', 'arrived'].includes(r.order_status) && r.state !== 'used' && (
                             <button type="button" className="btn btn-secondary" onClick={() => unpick(r)}>เปลี่ยนรหัส</button>

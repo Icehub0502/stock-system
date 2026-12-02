@@ -20,7 +20,7 @@ const { loadBillsForJobs } = require('../utils/stockOutReport');
 const {
   getPartsSettings, syncJobParts, loadPartStates, suggestSuppliers, rankCandidates, suggestPositions,
   buildOrderMessage, noSupplierNotice, openJobSql, OPEN_JOB_STATUSES,
-  carOf, carLabel, fits, loadCategoryItems, matchRows, choicesOf, pickRow, fitmentToLearn,
+  carOf, carLabel, fits, loadCategoryItems, matchRows, choicesOf, pickRow, fitmentToLearn, otherCarOf,
 } = require('../utils/jobParts');
 
 const router = express.Router();
@@ -247,6 +247,8 @@ router.get('/rows/:id/candidates', requireEnabled, async (req, res) => {
           stock_qty: i.stock_qty,
           score: i.score,
           fits: Boolean(car.base) && i.fitments.some((f) => fits(f, car)),
+          // the item's own record says it is for another car: picking it is a warning, not something to remember
+          other_car: otherCarOf(i, car),
           positions: slots.map((p) => {
             const pos = positions.find((x) => x.item_id === i.id && x.position === p);
             return { position: p, position_label: positionLabel(p), qty: pos ? pos.qty : 0, code: pos ? pos.oem_code : null };

@@ -345,6 +345,22 @@ function pickVehicle(j) {
   return { brand: j.brand, model: j.model, year: j.year };
 }
 
+const BRANDS = ['toyota', 'honda', 'isuzu', 'nissan', 'mazda', 'mitsubishi', 'ford', 'chevrolet', 'suzuki', 'mg', 'hyundai', 'kia',
+  'bmw', 'benz', 'mercedes', 'subaru', 'proton', 'volvo', 'tata', 'volkswagen', 'audi', 'lexus', 'byd', 'gwm', 'haval'];
+
+// What says an item is for another car: the cars its fitments list (none of them this one), or another brand in its
+// name. null when nothing does. Shown when staff pick it, so a wrong pick is not remembered for the car.
+function otherCarOf(item, car) {
+  if (!car.base || (item.fitments || []).some((f) => fits(f, car))) return null;
+  if ((item.fitments || []).length > 0) {
+    return [...new Set(item.fitments.map((f) => [f.brand, f.model].filter((x) => x && !/^[ก-๙]/.test(x)).join(' ')).filter(Boolean))].slice(0, 3).join(', ') || 'รถรุ่นอื่น';
+  }
+  const desc = String(item.description || '').toLowerCase();
+  const brand = BRANDS.find((b) => b !== car.brand && new RegExp(`(^|[^a-z])${b}([^a-z]|$)`).test(desc));
+  // a name with both brands ('HONDA / TOYOTA') is not another car's
+  return brand && !(car.brand && desc.includes(car.brand)) ? brand.toUpperCase() : null;
+}
+
 // The fitment to remember when staff pick a code the stock does not yet list for this car; null when it already fits
 // or the car's model is unknown
 function fitmentToLearn(item, vehicle) {
@@ -719,6 +735,7 @@ module.exports = {
   choicesOf,
   pickRow,
   fitmentToLearn,
+  otherCarOf,
   getPartsSettings,
   syncJobParts,
   loadPartStates,
