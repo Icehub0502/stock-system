@@ -101,12 +101,12 @@ describe('delivering a car whose bill has parts', () => {
     unpaidJob = await addJob([['ชุดโปรช่วงล่าง', 7500], ['- ปีกนกล่าง L+R', 0], ['ค่าแรง', 500]]);
     const refused = await deliver(unpaidJob);
     expect(refused.status).toBe(409);
-    expect(refused.body).toMatchObject({ code: 'PARTS_NOT_PAID_OUT', parts: ['ปีกนกล่าง L+R'] });
+    expect(refused.body).toMatchObject({ code: 'PARTS_NOT_PAID_OUT', parts: ['ปีกนกล่าง ซ้าย', 'ปีกนกล่าง ขวา'] });
     expect((await deliver(unpaidJob, { parts_reason: 'x' })).status).toBe(409); // a reason is words
     const ok = await deliver(unpaidJob, { parts_reason: 'ลูกค้านำอะไหล่มาเอง' });
     expect(ok.status).toBe(200);
     const [[h]] = await pool.query("SELECT note FROM job_status_history WHERE job_id = ? AND status = 'delivered'", [unpaidJob]);
-    expect(h.note).toBe('ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก (ปีกนกล่าง L+R): ลูกค้านำอะไหล่มาเอง');
+    expect(h.note).toBe('ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก (ปีกนกล่าง ซ้าย, ปีกนกล่าง ขวา): ลูกค้านำอะไหล่มาเอง');
   });
 
   test('a bill of labour only, or parts paid out to the car: delivered without a question', async () => {

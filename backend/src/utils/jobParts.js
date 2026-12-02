@@ -2,7 +2,7 @@
 //
 // Bill lines are free text ("- ปีกนกล่าง L+R / ลูกหมากปีกนกล่าง L+R"), so parseBillLines turns each bill into the
 // parts it names: labour, discounts and package headers are left out, "A / B" and "A+B" are two parts, "L+R" is a
-// left and a right, "4 ต้น" is four. A part is matched to a stock category by name; staff then pick the stock item
+// left row and a right row ("ปีกนกล่าง ซ้าย" 1 + "ปีกนกล่าง ขวา" 1), "4 ต้น" is four. A part is matched to a stock category by name; staff then pick the stock item
 // (the code), and a part with no category (oil, filters, brake pads...) is ordered as text.
 //
 // Rows (job_parts) store only what people decided: the item and positions picked, the supplier, and the ordering steps.
@@ -19,6 +19,8 @@ const OPEN_JOB_STATUSES = ['received', 'inspecting', 'quoted', 'approved', 'repa
 const OPEN_JOB_DAYS = 45;
 const LABOUR_RE = /^(ค่าแรง|ค่าบริการ|ค่าตรวจ|ส่วนลด|ตั้งศูนย์|ตั้งแคม|ติดตั้ง|ประกอบ|ถอด|ซ่อม|เจียร|ตรวจ|ล้าง|บริการ|ชุดโปร|โปร|ฟรี|แถม|รวม)/;
 const COUNT_RE = /(\d{1,2})\s*(ต้น|ตัว|ชิ้น|เส้น|ลูก|หัว|อัน)/;
+// a bill line naming both sides: "L+R", "ซ้าย+ขวา", "ซ้าย-ขวา", "ซ้ายขวา" ("คู่" is left alone: brake pads come in pairs)
+const PAIR_RE = /L\s*[+&/]\s*R|ซ้าย\s*[+&/-]\s*ขวา|ซ้ายขวา/i;
 
 const STATE_LABEL = {
   pick_code: 'ยังไม่เลือกรหัส',
@@ -96,11 +98,18 @@ function parseBillLines(items, categories) {
       .split(/\s\/\s|\s*\+\s*/).map((p) => p.replace(/L&R/g, 'L+R').replace(/ซ้าย&ขวา/g, 'ซ้าย+ขวา').trim())
       .filter((p) => p.length >= 2 && !LABOUR_RE.test(p));
     for (const piece of pieces) {
-      const base = normPart(piece).slice(0, 250);
-      const n = (seen.get(base) || 0) + 1;
-      seen.set(base, n);
       const category = categoryOf(piece, categories);
-      parts.push({ key: `${base}#${n}`, name: piece.slice(0, 255), category_id: category ? category.id : null, qty: piecesOf(piece, item.quantity) });
+      const qty = piecesOf(piece, item.quantity);
+      // "ปีกนกล่าง L+R" is a left and a right part: a shop that keeps them under two codes picks each on its own row
+      const sides = PAIR_RE.test(piece) && qty % 2 === 0
+        ? [['ซ้าย', qty / 2], ['ขวา', qty / 2]].map(([side, q]) => [piece.replace(PAIR_RE, side).replace(/\s+/g, ' ').trim(), q])
+        : [[piece, qty]];
+      for (const [name, q] of sides) {
+        const base = normPart(name).slice(0, 250);
+        const n = (seen.get(base) || 0) + 1;
+        seen.set(base, n);
+        parts.push({ key: `${base}#${n}`, name: name.slice(0, 255), category_id: category ? category.id : null, qty: q });
+      }
     }
   });
   return parts;
@@ -151,6 +160,9 @@ function rankCandidates(items, { brand, model, year, text }) {
     if (h.level === 'lower') score += /ล่าง/.test(item.description) ? 3 : /บน/.test(item.description) ? -3 : 0;
     if (h.axle === 'front') score += /หน้า/.test(item.description) ? 2 : /หลัง/.test(item.description) ? -2 : 0;
     if (h.axle === 'rear') score += /หลัง/.test(item.description) ? 2 : /หน้า/.test(item.description) ? -2 : 0;
+    // a shop that keeps left and right under two codes: the row's own side first
+    if (h.side === 'left' && !item.has_sides) score += /ซ้าย/.test(item.description) ? 3 : /ขวา/.test(item.description) ? -3 : 0;
+    if (h.side === 'right' && !item.has_sides) score += /ขวา/.test(item.description) ? 3 : /ซ้าย/.test(item.description) ? -3 : 0;
     if (item.stock_qty > 0) score += 1;
     return { ...item, score };
   }).sort((a, b) => b.score - a.score || b.stock_qty - a.stock_qty || String(a.oem_code).localeCompare(String(b.oem_code)));
@@ -371,13 +383,11 @@ async function markArrived(conn, shopId, received) {
       if (left < r.qty) break;
       left -= r.qty;
       await conn.execute("UPDATE job_parts SET order_status = 'arrived', arrived_at = NOW() WHERE id = ? AND shop_id = ?", [r.id, shopId]);
-      out.push({
-        car: [r.queue_no ? `คิว ${r.queue_no}` : null, [r.license_plate, r.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
-        code: r.code,
-        description: r.description,
-        position_label: positionLabel(rec.position),
-        qty: r.qty,
-      });
+      const car = [r.queue_no ? `คิว ${r.queue_no}` : null, [r.license_plate, r.province].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
+      // one car's rows of the same code (its left row and right row of a two-sided code) read as one line
+      const same = out.find((o) => o.car === car && o.code === r.code && o.position_label === positionLabel(rec.position));
+      if (same) same.qty += r.qty;
+      else out.push({ car, code: r.code, description: r.description, position_label: positionLabel(rec.position), qty: r.qty });
     }
   }
   return out;

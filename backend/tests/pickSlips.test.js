@@ -43,7 +43,9 @@ async function addJob(lines) {
 async function pickCodes(jobId) {
   const rows = (await request(app).get(`/api/job-parts/job/${jobId}`).set(as(shop.token))).body.data.rows;
   for (const r of rows) {
-    const body = r.line_name.includes('ปีกนก') ? { item_id: wing, positions: { left: 1, right: 1 } } : { item_id: tieRod, qty: r.qty };
+    // a bill's "L+R" is a left row and a right row; the wing arm keeps both sides under one code
+    const side = r.line_name.includes('ขวา') ? 'right' : 'left';
+    const body = r.line_name.includes('ปีกนก') ? { item_id: wing, positions: { [side]: r.qty } } : { item_id: tieRod, qty: r.qty };
     expect((await request(app).post(`/api/job-parts/rows/${r.id}/pick`).set(as(shop.token)).send(body)).status).toBe(200);
   }
 }

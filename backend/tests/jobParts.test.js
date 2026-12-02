@@ -92,7 +92,7 @@ afterAll(async () => {
   await dropShop(otherShop.shopId);
 });
 
-test('bill lines: labour, discounts and package headers are left out; L+R is two; "A / B" is two parts', () => {
+test('bill lines: labour, discounts and package headers are left out; L+R is a left row and a right row; "A / B" is two parts', () => {
   const parts = parseBillLines([
     { product_name: 'ชุดโปรช่วงล่าง', quantity: 1, unit_price: 13000 },
     { product_name: '- ปีกนกล่าง L+R / ลูกหมากปีกนกล่าง L+R', quantity: 1, unit_price: 0 },
@@ -101,12 +101,22 @@ test('bill lines: labour, discounts and package headers are left out; L+R is two
     { product_name: 'ส่วนลด', quantity: 1, unit_price: -500 },
     { product_name: 'โช๊ค KAYABA 4 ต้น รวมอุปกรณ์', quantity: 1, unit_price: 9000 },
     { product_name: 'เบ้าโช๊คหน้า ซ้าย-ขวา', quantity: 2, unit_price: 750 },
+    { product_name: 'ลูกหมากปีกนกบน L+R', quantity: 4, unit_price: 3000 },
+    { product_name: 'ผ้าเบรคหน้า 1 คู่', quantity: 1, unit_price: 1200 },
   ], [{ id: 1, name: 'ปีกนก' }, { id: 2, name: 'ลูกหมากปีกนก' }, { id: 3, name: 'โช้ค' }]);
   expect(parts.map((p) => [p.name, p.category_id, p.qty])).toEqual([
-    ['ปีกนกล่าง L+R', 1, 2],
-    ['ลูกหมากปีกนกล่าง L+R', 2, 2],
+    ['ปีกนกล่าง ซ้าย', 1, 1],
+    ['ปีกนกล่าง ขวา', 1, 1],
+    ['ลูกหมากปีกนกล่าง ซ้าย', 2, 1],
+    ['ลูกหมากปีกนกล่าง ขวา', 2, 1],
     ['โช๊ค KAYABA 4 ต้น รวมอุปกรณ์', 3, 4],
-    ['เบ้าโช๊คหน้า ซ้าย-ขวา', 3, 2],
+    ['เบ้าโช๊คหน้า ซ้าย', 3, 1],
+    ['เบ้าโช๊คหน้า ขวา', 3, 1],
+    // two cars' worth of a pair on one line: two of each side
+    ['ลูกหมากปีกนกบน ซ้าย', 2, 2],
+    ['ลูกหมากปีกนกบน ขวา', 2, 2],
+    // a pair of brake pads is one part, not a left and a right
+    ['ผ้าเบรคหน้า 1 คู่', null, 1],
   ]);
 });
 
@@ -136,8 +146,10 @@ describe('the parts of a car', () => {
     const data = await partsOf(job1.jobId);
     expect(data.enabled).toBe(true);
     expect(data.rows.map((r) => [r.line_name, r.state, r.qty])).toEqual([
-      ['ปีกนกล่าง L+R', 'pick_code', 2],
-      ['ลูกหมากคันชักนอก L+R', 'pick_code', 2],
+      ['ปีกนกล่าง ซ้าย', 'pick_code', 1],
+      ['ปีกนกล่าง ขวา', 'pick_code', 1],
+      ['ลูกหมากคันชักนอก ซ้าย', 'pick_code', 1],
+      ['ลูกหมากคันชักนอก ขวา', 'pick_code', 1],
       ['กรองน้ำมันเครื่อง', 'to_order', 1],
     ]);
     expect(data.rows[0].car).toMatchObject({ queue_no: '3', vehicle: 'Honda City ปี 2016' });
@@ -145,17 +157,20 @@ describe('the parts of a car', () => {
     expect((await request(app).get(`/api/job-parts/job/${job1.jobId}`).set(as(otherShop.token))).body.data.enabled).toBe(false);
   });
 
-  test('picking the code: the car\'s own part comes first, left and right split as the bill says', async () => {
-    const [wingRow] = byName((await partsOf(job1.jobId)).rows, 'ปีกนก');
-    const cand = await request(app).get(`/api/job-parts/rows/${wingRow.id}/candidates`).set(as(shop.token));
-    expect(cand.body.data[0]).toMatchObject({ item_id: wingCity, suggested: { left: 1, right: 1 } });
-    expect((await request(app).post(`/api/job-parts/rows/${wingRow.id}/pick`).set(as(techToken)).send({ item_id: wingCity, positions: { left: 1, right: 1 } })).status).toBe(403);
-    expect((await request(app).post(`/api/job-parts/rows/${wingRow.id}/pick`).set(as(shop.token)).send({ item_id: wingCity, positions: { left: 2, right: 1 } })).status).toBe(400);
-    expect((await request(app).post(`/api/job-parts/rows/${wingRow.id}/pick`).set(as(shop.token)).send({ item_id: wingCity })).status).toBe(400);
-    const pick = await request(app).post(`/api/job-parts/rows/${wingRow.id}/pick`).set(as(shop.token)).send({ item_id: wingCity, positions: { left: 1, right: 1 } });
-    expect(pick.status).toBe(200);
-    const [tieRow] = byName((await partsOf(job1.jobId)).rows, 'คันชัก');
-    expect((await request(app).post(`/api/job-parts/rows/${tieRow.id}/pick`).set(as(shop.token)).send({ item_id: tieRod })).status).toBe(200);
+  test('picking the code: the car\'s own part comes first, on the side its row names', async () => {
+    const [wingLeft, wingRight] = byName((await partsOf(job1.jobId)).rows, 'ปีกนก');
+    const cand = await request(app).get(`/api/job-parts/rows/${wingLeft.id}/candidates`).set(as(shop.token));
+    expect(cand.body.data[0]).toMatchObject({ item_id: wingCity, suggested: { left: 1 } });
+    expect((await request(app).post(`/api/job-parts/rows/${wingLeft.id}/pick`).set(as(techToken)).send({ item_id: wingCity, positions: { left: 1 } })).status).toBe(403);
+    expect((await request(app).post(`/api/job-parts/rows/${wingLeft.id}/pick`).set(as(shop.token)).send({ item_id: wingCity, positions: { left: 1, right: 1 } })).status).toBe(400);
+    expect((await request(app).post(`/api/job-parts/rows/${wingLeft.id}/pick`).set(as(shop.token)).send({ item_id: wingCity })).status).toBe(400);
+    expect((await request(app).post(`/api/job-parts/rows/${wingLeft.id}/pick`).set(as(shop.token)).send({ item_id: wingCity, positions: { left: 1 } })).status).toBe(200);
+    const candRight = await request(app).get(`/api/job-parts/rows/${wingRight.id}/candidates`).set(as(shop.token));
+    expect(candRight.body.data[0]).toMatchObject({ item_id: wingCity, suggested: { right: 1 } });
+    expect((await request(app).post(`/api/job-parts/rows/${wingRight.id}/pick`).set(as(shop.token)).send({ item_id: wingCity, positions: { right: 1 } })).status).toBe(200);
+    for (const tieRow of byName((await partsOf(job1.jobId)).rows, 'คันชัก')) {
+      expect((await request(app).post(`/api/job-parts/rows/${tieRow.id}/pick`).set(as(shop.token)).send({ item_id: tieRod })).status).toBe(200);
+    }
 
     const rows = (await partsOf(job1.jobId)).rows;
     const wings = byName(rows, 'ปีกนก');
@@ -163,9 +178,9 @@ describe('the parts of a car', () => {
       ['left', `WC${unique}-L`, 'in_stock'],
       ['right', `WC${unique}-R`, 'in_stock'],
     ]);
-    expect(byName(rows, 'คันชัก')[0]).toMatchObject({
-      qty: 2, state: 'to_order', short: 2, supplier_id: tieSupplier, supplier_source: 'category', state_label: 'Pre-Order | ร้านลูกหมาก',
-    });
+    expect(byName(rows, 'คันชัก')).toEqual([0, 1].map(() => expect.objectContaining({
+      qty: 1, state: 'to_order', short: 1, supplier_id: tieSupplier, supplier_source: 'category', state_label: 'Pre-Order | ร้านลูกหมาก',
+    })));
     // no supplier known for the oil filter: the label says to find one
     expect(byName(rows, 'กรองน้ำมันเครื่อง')[0].state_label).toBe('Pre-Order | หาร้านอะไหล่');
   });
@@ -213,11 +228,13 @@ describe('the parts of a car', () => {
     // the oil filter is on the shop's own shelf: not needed
     const filter = none.rows.find((r) => r.line_name === 'กรองน้ำมันเครื่อง');
     expect((await request(app).patch(`/api/job-parts/rows/${filter.id}`).set(as(shop.token)).send({ not_needed: true })).status).toBe(200);
-    const tieRow = tie.rows[0];
-    expect((await request(app).post('/api/job-parts/orders/mark').set(as(shop.token)).send({ row_ids: [tieRow.id], status: 'ordered' })).status).toBe(400);
-    expect((await request(app).post('/api/job-parts/orders/mark').set(as(shop.token)).send({ row_ids: [tieRow.id], status: 'ordered', supplier_id: tieSupplier })).status).toBe(200);
+    const tieIds = tie.rows.map((r) => r.id);
+    expect(tieIds).toHaveLength(2);
+    expect((await request(app).post('/api/job-parts/orders/mark').set(as(shop.token)).send({ row_ids: tieIds, status: 'ordered' })).status).toBe(400);
+    expect((await request(app).post('/api/job-parts/orders/mark').set(as(shop.token)).send({ row_ids: tieIds, status: 'ordered', supplier_id: tieSupplier })).status).toBe(200);
     const after = (await request(app).get('/api/job-parts/orders').set(as(shop.token))).body.data;
-    expect(after.ordered.map((r) => r.id)).toContain(tieRow.id);
+    expect(after.ordered.map((r) => r.id)).toEqual(expect.arrayContaining(tieIds));
+    const tieRow = tie.rows[0];
     expect(after.groups.flatMap((g) => g.rows).some((r) => r.line_name === 'กรองน้ำมันเครื่อง')).toBe(false);
     expect((await request(app).patch(`/api/job-parts/rows/${tieRow.id}`).set(as(otherShop.token)).send({ note: 'x' })).status).toBe(403);
   });
@@ -241,5 +258,22 @@ describe('the parts of a car', () => {
     // changing the code of an ordered part is refused
     const tie = byName(rows, 'คันชัก')[0];
     expect((await request(app).post(`/api/job-parts/rows/${tie.id}/unpick`).set(as(shop.token))).status).toBe(409);
+  });
+
+  test('left and right kept under two codes: each row offers its own side\'s code first', async () => {
+    const [cat] = await pool.query("INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, 'ลูกหมากกันโคลง', 3)", [shop.shopId]);
+    const leftCode = await addItem(cat.insertId, `SBL${unique}`, 'ลูกหมากกันโคลง ซ้าย HONDA CITY', { qty: 1 });
+    const rightCode = await addItem(cat.insertId, `SBR${unique}`, 'ลูกหมากกันโคลง ขวา HONDA CITY', { qty: 1 });
+    const job = await addJob(await addCar(), [['ลูกหมากกันโคลง L+R', 1, 1800]], '9');
+    const [leftRow, rightRow] = (await partsOf(job.jobId)).rows;
+    expect([leftRow, rightRow].map((r) => [r.line_name, r.qty])).toEqual([['ลูกหมากกันโคลง ซ้าย', 1], ['ลูกหมากกันโคลง ขวา', 1]]);
+    const firstOf = async (row) => (await request(app).get(`/api/job-parts/rows/${row.id}/candidates`).set(as(shop.token))).body.data[0].item_id;
+    expect(await firstOf(leftRow)).toBe(leftCode);
+    expect(await firstOf(rightRow)).toBe(rightCode);
+    for (const [row, item] of [[leftRow, leftCode], [rightRow, rightCode]]) {
+      expect((await request(app).post(`/api/job-parts/rows/${row.id}/pick`).set(as(shop.token)).send({ item_id: item })).status).toBe(200);
+    }
+    const rows = (await partsOf(job.jobId)).rows;
+    expect(rows.map((r) => [r.code, r.qty, r.state])).toEqual([[`SBL${unique}`, 1, 'in_stock'], [`SBR${unique}`, 1, 'in_stock']]);
   });
 });

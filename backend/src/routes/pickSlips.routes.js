@@ -66,21 +66,34 @@ async function loadLines(db, slipId, shopId) {
      ORDER BY i.location IS NULL, i.location, c.name, i.oem_code, l.position`,
     [shopId, slipId]
   );
-  return rows.map((r) => ({
-    id: r.id,
-    item_id: r.item_id,
-    position: r.position,
-    position_label: positionLabel(r.position),
-    qty: r.qty,
-    picked_qty: r.picked_qty,
-    left: r.qty - r.picked_qty,
-    code: r.code,
-    // codes a scan may read for this line: the position's own code and the item's
-    codes: [...new Set([r.code, r.oem_code].filter(Boolean))],
-    description: r.description,
-    category_name: r.category_name,
-    location: r.location,
-  }));
+  // the stockman reads one line per code and side: rows of the same part (the left and right rows of a bill's "L+R"
+  // picked with one code) are added up. Paying out goes by item and position, not by line, so this is display only.
+  const lines = [];
+  for (const r of rows) {
+    const same = lines.find((l) => l.item_id === r.item_id && l.position === r.position);
+    if (same) {
+      same.qty += r.qty;
+      same.picked_qty += r.picked_qty;
+      same.left = same.qty - same.picked_qty;
+      continue;
+    }
+    lines.push({
+      id: r.id,
+      item_id: r.item_id,
+      position: r.position,
+      position_label: positionLabel(r.position),
+      qty: r.qty,
+      picked_qty: r.picked_qty,
+      left: r.qty - r.picked_qty,
+      code: r.code,
+      // codes a scan may read for this line: the position's own code and the item's
+      codes: [...new Set([r.code, r.oem_code].filter(Boolean))],
+      description: r.description,
+      category_name: r.category_name,
+      location: r.location,
+    });
+  }
+  return lines;
 }
 
 function shapeSlip(s) {
@@ -232,19 +245,21 @@ router.post('/:id/pick', async (req, res) => {
       await conn.rollback();
       return res.status(409).json({ error: `ใบเบิกนี้${STATUS_LABEL[slip.status]}แล้ว` });
     }
-    const [[line]] = await conn.execute(
+    // the slip may list one part on several lines (a bill's left row and right row picked with one code)
+    const [openLines] = await conn.execute(
       `SELECT id, qty, picked_qty FROM pick_slip_lines
        WHERE slip_id = ? AND item_id = ? AND position <=> ? AND picked_qty < qty
-       ORDER BY id LIMIT 1 FOR UPDATE`,
+       ORDER BY id FOR UPDATE`,
       [id, itemId, position]
     );
-    if (!line) {
+    if (openLines.length === 0) {
       await conn.rollback();
       return res.status(400).json({ error: 'อะไหล่นี้ไม่อยู่ในใบเบิกนี้ (หรือจ่ายครบแล้ว) — ตรวจรหัสและข้างซ้าย/ขวาอีกครั้ง' });
     }
-    if (qty > line.qty - line.picked_qty) {
+    const wanted = openLines.reduce((s, l) => s + l.qty - l.picked_qty, 0);
+    if (qty > wanted) {
       await conn.rollback();
-      return res.status(400).json({ error: `ใบเบิกต้องการอีก ${line.qty - line.picked_qty} ชิ้น` });
+      return res.status(400).json({ error: `ใบเบิกต้องการอีก ${wanted} ชิ้น` });
     }
     const vehicleModel = [slip.brand, slip.model].filter(Boolean).join(' ').slice(0, 150) || null;
     const taken = await deductStock(conn, {
@@ -261,7 +276,13 @@ router.post('/:id/pick', async (req, res) => {
       return res.status(taken.status).json({ error: taken.error });
     }
     await conn.query('UPDATE stock_item_movements SET pick_slip_id = ? WHERE id IN (?)', [id, taken.movementIds]);
-    await conn.execute('UPDATE pick_slip_lines SET picked_qty = picked_qty + ? WHERE id = ?', [qty, line.id]);
+    let toMark = qty;
+    for (const l of openLines) {
+      if (toMark === 0) break;
+      const n = Math.min(toMark, l.qty - l.picked_qty);
+      await conn.execute('UPDATE pick_slip_lines SET picked_qty = picked_qty + ? WHERE id = ?', [n, l.id]);
+      toMark -= n;
+    }
     const [[left]] = await conn.execute('SELECT COALESCE(SUM(qty - picked_qty), 0) AS n FROM pick_slip_lines WHERE slip_id = ?', [id]);
     const done = Number(left.n) === 0;
     await conn.execute(
