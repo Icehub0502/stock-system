@@ -135,6 +135,25 @@ describe('cost of what is received', () => {
     expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [item]))[0][0].stock_qty).toBe(0);
   });
 
+  test('a supplier whose paper bill comes late: its bill is confirmed without prices, which are listed to fill in later', async () => {
+    const item = await newItem();
+    const s = await newSession('BBTECT');
+    expect((await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.token)).send({ cost_later: true })).status).toBe(403);
+    expect((await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.managerToken)).send({ cost_later: 'yes' })).status).toBe(400);
+    expect((await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.managerToken)).send({ cost_later: true })).status).toBe(200);
+    expect((await request(app).get('/api/suppliers').set(as(shopA.token))).body.data.find((x) => x.id === s.supplier_id).cost_later).toBe(true);
+    await addLine(s, item, 3, undefined);
+    expect((await commit(s)).status).toBe(200);
+    expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [item]))[0][0].stock_qty).toBe(3);
+    const missing = (await request(app).get('/api/stock-receive/costs/missing').set(as(shopA.token))).body;
+    expect(JSON.stringify(missing)).toContain(`SC${unique}`);
+    // switched off again: a price is needed as for any supplier
+    await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.managerToken)).send({ cost_later: false });
+    const s2 = await newSession('BBTECT');
+    await addLine(s2, await newItem(), 1, undefined);
+    expect((await commit(s2)).body.code).toBe('COST_MISSING');
+  });
+
   test('lines closed without a price (old bills) are listed, and filling them in later updates the average', async () => {
     const item = await newItem();
     const s = await newSession('YOSHI');

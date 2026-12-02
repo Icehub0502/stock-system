@@ -738,8 +738,14 @@ router.post('/sessions/:id/commit', async (req, res) => {
       await conn.rollback();
       return res.status(400).json({ error: 'ไม่มีรายการรอยืนยันในบิลนี้' });
     }
-    // every line carries its price from the paper bill before the stock goes up, so what each part cost is never lost
-    const [noCost] = await conn.execute(
+    // every line carries its price from the paper bill before the stock goes up, so what each part cost is never lost;
+    // except a supplier whose paper bill comes late (suppliers.cost_later): its prices are filled in later on the costs page
+    const [[late]] = await conn.execute(
+      `SELECT s.cost_later FROM receipt_sessions r JOIN suppliers s ON s.id = r.supplier_id AND s.shop_id = r.shop_id
+       WHERE r.id = ? AND r.shop_id = ?`,
+      [sessionId, req.shopId]
+    );
+    const [noCost] = late?.cost_later ? [[]] : await conn.execute(
       `SELECT l.id, COALESCE(p.oem_code, i.oem_code) AS code
        FROM stock_receive_lines l
        JOIN stock_items i ON i.id = l.item_id AND i.shop_id = ?

@@ -3,6 +3,8 @@
 //                              suggestions in the receive form (a supplier is not limited to those categories).
 //                              The table already existed (name, phone, line_id, contact_person, note, is_active,
 //                              shop_id; nothing used it): it is kept as it is and only guide_categories is added.
+//   suppliers.cost_later       its bills may be closed without prices; they are filled in when the paper bill arrives
+//                              (BBTECT: the bill comes through ดอนเมือง about two weeks later)
 //   receipt_sessions.supplier_*  which supplier a receive bill came from (one bill = one supplier)
 //   stock_receive_lines.unit_cost  price per piece on that bill line (can be filled in after the bill is closed)
 //   stock_receive_lines.movement_id / voided_at  the stock movement a closed line became, and when that receive was
@@ -77,6 +79,11 @@ async function migrateSuppliers(conn) {
        WHERE sh.id = 1 AND NOT EXISTS (SELECT 1 FROM suppliers x WHERE x.shop_id = 1 AND LOWER(x.name) = LOWER(?))`,
       [name, categories, name]
     );
+  }
+  if (!(await hasColumn(conn, 'suppliers', 'cost_later'))) {
+    await addColumn(conn, 'suppliers', 'cost_later', 'TINYINT(1) NOT NULL DEFAULT 0');
+    // the owner's supplier whose bill comes late, set once when the column is added (a manager changes it after)
+    await conn.query("UPDATE suppliers SET cost_later = 1 WHERE LOWER(REPLACE(name, ' ', '')) IN ('bbtect', 'bbtech')");
   }
 }
 

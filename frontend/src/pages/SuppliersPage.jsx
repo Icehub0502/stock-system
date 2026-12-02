@@ -25,6 +25,10 @@ function SupplierRow({ supplier, onChanged, onError }) {
         <input type="text" value={name} maxLength={150} onChange={(e) => setName(e.target.value)} aria-label="ชื่อร้าน" />
         <input type="text" value={guide} maxLength={255} placeholder="สินค้าที่ซื้อบ่อย เช่น แร็ค,ปีกนก" title="สินค้าที่ซื้อบ่อยจากร้านนี้" onChange={(e) => setGuide(e.target.value)} aria-label="หมวดที่มักซื้อ" />
         <span className="sc-muted">{supplier.bills} บิล{supplier.is_active ? '' : ' · เลิกใช้แล้ว (ไม่ขึ้นในรายการให้เลือก)'}</span>
+        <label className="sc-muted sc-check" title="บิลของร้านนี้มาช้า: บันทึกรับเข้าได้โดยยังไม่ใส่ต้นทุน แล้วใส่ทีหลังที่หน้าต้นทุน">
+          <input type="checkbox" checked={supplier.cost_later} onChange={(e) => save({ cost_later: e.target.checked })} />
+          ใส่ต้นทุนทีหลังได้ (บิลมาช้า)
+        </label>
       </div>
       <div className="sc-row-side">
         <button type="button" className="btn btn-primary" disabled={!dirty} onClick={() => save({ name, guide_categories: guide })}>บันทึก</button>

@@ -6871,6 +6871,9 @@ a.mg-row:hover { border-color: #111111; }
 .sc-row-off { opacity: 0.55; }
 .sc-row-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 260px; overflow-wrap: anywhere; }
 .sc-row-main input { width: 100%; box-sizing: border-box; }
+/* a checkbox option under a row's fields (e.g. ร้านอะไหล่: ใส่ต้นทุนทีหลังได้) */
+.sc-row-main .sc-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.sc-row-main .sc-check input { width: auto; height: auto; margin: 0; flex: none; }
 .sc-row-side { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .sc-row-side input { width: 110px; }
 .sc-muted { color: #6b7280; font-size: 0.85rem; }
