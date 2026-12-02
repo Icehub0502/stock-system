@@ -97,7 +97,19 @@ describe('delivering a car whose bill has parts', () => {
   const deliver = (jobId, body = {}) => request(app).patch(`/api/jobs/${jobId}/status`).set(as(shop.token)).send({ status: 'delivered', ...body });
   let unpaidJob;
 
+  const tracking = (on) => pool.query(
+    "INSERT INTO app_settings (shop_id, `key`, value) VALUES (?, 'parts_tracking', ?) ON DUPLICATE KEY UPDATE value = VALUES(value)",
+    [shop.shopId, on ? '1' : '0']
+  );
+
+  test('a branch that does not track the parts of each car delivers without the question', async () => {
+    await tracking(false);
+    const job = await addJob([['ชุดโปรช่วงล่าง', 7500], ['- ปีกนกล่าง L+R', 0], ['ค่าแรง', 500]]);
+    expect((await deliver(job)).status).toBe(200);
+  });
+
   test('nothing paid out for it: delivering asks why, and keeps the reason', async () => {
+    await tracking(true);
     unpaidJob = await addJob([['ชุดโปรช่วงล่าง', 7500], ['- ปีกนกล่าง L+R', 0], ['ค่าแรง', 500]]);
     const refused = await deliver(unpaidJob);
     expect(refused.status).toBe(409);

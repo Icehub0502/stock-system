@@ -590,8 +590,9 @@ router.patch('/:id/status', async (req, res) => {
       }
     }
 
-    // A car leaves with the parts of its bill: when none of them was paid out of the stock (or, where the branch tracks
-    // the parts of each car, some are still to pay out), delivering asks why, so parts do not leave the shop unrecorded
+    // A car leaves with the parts of its bill: at a branch that tracks the parts of each car (อะไหล่ของรถ switched on),
+    // when some are still to pay out (or none was paid out at all), delivering asks why, so parts do not leave the shop
+    // unrecorded. A branch with it switched off is not asked.
     let historyNote = null;
     if (status === 'delivered' && job.status !== 'delivered' && !job.claim_id) {
       const unpaid = await unpaidPartsOfJob(conn, req.shopId, {

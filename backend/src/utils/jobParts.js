@@ -822,6 +822,8 @@ function noSupplierNotice(buyerName) {
 // the parts still to pay out). Returns their names; empty when the car is fine. job: { id, customer_id, vehicle_id,
 // job_date (YYYY-MM-DD), quotation_id, claim_id }.
 async function unpaidPartsOfJob(db, shopId, job) {
+  // a branch that has not switched อะไหล่ของรถ on (or switched it off) delivers its cars without the question
+  if (!(await getPartsSettings(db, shopId)).enabled) return [];
   const { loadBillsForJobs } = require('./stockOutReport');
   const bills = (await loadBillsForJobs(shopId, [job])).get(job.id) || [];
   const items = bills.filter((b) => b.kind === 'quotation')
@@ -830,12 +832,10 @@ async function unpaidPartsOfJob(db, shopId, job) {
   const [categories] = await db.query('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
   const stockParts = parseBillLines(items, categories).filter((p) => p.category_id);
   if (stockParts.length === 0) return [];
-  if ((await getPartsSettings(db, shopId)).enabled) {
-    const rows = await loadPartStates(db, shopId, { jobIds: [job.id] });
-    if (rows.length > 0) {
-      return [...new Set(rows.filter((r) => ['pick_code', 'in_stock', 'arrived', 'to_order', 'ordered'].includes(r.state))
-        .map((r) => `${r.line_name}${r.position_label ? ` (${r.position_label})` : ''}`))];
-    }
+  const rows = await loadPartStates(db, shopId, { jobIds: [job.id] });
+  if (rows.length > 0) {
+    return [...new Set(rows.filter((r) => ['pick_code', 'in_stock', 'arrived', 'to_order', 'ordered'].includes(r.state))
+      .map((r) => `${r.line_name}${r.position_label ? ` (${r.position_label})` : ''}`))];
   }
   const [[paid]] = await db.query(
     `SELECT COUNT(*) AS n FROM stock_item_movements m JOIN stock_items i ON i.id = m.item_id
