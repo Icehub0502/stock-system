@@ -12,7 +12,7 @@ import '../styles/stockCount.css';
 const errorOf = (err, fallback) => err.response?.data?.error || fallback;
 
 export function PartState({ row }) {
-  const extra = row.state === 'to_order' && row.covered > 0 ? ` (มี ${row.covered} ขาด ${row.short})` : '';
+  const extra = row.state === 'to_order' && row.covered > 0 ? ` (มีในสต๊อก ${row.covered} สั่งเพิ่ม ${row.short})` : '';
   return <span className={`jp-state jp-state-${row.state}`}>{row.state_label}{extra}</span>;
 }
 

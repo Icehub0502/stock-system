@@ -163,7 +163,11 @@ describe('the parts of a car', () => {
       ['left', `WC${unique}-L`, 'in_stock'],
       ['right', `WC${unique}-R`, 'in_stock'],
     ]);
-    expect(byName(rows, 'คันชัก')[0]).toMatchObject({ qty: 2, state: 'to_order', short: 2, supplier_id: tieSupplier, supplier_source: 'category' });
+    expect(byName(rows, 'คันชัก')[0]).toMatchObject({
+      qty: 2, state: 'to_order', short: 2, supplier_id: tieSupplier, supplier_source: 'category', state_label: 'Pre-Order | ร้านลูกหมาก',
+    });
+    // no supplier known for the oil filter: the label says to find one
+    expect(byName(rows, 'กรองน้ำมันเครื่อง')[0].state_label).toBe('Pre-Order | หาร้านอะไหล่');
   });
 
   test('a part kept for one car is not paid out to another, unless a manager says so', async () => {

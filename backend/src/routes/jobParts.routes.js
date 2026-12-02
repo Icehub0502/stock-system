@@ -74,6 +74,15 @@ async function sync(shopId, jobIds = null) {
   }
 }
 
+// A part the stock cannot cover reads "Pre-Order | <supplier>" (the owner's wording), or "Pre-Order | หาร้านอะไหล่"
+// when nobody knows yet where to order it from
+const NO_SUPPLIER_LABEL = 'หาร้านอะไหล่';
+function stateLabel(r, supplier) {
+  if (r.state !== 'to_order' && r.state !== 'ordered') return r.state_label;
+  const label = `Pre-Order | ${supplier.supplier_name || NO_SUPPLIER_LABEL}`;
+  return r.state === 'ordered' ? `${label} · สั่งแล้ว รอของ` : label;
+}
+
 function shapeRow(r, supplier, { showCost }) {
   return {
     id: r.id,
@@ -88,7 +97,7 @@ function shapeRow(r, supplier, { showCost }) {
     position_label: r.position_label,
     qty: r.qty,
     state: r.state,
-    state_label: r.state_label,
+    state_label: stateLabel(r, supplier),
     used: r.used,
     covered: r.covered,
     short: r.short,

@@ -87,7 +87,7 @@ function SupplierGroup({ group, notice, suppliers, editable, onChanged, onToast,
   return (
     <div className="jp-group">
       <div className="jp-group-head">
-        <h3>{group.supplier_id ? `🏪 ${group.supplier_name}` : '❓ ยังไม่ได้กำหนดร้าน'} <span className="sc-muted">({group.rows.length} รายการ)</span></h3>
+        <h3>{group.supplier_id ? `🏪 Pre-Order | ${group.supplier_name}` : '❓ Pre-Order | หาร้านอะไหล่'} <span className="sc-muted">({group.rows.length} รายการ)</span></h3>
         {group.supplier_id && editable && (
           <div className="jp-actions">
             <button type="button" className="btn btn-primary" onClick={copy}>📋 คัดลอกข้อความสั่งของ</button>
