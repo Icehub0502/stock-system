@@ -9,6 +9,7 @@ import PageSkeleton from "./components/PageSkeleton";
 import { hasRole, isReadOnly } from "./utils/roles";
 import { BranchBanner } from "./components/BranchSwitcher";
 import { isQueueHost } from "./utils/isQueueHost";
+import { PARTS_FLOW } from "./utils/features";
 // LoginPage stays a static import — every visitor needs it before we know
 // their role, so lazy-loading it would only add a network round trip.
 import LoginPage from "./pages/LoginPage";
@@ -81,7 +82,8 @@ function Home() {
   // utils/isQueueHost.js) — พาไปหน้ารายการงานแทนเสมอไม่ว่า role ไหน
   if (isQueueHost()) return <Navigate to="/jobs" replace />;
   if (user.role === "owner") return <Navigate to="/owner" replace />;
-  if (user.role === "stockman") return <Navigate to="/pick-slips" replace />;
+  // ใบเบิก is paused while redesigned (utils/features.js): the stockman starts on the stock list
+  if (user.role === "stockman") return <Navigate to={PARTS_FLOW ? "/pick-slips" : "/stock-all"} replace />;
   return hasRole(user, "office") ? (
     <Navigate to="/dashboard" replace />
   ) : (
@@ -396,25 +398,38 @@ function AppRoutes() {
           <Route
             path="/pick-slips"
             element={
-              <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
-                <PickSlipPage />
-              </ProtectedRoute>
+              // ใบเบิก / รายการสั่งอะไหล่ are paused while redesigned (utils/features.js)
+              PARTS_FLOW ? (
+                <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
+                  <PickSlipPage />
+                </ProtectedRoute>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
           <Route
             path="/pick-slips/:id"
             element={
-              <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
-                <PickSlipPage />
-              </ProtectedRoute>
+              PARTS_FLOW ? (
+                <ProtectedRoute roles={["office", "technician"]} notFor={["sales"]}>
+                  <PickSlipPage />
+                </ProtectedRoute>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
           <Route
             path="/parts-orders"
             element={
-              <ProtectedRoute roles={["office"]} notFor={["sales"]}>
-                <PartOrdersPage />
-              </ProtectedRoute>
+              PARTS_FLOW ? (
+                <ProtectedRoute roles={["office"]} notFor={["sales"]}>
+                  <PartOrdersPage />
+                </ProtectedRoute>
+              ) : (
+                <Navigate to="/" replace />
+              )
             }
           />
           <Route

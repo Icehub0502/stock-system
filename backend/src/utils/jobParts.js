@@ -495,13 +495,20 @@ function fitmentToLearn(item, vehicle) {
   };
 }
 
+// อะไหล่ของรถ and its pick slips (ใบเบิก) are paused for every branch while they are redesigned (owner 2026-12-04:
+// "ใช้งานยากเกินไป"): every part of the flow asks getPartsSettings, so with it off the job page shows no parts box,
+// no codes are filled in, deductions and receive bills do not look at the cars' parts, no slip can be issued and a car
+// is delivered without the parts question. A branch's own switch and all the data are kept. Only PARTS_FLOW_PAUSED=0
+// in the environment (the tests) brings the flow back.
+const partsFlowPaused = () => process.env.PARTS_FLOW_PAUSED !== '0';
+
 async function getPartsSettings(db, shopId) {
   const [rows] = await db.query(
     "SELECT `key`, value FROM app_settings WHERE shop_id = ? AND `key` IN ('parts_tracking', 'parts_buyer_name')",
     [shopId]
   );
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  return { enabled: map.parts_tracking === '1', buyer_name: map.parts_buyer_name || '' };
+  return { enabled: !partsFlowPaused() && map.parts_tracking === '1', buyer_name: map.parts_buyer_name || '' };
 }
 
 function openJobSql(alias = 'j') {

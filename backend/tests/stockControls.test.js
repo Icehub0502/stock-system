@@ -121,6 +121,20 @@ describe('delivering a car whose bill has parts', () => {
     expect(h.note).toBe('ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก (ปีกนกล่าง ซ้าย, ปีกนกล่าง ขวา): ลูกค้านำอะไหล่มาเอง');
   });
 
+  test('while อะไหล่ของรถ is paused for everyone, even a tracking branch delivers without the question', async () => {
+    await tracking(true);
+    process.env.PARTS_FLOW_PAUSED = '1';
+    try {
+      const job = await addJob([['ชุดโปรช่วงล่าง', 7500], ['- ปีกนกล่าง L+R', 0]]);
+      const box = await request(app).get(`/api/job-parts/job/${job}`).set(as(shop.token));
+      expect(box.status).toBe(200);
+      expect(box.body.data.enabled).toBe(false); // the job page's parts box hides itself
+      expect((await deliver(job)).status).toBe(200);
+    } finally {
+      process.env.PARTS_FLOW_PAUSED = '0';
+    }
+  });
+
   test('a bill of labour only, or parts paid out to the car: delivered without a question', async () => {
     const labour = await addJob([['ตั้งศูนย์', 400], ['ค่าแรง', 300]]);
     expect((await deliver(labour)).status).toBe(200);
