@@ -770,7 +770,7 @@ async function loadPartStates(db, shopId, { jobIds = null } = {}) {
             jp.auto_picked, jp.checked_at, jp.covers_key, jp.with_arm,
             s.name AS supplier_name, uo.full_name AS ordered_by_name,
             j.queue_no, j.job_date, j.status AS job_status, v.license_plate, v.province, v.brand, v.model, v.year,
-            i.description AS item_description, i.has_sides, i.has_axles, i.has_levels,
+            i.description AS item_description, i.location AS shelf, i.has_sides, i.has_axles, i.has_levels,
             COALESCE(p.oem_code, i.oem_code) AS code, c.name AS category_name
      FROM job_parts jp
      JOIN jobs j ON j.id = jp.job_id AND j.shop_id = jp.shop_id

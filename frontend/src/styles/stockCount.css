@@ -179,3 +179,24 @@ a.parts-todo-tile:hover, a.parts-todo-tile:focus-visible { border-color: #2563eb
   .ps-print .ps-head, .ps-print .ps-signs { display: none; }
   .ps-print .ps-no-shelf { display: none; }
 }
+
+/* อะไหล่ของรถคันนี้: one box in three groups (รอหยิบ / ต้องสั่ง / ตัดแล้ว) */
+.jp-box-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.jp-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.jp-count { padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.jp-count-ready { background: #dbeafe; color: #1e40af; }
+.jp-count-order { background: #ffedd5; color: #9a3412; }
+.jp-count-done { background: #dcfce7; color: #166534; }
+.jp-sec { border-top: 1px solid #e2e8f0; padding: 10px 0 4px; }
+.jp-sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.jp-sec h3 { margin: 0; font-size: 16px; }
+.jp-sec h3 .sc-muted { font-weight: 400; font-size: 13px; }
+.jp-none { margin: 2px 0 6px; }
+.jp-sec > .jp-slip { margin-bottom: 6px; }
+.jp-copied { margin: 4px 0 8px; padding: 6px 10px; border-radius: 8px; background: #dcfce7; color: #166534; font-size: 13.5px; }
+.jp-nocode { border: 2px dashed #f59e0b; background: #fffbeb; }
+.jp-order-rows li > .jp-picker { flex-basis: 100%; }
+.jp-order-rows li.jp-row-muted { background: #f8fafc; color: #64748b; }
+.jp-done > summary { cursor: pointer; list-style: none; }
+.jp-done > summary::-webkit-details-marker { display: none; }
+.jp-done > summary h3 { display: inline; }

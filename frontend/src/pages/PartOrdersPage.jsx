@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import client from '../api/client';
 import Toast from '../components/Toast';
-import { lastBuyText } from '../components/JobPartsSection';
+import { SupplierSelect, whyText } from '../components/JobPartsSection';
 import { useAuth } from '../context/AuthContext';
 import { canChange } from '../utils/roles';
 import { copyTextToClipboard } from '../utils/lineQuoteText';
@@ -10,8 +10,8 @@ import '../styles/stockCount.css';
 
 // ต้องสั่ง: every part the open cars of the branch need and the stock cannot cover, one card per supplier the system
 // suggests (last bought from, else the supplier that sells the category), each with one button: copy the message for
-// the supplier's LINE chat, then mark it ordered. What nobody knows where to order is in its own card. Then what was
-// ordered and is waiting, and what has arrived for a car. A manager switches the feature on for the branch here.
+// the supplier's LINE chat. What nobody knows where to order is in its own card. A car's own page shows the same for
+// that car alone. A manager switches the feature on for the branch here.
 // No LINE message is sent by the system: staff paste the message themselves.
 // Data from /job-parts (backend/src/routes/jobParts.routes.js).
 
@@ -51,23 +51,6 @@ function Settings({ settings, onSaved }) {
       </div>
       <p className="sc-muted">ชื่อนี้จะขึ้นในข้อความเตือนเมื่อระบบไม่รู้ว่าต้องสั่งอะไหล่จากร้านไหน</p>
     </div>
-  );
-}
-
-// Why the system suggests this supplier for the row
-function whyText(r) {
-  if (r.supplier_source === 'chosen') return 'คุณเลือกร้านนี้เอง';
-  if (r.supplier_source === 'history') return lastBuyText(r.last_buy).replace('ซื้อล่าสุดจาก', 'ซื้อครั้งล่าสุดจากร้านนี้:');
-  if (r.supplier_source === 'category') return `ยังไม่เคยซื้อชิ้นนี้ แต่ร้านนี้ขายหมวด${r.category_name || 'นี้'}`;
-  return 'ไม่เคยซื้อ และยังไม่มีร้านไหนตั้งว่าขายหมวดนี้';
-}
-
-function SupplierSelect({ row, suppliers, label, onPick }) {
-  return (
-    <select value="" onChange={(e) => e.target.value && onPick(row, e.target.value)} aria-label={label} className="jp-supplier-select">
-      <option value="">{label}</option>
-      {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-    </select>
   );
 }
 

@@ -3,12 +3,16 @@ import { Link, useNavigate } from 'react-router-dom';
 import client from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { canChange, isStockman } from '../utils/roles';
+import { copyTextToClipboard } from '../utils/lineQuoteText';
 import '../styles/stockCount.css';
 
-// อะไหล่ของรถคันนี้ on the job page: the parts of the approved bill the shop keeps in stock, with the code the system
-// filled in for each (the office changes a wrong one with "เปลี่ยน"), and one button that prints the pick slip for the
-// stockman. Parts not on the shelf go to the ต้องสั่ง page. Hidden while the branch has not switched the feature on, and
-// for cars from before it did. Data from /job-parts (backend/src/routes/jobParts.routes.js).
+// อะไหล่ของรถคันนี้ on the job page: every parts task of the car in one box, in three groups (owner 2026-12-04):
+//   รอหยิบ   on the shelf and kept for the car — one button prints the pick slip, which the stockman also sees in the system
+//   ต้องสั่ง  one card per suggested supplier with the message to copy for its LINE chat; parts with no code yet sit here too,
+//            with the codes on the shelf that fit the car (picking one moves the part to รอหยิบ)
+//   ตัดแล้ว   folded away, with the parts the car turned out not to need
+// Hidden while the branch has not switched the feature on, and for cars from before it did.
+// Data from /job-parts (backend/src/routes/jobParts.routes.js).
 
 const errorOf = (err, fallback) => err.response?.data?.error || fallback;
 
@@ -154,20 +158,65 @@ function PartPicker({ row, onDone, onCancel }) {
     </div>
   );
 }
+// Why the system suggests this supplier for the row
+export function whyText(r) {
+  if (r.supplier_source === 'chosen') return 'คุณเลือกร้านนี้เอง';
+  if (r.supplier_source === 'history') return lastBuyText(r.last_buy).replace('ซื้อล่าสุดจาก', 'ซื้อครั้งล่าสุดจากร้านนี้:');
+  if (r.supplier_source === 'category') return `ยังไม่เคยซื้อชิ้นนี้ แต่ร้านนี้ขายหมวด${r.category_name || 'นี้'}`;
+  return 'ไม่เคยซื้อ และยังไม่มีร้านไหนตั้งว่าขายหมวดนี้';
+}
+
+export function SupplierSelect({ row, suppliers, label, onPick }) {
+  return (
+    <select value="" onChange={(e) => e.target.value && onPick(row, e.target.value)} aria-label={label} className="jp-supplier-select">
+      <option value="">{label}</option>
+      {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+    </select>
+  );
+}
+
+// The three groups of the box (owner 2026-12-04: only three states). A part with no code yet sits under ต้องสั่ง
+// until the office picks a code on the shelf; ไม่ต้องใช้ / มากับปีกนก / delivered without it fold away under ตัดแล้ว.
+const READY = ['in_stock', 'arrived'];
+const TO_ORDER = ['pick_code', 'to_order', 'ordered'];
+const DONE = ['used', 'not_used', 'not_needed'];
+
+function qtyText(r) {
+  return `× ${r.short && r.short < r.qty ? r.short : r.qty}${r.pair ? ' คู่' : ''}`;
+}
+
+function CodeText({ r }) {
+  if (!r.code) return null;
+  return (
+    <>
+      {' · '}<span className="sc-code">{r.code}</span>
+      {r.position_label && <span className="sc-muted"> {r.position_label}</span>}
+    </>
+  );
+}
 
 export default function JobPartsSection({ jobId }) {
   const { user } = useAuth();
   const editable = canChange(user, 'office') && user?.role !== 'sales' && !isStockman(user);
   const navigate = useNavigate();
   const [data, setData] = useState(null);
+  const [suppliers, setSuppliers] = useState([]);
   const [issuing, setIssuing] = useState(false);
   const [picking, setPicking] = useState(null);
+  const [changingSupplier, setChangingSupplier] = useState(null);
+  const [shownMessage, setShownMessage] = useState(null);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
   const load = useCallback(() => {
     client.get(`/job-parts/job/${jobId}`).then((res) => setData(res.data.data)).catch((err) => setError(errorOf(err, 'โหลดอะไหล่ของรถไม่สำเร็จ')));
   }, [jobId]);
   useEffect(() => { load(); }, [load]);
+  // the supplier list, only once the car has something to order
+  const needsSuppliers = editable && Boolean(data?.order_groups?.length);
+  useEffect(() => {
+    if (needsSuppliers && suppliers.length === 0) client.get('/suppliers').then((res) => setSuppliers(res.data.data || [])).catch(() => {});
+  }, [needsSuppliers, suppliers.length]);
 
   const run = async (request, fallback) => {
     try {
@@ -179,15 +228,29 @@ export default function JobPartsSection({ jobId }) {
     }
   };
   const patch = (row, body) => run(() => client.patch(`/job-parts/rows/${row.id}`, body), 'บันทึกไม่สำเร็จ');
-  // "เปลี่ยน": the code goes back, and the row offers the codes that fit the car
+  // "เปลี่ยนรหัส": the code goes back, and the row offers the codes that fit the car
   const unpick = (row) => run(() => client.post(`/job-parts/rows/${row.id}/unpick`), 'เปลี่ยนรหัสไม่สำเร็จ');
   // one tap on a code the stock lists for this car
   const pickChoice = (row, c) => {
     if (!c.pick) { setPicking(row.id); return; }
     run(() => client.post(`/job-parts/rows/${row.id}/pick`, { item_id: c.item_id, ...c.pick }), 'เลือกรหัสไม่สำเร็จ');
   };
+  const setSupplier = (row, supplierId) => {
+    setChangingSupplier(null);
+    patch(row, { supplier_id: Number(supplierId) });
+  };
+  const copyMessage = async (group) => {
+    const ok = await copyTextToClipboard(group.message);
+    if (ok === false) {
+      setShownMessage(group.supplier_id);
+      setNotice('คัดลอกไม่สำเร็จ — คัดลอกข้อความในกรอบเอง');
+    } else {
+      setShownMessage(null);
+      setNotice(`คัดลอกข้อความสั่ง ${group.supplier_name} แล้ว — วางในไลน์ร้านได้เลย`);
+    }
+  };
 
-  // the slip for the stockman: printed straight away, and on his phone too
+  // the pick slip: printed for the stockman, and on his list in the system too
   const printSlip = async () => {
     setIssuing(true);
     try {
@@ -201,100 +264,187 @@ export default function JobPartsSection({ jobId }) {
   };
 
   if (!data || !data.enabled) return null;
-  const toOrder = data.rows.filter((r) => r.state === 'to_order').length;
   const rows = data.rows.filter((r) => r.state !== 'cancelled');
+  const ready = rows.filter((r) => READY.includes(r.state));
+  const noCode = rows.filter((r) => r.state === 'pick_code');
+  const ordered = rows.filter((r) => r.state === 'ordered');
+  const toOrderCount = rows.filter((r) => TO_ORDER.includes(r.state)).length;
+  const done = rows.filter((r) => DONE.includes(r.state));
+  const usedCount = done.filter((r) => r.state === 'used').length;
+  const skipped = done.length - usedCount;
+
+  const picker = (r) => picking === r.id && (
+    <PartPicker row={r} onCancel={() => setPicking(null)} onDone={() => { setPicking(null); load(); }} />
+  );
+  const offBill = (r) => r.off_bill && !r.with_arm && <div className="jp-offbill">⚠️ รายการนี้ไม่อยู่ในบิลแล้ว</div>;
+  const notNeededBtn = (r) => (
+    <button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: true })}>ไม่ต้องใช้</button>
+  );
+  // the code of a row to order: a wrong one goes back, a row ordered without one can still get one from the shelf
+  const codeBtn = (r) => {
+    if (r.item_id && !['ordered', 'arrived'].includes(r.order_status)) return <button type="button" className="btn btn-secondary" onClick={() => unpick(r)}>เปลี่ยนรหัส</button>;
+    if (!r.item_id && r.order_without_code && !r.order_status) return <button type="button" className="btn btn-secondary" onClick={() => setPicking(r.id)}>เลือกรหัส</button>;
+    return null;
+  };
 
   return (
     <div className="dash-panel">
-      <div className="dash-panel-title" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        อะไหล่ของรถคันนี้
-        {toOrder > 0 && <Link to="/parts-orders" className="sc-link">ต้องสั่ง {toOrder} รายการ →</Link>}
+      <div className="jp-box-head">
+        <div className="dash-panel-title" style={{ margin: 0 }}>อะไหล่ของรถคันนี้</div>
+        {rows.length > 0 && (
+          <div className="jp-counts">
+            <span className="jp-count jp-count-ready">รอหยิบ {ready.length}</span>
+            <span className="jp-count jp-count-order">ต้องสั่ง {toOrderCount}</span>
+            <span className="jp-count jp-count-done">ตัดแล้ว {usedCount}{skipped > 0 && ` · ไม่ต้องใช้ ${skipped}`}</span>
+          </div>
+        )}
       </div>
       {error && <div className="error-message">{error}</div>}
-      {(data.ready_to_print > 0 || data.open_slips?.length > 0) && (
-        <div className="jp-actions" style={{ marginBottom: 8, alignItems: 'center' }}>
-          {editable && data.ready_to_print > 0 && (
-            <button type="button" className="btn btn-primary jp-print" disabled={issuing} onClick={printSlip}>
-              🖨️ พิมพ์ใบให้สต๊อก ({data.ready_to_print} ชิ้น)
-            </button>
-          )}
-          {data.open_slips?.map((sl) => (
-            <span key={sl.id} className="jp-slip">
-              ใบ {sl.slip_no} · รอสต๊อกหยิบ อีก {sl.left} ชิ้น{' '}
-              <Link to={`/pick-slips/${sl.id}`} className="sc-link">{editable ? 'สแกนแทนสต๊อก →' : 'เปิดใบ →'}</Link>
-            </span>
-          ))}
-        </div>
-      )}
       {rows.length === 0 ? (
         <div className="empty-message">ไม่มีอะไหล่ในสต๊อกที่ต้องตัดให้รถคันนี้ — ระบบดึงจากใบเสนอราคาที่อนุมัติแล้ว</div>
       ) : (
-        <div className="sc-table-wrap">
-          <table className="jp-table">
-            <thead>
-              <tr><th>รายการในบิล</th><th>รหัสอะไหล่</th><th>จำนวน</th><th>สถานะ</th>{editable && <th aria-label="จัดการ" />}</tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <React.Fragment key={r.id}>
-                  <tr className={r.with_arm ? 'jp-row-muted' : ''}>
-                    <td>
-                      {r.line_name}
-                      {r.off_bill && !r.with_arm && <div className="jp-offbill">⚠️ รายการนี้ไม่อยู่ในบิลแล้ว</div>}
-                    </td>
-                    <td>
-                      {r.code ? (
-                        <><span className="sc-code">{r.code}</span>{r.position_label && <span className="sc-muted"> · {r.position_label}</span>}<div className="sc-muted">{r.item_description}</div></>
-                      ) : r.with_arm ? <span className="sc-muted">มากับปีกนกในบิลนี้ ไม่ต้องตัด</span>
-                        : <span className="sc-muted">{r.state === 'pick_code' ? 'เลือกรหัส' : 'ไม่มีในสต๊อกสำหรับรถคันนี้'}</span>}
-                      {r.pair && <div className="jp-pair">1 ชิ้น = 1 คู่ ใช้ทั้งซ้ายและขวา</div>}
-                      {r.state === 'pick_code' && r.choices?.length > 0 && (
-                        <div className="jp-choices">
-                          {r.choices.map((c) => (
-                            editable
-                              ? <button key={c.item_id} type="button" className="jp-choice" title={c.description} onClick={() => pickChoice(r, c)}>{c.code} · มี {c.stock}{c.pair ? ' คู่' : ''}</button>
-                              : <span key={c.item_id} className="jp-choice">{c.code} · มี {c.stock}{c.pair ? ' คู่' : ''}</span>
-                          ))}
+        <>
+          {/* 1. รอหยิบ: on the shelf, kept for this car */}
+          <section className="jp-sec">
+            <div className="jp-sec-head">
+              <h3>📦 รอหยิบ <span className="sc-muted">— มีของในสต๊อก</span></h3>
+              {editable && data.ready_to_print > 0 && (
+                <button type="button" className="btn btn-primary jp-print" disabled={issuing} onClick={printSlip}>
+                  🖨️ พิมพ์ใบหยิบ ({data.ready_to_print} ชิ้น)
+                </button>
+              )}
+            </div>
+            {data.open_slips?.map((sl) => (
+              <div key={sl.id} className="jp-slip">
+                ใบหยิบ {sl.slip_no} · สต๊อกเห็นในระบบแล้ว · ยังไม่หยิบ {sl.left} ชิ้น{' '}
+                <Link to={`/pick-slips/${sl.id}`} className="sc-link">{editable ? 'สแกนแทนสต๊อก →' : 'เปิดใบ →'}</Link>
+              </div>
+            ))}
+            {ready.length === 0 ? <p className="sc-muted jp-none">ไม่มี</p> : (
+              <ul className="jp-order-rows">
+                {ready.map((r) => (
+                  <li key={r.id}>
+                    <div>
+                      <div>{r.line_name} {qtyText(r)}<CodeText r={r} />{r.state === 'arrived' && <span className="jp-tag-ok">ของมาแล้ว</span>}</div>
+                      <div className="sc-muted">
+                        {r.item_description}{r.shelf && <> · ชั้น <strong>{r.shelf}</strong></>}
+                        {r.used > 0 && <> · ตัดแล้ว {r.used}/{r.qty}</>}
+                      </div>
+                      {r.pair && <span className="jp-pair">1 ชิ้น = 1 คู่ ใช้ทั้งซ้ายและขวา</span>}
+                      {offBill(r)}
+                    </div>
+                    {editable && <div className="jp-actions">{codeBtn(r)}{notNeededBtn(r)}</div>}
+                    {picker(r)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* 2. ต้องสั่ง: one card per suggested supplier with its message, then the parts with no code yet */}
+          <section className="jp-sec">
+            <div className="jp-sec-head">
+              <h3>🚚 ต้องสั่ง <span className="sc-muted">— ระบบแนะนำร้านให้แล้ว</span></h3>
+              {toOrderCount > 0 && <Link to="/parts-orders" className="sc-link">ของที่ต้องสั่งทุกคัน →</Link>}
+            </div>
+            {notice && <div className="jp-copied" role="status">{notice}</div>}
+            {toOrderCount === 0 && <p className="sc-muted jp-none">ไม่มี</p>}
+            {data.order_groups.map((g) => {
+              const known = Boolean(g.supplier_id);
+              return (
+                <div key={g.supplier_id || 'none'} className={`jp-group ${known ? '' : 'jp-group-unknown'}`}>
+                  <div className="jp-group-head">
+                    <strong>{known ? `🏪 ${g.supplier_name}` : '❓ ยังไม่รู้ร้าน'}{!known && <span className="jp-tag-warn">ต้องเลือกเอง</span>}</strong>
+                    {known && editable && <button type="button" className="btn btn-primary" onClick={() => copyMessage(g)}>📋 คัดลอกข้อความสั่ง</button>}
+                  </div>
+                  {!known && <div className="jp-notice">⚠️ {data.no_supplier_notice} แล้วเลือกร้านให้แถวนั้น ครั้งหน้าระบบจะจำ</div>}
+                  {shownMessage === g.supplier_id && g.message && <div className="jp-message">{g.message}</div>}
+                  <ul className="jp-order-rows">
+                    {g.rows.map((r) => (
+                      <li key={r.id}>
+                        <div>
+                          <div>{r.line_name} {qtyText(r)}<CodeText r={r} />{r.covered > 0 && <span className="sc-muted"> (มีในสต๊อก {r.covered} สั่งเพิ่ม {r.short})</span>}</div>
+                          <div className="sc-muted">{whyText(r)}</div>
+                          {offBill(r)}
+                        </div>
+                        {editable && (
+                          <div className="jp-actions">
+                            {!known || changingSupplier === r.id
+                              ? <SupplierSelect row={r} suppliers={suppliers} label={known ? 'เลือกร้านใหม่' : 'เลือกร้าน'} onPick={setSupplier} />
+                              : <button type="button" className="btn btn-secondary" onClick={() => setChangingSupplier(r.id)}>เปลี่ยนร้าน</button>}
+                            {codeBtn(r)}
+                            {notNeededBtn(r)}
+                          </div>
+                        )}
+                        {picker(r)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+            {ordered.length > 0 && (
+              <ul className="jp-order-rows">
+                {ordered.map((r) => (
+                  <li key={r.id}><div>{r.line_name} {qtyText(r)}<CodeText r={r} /> <PartState row={r} /></div></li>
+                ))}
+              </ul>
+            )}
+            {noCode.length > 0 && (
+              <div className="jp-group jp-nocode">
+                <div className="jp-group-head"><strong>❔ ยังไม่รู้รหัส <span className="sc-muted">— ถ้ามีในสต๊อก กดรหัสนั้น ของจะย้ายไปรอหยิบ</span></strong></div>
+                <ul className="jp-order-rows">
+                  {noCode.map((r) => (
+                    <li key={r.id}>
+                      <div>
+                        <div>{r.line_name} × {r.qty}</div>
+                        {r.choices?.length > 0 && (
+                          <div className="jp-choices">
+                            {r.choices.map((c) => (
+                              editable
+                                ? <button key={c.item_id} type="button" className="jp-choice" title={c.description} onClick={() => pickChoice(r, c)}>{c.code} · มี {c.stock}{c.pair ? ' คู่' : ''}</button>
+                                : <span key={c.item_id} className="jp-choice">{c.code} · มี {c.stock}{c.pair ? ' คู่' : ''}</span>
+                            ))}
+                          </div>
+                        )}
+                        {offBill(r)}
+                      </div>
+                      {editable && (
+                        <div className="jp-actions">
+                          <button type="button" className="btn btn-secondary" onClick={() => setPicking(r.id)}>{r.choices?.length ? 'รหัสอื่น…' : 'เลือกรหัส'}</button>
+                          <button type="button" className="btn btn-secondary" onClick={() => patch(r, { order_without_code: true })}>ไม่มีในสต๊อก สั่งใหม่</button>
+                          {notNeededBtn(r)}
                         </div>
                       )}
-                    </td>
-                    <td data-label="จำนวน">{r.qty}</td>
-                    <td data-label="สถานะ"><PartState row={r} /></td>
-                    {editable && (
-                      <td>
-                        <div className="jp-actions">
-                          {r.state === 'pick_code' && (
-                            <button type="button" className="btn btn-secondary" onClick={() => setPicking(r.id)}>{r.choices?.length ? 'รหัสอื่น…' : 'เลือกรหัส'}</button>
-                          )}
-                          {!r.item_id && r.order_without_code && !r.order_status && (
-                            <button type="button" className="btn btn-secondary" onClick={() => setPicking(r.id)}>เปลี่ยน</button>
-                          )}
-                          {r.item_id && !['ordered', 'arrived'].includes(r.order_status) && r.state !== 'used' && (
-                            <button type="button" className="btn btn-secondary" onClick={() => unpick(r)}>เปลี่ยน</button>
-                          )}
-                          {/* a part the car does not need after all: not picked, not ordered, its stock freed */}
-                          {['pick_code', 'in_stock', 'to_order'].includes(r.state) && (
-                            <button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: true })}>ไม่ต้องใช้</button>
-                          )}
-                          {r.state === 'not_needed' && !r.with_arm && (
-                            <button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: false })}>ใช้</button>
-                          )}
-                        </div>
-                      </td>
+                      {picker(r)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+
+          {/* 3. ตัดแล้ว: folded away, with what the car turned out not to need */}
+          {done.length > 0 && (
+            <details className="jp-sec jp-done">
+              <summary><h3>✅ ตัดแล้ว {usedCount} รายการ{skipped > 0 && ` · ไม่ต้องใช้ ${skipped}`} <span className="sc-muted">— กดเพื่อดู</span></h3></summary>
+              <ul className="jp-order-rows">
+                {done.map((r) => (
+                  <li key={r.id} className={r.state === 'used' ? '' : 'jp-row-muted'}>
+                    <div>
+                      <div>{r.line_name} {r.state === 'used' && qtyText(r)}<CodeText r={r} /></div>
+                      <div className="sc-muted">{r.state_label}</div>
+                      {offBill(r)}
+                    </div>
+                    {editable && r.state === 'not_needed' && !r.with_arm && (
+                      <div className="jp-actions"><button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: false })}>ใช้</button></div>
                     )}
-                  </tr>
-                  {picking === r.id && (
-                    <tr>
-                      <td colSpan={editable ? 5 : 4}>
-                        <PartPicker row={r} onCancel={() => setPicking(null)} onDone={() => { setPicking(null); load(); }} />
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
       )}
     </div>
   );

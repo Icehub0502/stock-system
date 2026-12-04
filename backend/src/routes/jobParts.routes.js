@@ -92,6 +92,7 @@ function shapeRow(r, supplier, { showCost }) {
     category_name: r.category_name,
     item_id: r.item_id,
     item_description: r.item_description,
+    shelf: r.shelf || null,
     code: r.code,
     position: r.position,
     position_label: r.position_label,
@@ -132,6 +133,24 @@ async function shapeRows(shopId, rows, user) {
   const suppliers = await suggestSuppliers(pool, shopId, rows);
   const showCost = user.role !== 'sales';
   return rows.map((r, i) => shapeRow(r, suppliers[i], { showCost }));
+}
+
+// The shaped rows still to order, one group per suggested supplier (the parts nobody knows where to order last), each
+// with the message to paste in that supplier's LINE chat. Used by the order page (every open car) and a car's own box.
+async function orderGroups(shopId, shapedRows) {
+  const [[shop]] = await pool.execute('SELECT name FROM shops WHERE id = ?', [shopId]);
+  const groups = new Map();
+  for (const r of shapedRows.filter((x) => x.state === 'to_order')) {
+    const key = r.supplier_id || 0;
+    if (!groups.has(key)) groups.set(key, { supplier_id: r.supplier_id, supplier_name: r.supplier_name, rows: [] });
+    groups.get(key).rows.push(r);
+  }
+  return [...groups.values()]
+    .sort((a, b) => (a.supplier_id ? 0 : 1) - (b.supplier_id ? 0 : 1) || String(a.supplier_name).localeCompare(String(b.supplier_name), 'th'))
+    .map((g) => ({
+      ...g,
+      message: g.supplier_id ? buildOrderMessage({ shopName: shop?.name || 'ร้าน', supplierName: g.supplier_name, rows: g.rows }) : null,
+    }));
 }
 
 router.get('/settings', async (req, res) => {
@@ -196,6 +215,8 @@ router.get('/job/:jobId', async (req, res) => {
         no_supplier_notice: noSupplierNotice(settings.buyer_name),
         car_label: rows.length > 0 ? carLabel(carOf(rows[0])) : '',
         rows: shaped,
+        // this car's parts to order, one group per supplier with the message to copy
+        order_groups: await orderGroups(req.shopId, shaped),
         // pieces a new pick slip would list now, and the car's slips still being picked
         ready_to_print: (await slipReadyLines(pool, req.shopId, jobId, rows)).reduce((sum, l) => sum + l.qty, 0),
         open_slips: await openSlipsOf(req.shopId, jobId),
@@ -462,26 +483,12 @@ router.get('/orders', requireEnabled, async (req, res) => {
   try {
     await sync(req.shopId);
     const rows = await shapeRows(req.shopId, await loadPartStates(pool, req.shopId), req.user);
-    const [[shop]] = await pool.execute('SELECT name FROM shops WHERE id = ?', [req.shopId]);
-    const toOrder = rows.filter((r) => r.state === 'to_order');
-    const groups = new Map();
-    for (const r of toOrder) {
-      const key = r.supplier_id || 0;
-      if (!groups.has(key)) groups.set(key, { supplier_id: r.supplier_id, supplier_name: r.supplier_name, rows: [] });
-      groups.get(key).rows.push(r);
-    }
-    const notice = noSupplierNotice(req.partsSettings.buyer_name);
     res.json({
       success: true,
       data: {
         buyer_name: req.partsSettings.buyer_name,
-        no_supplier_notice: notice,
-        groups: [...groups.values()]
-          .sort((a, b) => (a.supplier_id ? 0 : 1) - (b.supplier_id ? 0 : 1) || String(a.supplier_name).localeCompare(String(b.supplier_name), 'th'))
-          .map((g) => ({
-            ...g,
-            message: g.supplier_id ? buildOrderMessage({ shopName: shop?.name || 'ร้าน', supplierName: g.supplier_name, rows: g.rows }) : null,
-          })),
+        no_supplier_notice: noSupplierNotice(req.partsSettings.buyer_name),
+        groups: await orderGroups(req.shopId, rows),
         pick_code: rows.filter((r) => r.state === 'pick_code'),
         ordered: rows.filter((r) => r.state === 'ordered'),
         arrived: rows.filter((r) => r.state === 'arrived'),
