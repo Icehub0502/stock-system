@@ -2,11 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import client from '../api/client';
 import Toast from '../components/Toast';
-import { PartState, lastBuyText } from '../components/JobPartsSection';
+import { lastBuyText } from '../components/JobPartsSection';
 import { useAuth } from '../context/AuthContext';
 import { canChange } from '../utils/roles';
 import { copyTextToClipboard } from '../utils/lineQuoteText';
-import { formatDbDateTime } from '../utils/format';
 import '../styles/stockCount.css';
 
 // ต้องสั่ง: every part the open cars of the branch need and the stock cannot cover, one card per supplier the system
@@ -72,13 +71,12 @@ function SupplierSelect({ row, suppliers, label, onPick }) {
   );
 }
 
-// One card per supplier: the parts to order there and one button — copy the message, then (once it is sent on LINE)
-// mark it ordered. The parts nobody knows where to order come last, each with a supplier to choose.
+// One card per supplier the system suggests: the parts to order there and one button that copies the message for the
+// supplier's LINE (owner 2026-12-04: the page only says where to order; nothing is marked ordered here). The parts
+// nobody knows where to order come last, each with a supplier to choose.
 function SupplierGroup({ group, notice, suppliers, editable, onChanged, onToast, onError }) {
-  const [copied, setCopied] = useState(false);
   const [showMessage, setShowMessage] = useState(false);
   const [changing, setChanging] = useState(null);
-  const [busy, setBusy] = useState(false);
   const known = Boolean(group.supplier_id);
   const suggested = group.rows.some((r) => r.supplier_source !== 'chosen');
 
@@ -89,19 +87,6 @@ function SupplierGroup({ group, notice, suppliers, editable, onChanged, onToast,
       onToast('คัดลอกไม่สำเร็จ — คัดลอกข้อความด้านล่างเอง');
     } else {
       onToast(`คัดลอกข้อความสั่ง ${group.supplier_name} แล้ว — วางในไลน์ร้านได้เลย`);
-    }
-    setCopied(true);
-  };
-  const markOrdered = async () => {
-    setBusy(true);
-    try {
-      await client.post('/job-parts/orders/mark', { row_ids: group.rows.map((r) => r.id), status: 'ordered', supplier_id: group.supplier_id });
-      onToast(`บันทึกว่าสั่ง ${group.supplier_name} แล้ว — ของมาเมื่อไหร่ รับเข้าสต๊อกตามปกติ`);
-      onChanged();
-    } catch (err) {
-      onError(errorOf(err, 'บันทึกไม่สำเร็จ'));
-    } finally {
-      setBusy(false);
     }
   };
   // the row moves to that supplier's card, and the system remembers the choice for the row
@@ -124,11 +109,7 @@ function SupplierGroup({ group, notice, suppliers, editable, onChanged, onToast,
           {!known && <span className="jp-tag-warn">ต้องเลือกเอง</span>}
           <span className="sc-muted"> ({group.rows.length} รายการ)</span>
         </h3>
-        {known && editable && (
-          copied
-            ? <button type="button" className="btn btn-primary" disabled={busy} onClick={markOrdered}>✔ สั่งแล้ว (กดเมื่อส่งไลน์แล้ว)</button>
-            : <button type="button" className="btn btn-primary" onClick={copy}>📋 คัดลอกข้อความสั่ง</button>
-        )}
+        {known && editable && <button type="button" className="btn btn-primary" onClick={copy}>📋 คัดลอกข้อความสั่ง</button>}
       </div>
       {!known && <div className="jp-notice">⚠️ {notice} แล้วเลือกร้านให้แถวนั้น ครั้งหน้าระบบจะจำ</div>}
       {showMessage && group.message && <div className="jp-message">{group.message}</div>}
@@ -176,16 +157,6 @@ export default function PartOrdersPage() {
     if (editable) client.get('/suppliers').then((res) => setSuppliers(res.data.data || [])).catch(() => {});
   }, [editable]);
 
-  const mark = async (rows, status, okText) => {
-    try {
-      await client.post('/job-parts/orders/mark', { row_ids: rows.map((r) => r.id), status });
-      setToast(okText);
-      load();
-    } catch (err) {
-      setError(errorOf(err, 'บันทึกไม่สำเร็จ'));
-    }
-  };
-
   if (!settings) return <div className="quotation-page">{error ? <div className="error-message">{error}</div> : <div className="loading">กำลังโหลด...</div>}</div>;
 
   return (
@@ -193,7 +164,7 @@ export default function PartOrdersPage() {
       <div className="quotation-header">
         <div>
           <h1>ต้องสั่ง</h1>
-          <p className="subtitle">ระบบเลือกร้านให้แล้ว กดปุ่มเดียวต่อร้าน: คัดลอกข้อความ → วางในไลน์ร้าน → กด "สั่งแล้ว"</p>
+          <p className="subtitle">ระบบแนะนำร้านให้แล้ว กดคัดลอกข้อความของร้าน แล้ววางในไลน์ร้านได้เลย</p>
         </div>
       </div>
       {error && <div className="error-message">{error}</div>}
@@ -220,55 +191,6 @@ export default function PartOrdersPage() {
               </ul>
             </div>
           )}
-
-          <div className="dash-panel">
-            <div className="dash-panel-title">สั่งแล้ว รอของ ({data.ordered.length})</div>
-            {data.ordered.length === 0 ? <div className="empty-message">ไม่มีรายการ</div> : (
-              <div className="sc-table-wrap">
-                <table className="jp-table">
-                  <thead><tr><th>รถ</th><th>อะไหล่</th><th>รหัส</th><th>จำนวน</th><th>ร้าน</th><th>สั่งเมื่อ</th>{editable && <th aria-label="จัดการ" />}</tr></thead>
-                  <tbody>
-                    {data.ordered.map((r) => (
-                      <tr key={r.id}>
-                        <td><Link to={`/jobs/${r.job_id}`}>{carText(r.car)}</Link></td>
-                        <td>{r.item_description || r.line_name}{r.position_label ? ` (${r.position_label})` : ''}</td>
-                        <td className="sc-code" data-label="รหัส">{r.code || '-'}</td>
-                        <td data-label="จำนวน">{r.short || r.qty}</td>
-                        <td data-label="ร้าน">{r.supplier_name}</td>
-                        <td className="sc-muted">{formatDbDateTime(r.ordered_at)}{r.ordered_by_name ? ` · ${r.ordered_by_name}` : ''}</td>
-                        {editable && (
-                          <td>
-                            <div className="jp-actions">
-                              {!r.item_id && <button type="button" className="btn btn-primary" onClick={() => mark([r], 'arrived', 'บันทึกว่าของมาแล้ว')}>ของมาแล้ว</button>}
-                              <button type="button" className="btn btn-secondary" onClick={() => mark([r], 'to_order', 'ยกเลิกการสั่งแล้ว')}>ยกเลิกการสั่ง</button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <p className="sc-muted">อะไหล่ที่มีรหัสในสต๊อก เมื่อรับของเข้าตามบิลของร้าน ระบบจะย้ายมาเป็น "ของมาแล้ว" และกันไว้ให้รถคันนั้นเอง</p>
-          </div>
-
-          <div className="dash-panel">
-            <div className="dash-panel-title">ของมาแล้ว รอพิมพ์ใบให้สต๊อก ({data.arrived.length}) — กดเพื่อไปพิมพ์ที่หน้างานของรถ</div>
-            {data.arrived.length === 0 ? <div className="empty-message">ไม่มีรายการ</div> : (
-              <ul className="sc-rounds">
-                {data.arrived.map((r) => (
-                  <li key={r.id}>
-                    <Link className="sc-round" to={`/jobs/${r.job_id}`}>
-                      <span>{r.item_description || r.line_name}{r.position_label ? ` (${r.position_label})` : ''} × {r.qty}</span>
-                      <PartState row={r} />
-                      <span className="sc-muted">{carText(r.car)}{r.code ? ` · ${r.code}` : ''}</span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
         </>
       )}
       {/* the manager's settings sit below the day's work */}
