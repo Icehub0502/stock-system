@@ -4,6 +4,8 @@ import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { hasRole } from "../utils/roles";
 import PaymentBreakdown from "../components/PaymentBreakdown";
+import PartsTodoTiles from "../components/PartsTodoTiles";
+import { PARTS_FLOW } from "../utils/features";
 import { methodsFromObject, mergeByMethod } from "../utils/paymentMethods";
 
 function todayStr() {
@@ -160,6 +162,9 @@ export default function DashboardPage() {
               ))}
             </div>
           </div>
+
+          {/* ── Parts: what to order, slips waiting for the stockman, cars ready to print (hidden where off) ── */}
+          {PARTS_FLOW && <PartsTodoTiles />}
 
           {/* ── Stat cards ── */}
           <div className="dash-stat-grid">

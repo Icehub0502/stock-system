@@ -34,10 +34,14 @@ describe('rolePolicy', () => {
     expect(roleRefusal('sales', 'GET', '/api/suppliers')).toMatch(/สต๊อก/);
   });
   test('other roles are untouched', () => {
-    for (const role of ['technician', 'office', 'manager', 'owner', 'dev']) {
+    for (const role of ['office', 'manager', 'owner', 'dev']) {
       expect(roleRefusal(role, 'POST', '/api/stock-items')).toBeNull();
       expect(roleRefusal(role, 'DELETE', '/api/receipts/1')).toBeNull();
     }
+  });
+  test('technician accounts are closed: a token signed before does nothing', () => {
+    expect(roleRefusal('technician', 'GET', '/api/stock-items')).toMatch(/บัญชีช่าง/);
+    expect(roleRefusal('technician', 'POST', '/api/stock-deductions')).toMatch(/บัญชีช่าง/);
   });
   test('where they sit on the ladder', () => {
     expect(roleRank('sales')).toBe(roleRank('office'));

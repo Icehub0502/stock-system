@@ -21,6 +21,14 @@ async function getManagerToken() {
   return signShop1Token('manager');
 }
 
+// the stockman: the lowest role that pays parts out and counts the stock (technicians were closed 2026-12-04)
+async function getStockmanToken() {
+  await pool.execute(
+    "INSERT IGNORE INTO users (username, password_hash, full_name, role) VALUES ('stockmantest', 'x', 'Test Stockman', 'stockman')"
+  );
+  return signShop1Token('stockman', 'stockmantest');
+}
+
 async function getTechnicianToken() {
   const [[user]] = await pool.query("SELECT id, username, role FROM users WHERE role = 'technician' AND shop_id = 1 LIMIT 1");
   return jwt.sign({ id: user.id, username: user.username, role: user.role, shop_id: 1 }, process.env.JWT_SECRET, { expiresIn: '1h' });
@@ -150,4 +158,5 @@ async function dropShop(shopId) {
   }
 }
 
-module.exports = { getOfficeToken, getManagerToken, getTechnicianToken, getOwnerToken, getDevToken, createCustomerWithVehicle, cleanupCustomer, createShop, dropShop };
+module.exports = { getOfficeToken, getManagerToken, getTechnicianToken,
+  getStockmanToken, getOwnerToken, getDevToken, createCustomerWithVehicle, cleanupCustomer, createShop, dropShop };

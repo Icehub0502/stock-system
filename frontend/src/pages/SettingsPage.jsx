@@ -191,7 +191,6 @@ function UsersSection() {
               <div className="form-group">
                 <label>สิทธิ์</label>
                 <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-                  <option value="technician">ช่าง</option>
                   <option value="office">ออฟฟิศ</option>
                   <option value="sales">ฝ่ายขาย</option>
                   <option value="accountant">บัญชี</option>

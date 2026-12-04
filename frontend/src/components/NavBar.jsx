@@ -24,10 +24,10 @@ const NAV_CATEGORIES = [
       { to: "/stock-all", label: "สต๊อกรวม" },
       { to: "/stock-deduction", label: "ตัดสต๊อก", movesStock: true },
       { to: "/stock-count", label: "นับสต๊อก", movesStock: true },
-      // paused while redesigned (utils/features.js)
+      // the parts flow's switch: utils/features.js
       ...(PARTS_FLOW ? [
-        { to: "/parts-orders", label: "รายการสั่งอะไหล่", movesStock: true, notFor: ["stockman"] },
-        { to: "/pick-slips", label: "ใบเบิกอะไหล่", movesStock: true },
+        { to: "/parts-orders", label: "ต้องสั่ง", movesStock: true, notFor: ["stockman"] },
+        { to: "/pick-slips", label: "ใบที่รอหยิบ", movesStock: true },
       ] : []),
       { to: "/receipts", label: "บิลรับของเข้า", notFor: ["sales"] },
       { to: "/product-costs", label: "ต้นทุนสินค้า", min: "manager" },

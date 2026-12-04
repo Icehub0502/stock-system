@@ -1,7 +1,7 @@
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const pool = require('../src/db/pool');
-const { getManagerToken, getTechnicianToken } = require('./helpers');
+const { getManagerToken, getStockmanToken, getTechnicianToken } = require('./helpers');
 
 const app = createApp();
 
@@ -15,10 +15,14 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
 
   const asOffice = (req) => req.set('Authorization', `Bearer ${officeToken}`);
   const asTech = (req) => req.set('Authorization', `Bearer ${techToken}`);
+  // a technician account (closed 2026-12-04): refused everything
+  let closedToken;
+  const asClosed = (req) => req.set('Authorization', `Bearer ${closedToken}`);
 
   beforeAll(async () => {
     officeToken = await getManagerToken();
-    techToken = await getTechnicianToken();
+    techToken = await getStockmanToken();
+    closedToken = await getTechnicianToken();
     const cat = await asOffice(request(app).post('/api/stock-items/categories')).send({ name: `RCV-CAT-${suffix}` });
     categoryId = cat.body.id;
   });
@@ -197,13 +201,13 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
     expect((await addLine(asOffice, body({ item_id: 99999999 }))).status).toBe(404);
     expect((await addLine(asOffice, { item_id: plain, qty: 1, receipt_session_id: 99999999 })).status).toBe(404);
 
-    // ช่างเพิ่ม/ยืนยัน/แก้/ลบในบิลของ office ไม่ได้
-    expect((await addLine(asTech, body({ item_id: plain }))).status).toBe(403);
+    // บัญชีช่างที่ปิดแล้วเพิ่ม/ยืนยัน/แก้/ลบ/ดูบิลไม่ได้เลย
+    expect((await addLine(asClosed, body({ item_id: plain }))).status).toBe(403);
     const mine = await addLine(asOffice, body({ item_id: plain }));
-    expect((await asTech(request(app).patch(`/api/stock-receive/lines/${mine.body.line.id}`)).send({ qty: 5 })).status).toBe(403);
-    expect((await asTech(request(app).delete(`/api/stock-receive/lines/${mine.body.line.id}`))).status).toBe(403);
-    expect((await commit(asTech, sessionId)).status).toBe(403);
-    expect((await asTech(request(app).get(`/api/stock-receive/sessions/${sessionId}/lines`))).status).toBe(403);
+    expect((await asClosed(request(app).patch(`/api/stock-receive/lines/${mine.body.line.id}`)).send({ qty: 5 })).status).toBe(403);
+    expect((await asClosed(request(app).delete(`/api/stock-receive/lines/${mine.body.line.id}`))).status).toBe(403);
+    expect((await commit(asClosed, sessionId)).status).toBe(403);
+    expect((await asClosed(request(app).get(`/api/stock-receive/sessions/${sessionId}/lines`))).status).toBe(403);
   });
 
   test('ยกเลิกรายการที่บวกแล้ว: หักคืน ไม่ติดลบ เฉพาะ office และไม่เห็นในบิลอีก', async () => {
@@ -255,7 +259,7 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
     expect(res.body.labels.map((l) => l.code)).toEqual([`QFL-${suffix}`, `QRL-${suffix}`, `QRR-${suffix}`]);
     expect(res.body.labels[0].qrcode.startsWith('data:image/png;base64,')).toBe(true);
     expect(res.body.labels[0].name).toContain('(หน้าซ้าย)');
-    expect((await asTech(request(app).get('/api/stock-receive/qrcodes')).query({ ids: String(itemId) })).status).toBe(403);
+    expect((await asClosed(request(app).get('/api/stock-receive/qrcodes')).query({ ids: String(itemId) })).status).toBe(403);
     expect((await asOffice(request(app).get('/api/stock-receive/qrcodes')).query({ ids: '' })).status).toBe(400);
   });
 
@@ -318,7 +322,7 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
     expect((await newItem(asOffice, { oem_code: `NV-${suffix}`, qty: 1 })).status).toBe(400); // no bill
     expect((await newItem(asOffice, { oem_code: `NV-${suffix}`, qty: 1, unit_cost: -5, receipt_session_id: sessionId })).status).toBe(400);
     expect((await newItem(asOffice, { oem_code: `NV-${suffix}`, qty: 1, category_id: 99999999, receipt_session_id: sessionId })).status).toBe(404);
-    expect((await newItem(asTech, { oem_code: `NV-${suffix}`, qty: 1, receipt_session_id: sessionId })).status).toBe(403);
+    expect((await newItem(asClosed, { oem_code: `NV-${suffix}`, qty: 1, receipt_session_id: sessionId })).status).toBe(403);
     expect(await lookup(`NV-${suffix}`)).toHaveLength(0);
   });
 

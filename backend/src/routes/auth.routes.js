@@ -77,6 +77,10 @@ router.post('/login', loginIpLimiter, loginAccountLimiter, async (req, res) => {
     if (!user || !passwordMatches) {
       return res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
     }
+    // technicians no longer use the system (owner 2026-12-04): the stockman and the office pay the parts out
+    if (user.role === 'technician') {
+      return res.status(403).json({ error: 'บัญชีช่างปิดใช้งานแล้ว — ติดต่อผู้จัดการ' });
+    }
     const payload = {
       id: user.id,
       username: user.username,

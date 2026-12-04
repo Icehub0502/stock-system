@@ -1,7 +1,7 @@
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const pool = require('../src/db/pool');
-const { getManagerToken, getTechnicianToken } = require('./helpers');
+const { getManagerToken, getStockmanToken, getTechnicianToken } = require('./helpers');
 const { syncLegacy, MIGRATION_NOTE } = require('../scripts/sync-legacy-deductions');
 
 const app = createApp();
@@ -21,10 +21,14 @@ describe('/api/stock-deductions — ตัดสต๊อกของสต๊�
 
   const asOffice = (req) => req.set('Authorization', `Bearer ${officeToken}`);
   const asTech = (req) => req.set('Authorization', `Bearer ${techToken}`);
+  // a technician account (closed 2026-12-04): refused everything
+  let closedToken;
+  const asClosed = (req) => req.set('Authorization', `Bearer ${closedToken}`);
 
   beforeAll(async () => {
     officeToken = await getManagerToken();
-    techToken = await getTechnicianToken();
+    techToken = await getStockmanToken();
+    closedToken = await getTechnicianToken();
     const cat = await asOffice(request(app).post('/api/stock-items/categories')).send({ name: `DED-CAT-${suffix}` });
     categoryId = cat.body.id;
   });
@@ -118,8 +122,8 @@ describe('/api/stock-deductions — ตัดสต๊อกของสต๊�
     const hist = await asOffice(request(app).get('/api/transactions/deduction-history')).query({ from: day, to: day });
     const row = hist.body.data.find((r) => r.source === 'stock_item' && r.id === movementId);
     expect(row).toMatchObject({ tx_date: day, vehicle_model: 'HONDA CITY', qty: 2, part_code: `DH-${suffix}`, category_name: `DED-CAT-${suffix}` });
-    // ช่างดูประวัติไม่ได้ / ยกเลิกไม่ได้ แต่ตัดได้
-    expect((await asTech(request(app).get('/api/transactions/deduction-history'))).status).toBe(403);
+    // บัญชีช่างที่ปิดแล้วดูไม่ได้; สต๊อกแมนยกเลิกของคนอื่นไม่ได้ แต่ตัดได้
+    expect((await asClosed(request(app).get('/api/transactions/deduction-history'))).status).toBe(403);
     expect((await asTech(request(app).delete(`/api/stock-deductions/movements/${movementId}`))).status).toBe(403);
     expect((await deduct(asTech, { item_id: id, lines: [{ qty: 1 }] })).status).toBe(201);
 

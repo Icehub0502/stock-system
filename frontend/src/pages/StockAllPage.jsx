@@ -734,7 +734,7 @@ export default function StockAllPage() {
                 </div>
               )}
 
-              <label>ที่เก็บ (เช่น ชั้น A-3) — ใบเบิกจะเรียงตามที่เก็บ</label>
+              <label>ที่เก็บ (เช่น ชั้น A-3) — ใบหยิบจะเรียงตามที่เก็บ</label>
               <input placeholder="เช่น A-3" value={form.location} maxLength={30}
                 onChange={(e) => setForm({ ...form, location: e.target.value })} />
 

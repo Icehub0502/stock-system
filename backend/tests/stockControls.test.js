@@ -3,7 +3,6 @@
 // unless someone says why, and the daily report lists what looked wrong that day.
 // (Supplier and price on every receive bill: tests/supplierCost.test.js.)
 const request = require('supertest');
-const jwt = require('jsonwebtoken');
 const pool = require('../src/db/pool');
 const { createApp } = require('../src/app');
 const { createShop, dropShop } = require('./helpers');
@@ -18,7 +17,6 @@ const localDay = (offset = 0) => {
 };
 
 let shop;
-let techToken;
 let categoryId;
 let itemId;
 let n = 0;
@@ -43,7 +41,6 @@ async function addJob(items, status = 'ready') {
 
 beforeAll(async () => {
   shop = await createShop();
-  techToken = jwt.sign({ id: shop.userId, username: 'office', role: 'technician', shop_id: shop.shopId }, process.env.JWT_SECRET, { expiresIn: '1h' });
   const [c] = await pool.query("INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, 'ปีกนก', 1)", [shop.shopId]);
   categoryId = c.insertId;
   const res = await request(app).post('/api/stock-items').set(as(shop.managerToken))
@@ -85,10 +82,10 @@ describe('a deduction dated back', () => {
     .send({ item_id: itemId, lines: [{ qty: 1 }], vehicle_plate: 'กข 1234', deduction_date: date });
 
   test('staff may date it up to 3 days back; older is a manager\'s', async () => {
-    const old = await deduct(techToken, localDay(-5));
+    const old = await deduct(shop.token, localDay(-5));
     expect(old.status).toBe(403);
     expect(old.body.error).toContain('3 วัน');
-    expect((await deduct(techToken, localDay(-2))).status).toBe(201);
+    expect((await deduct(shop.token, localDay(-2))).status).toBe(201);
     expect((await deduct(shop.managerToken, localDay(-10))).status).toBe(201);
   });
 });
@@ -139,7 +136,7 @@ describe('delivering a car whose bill has parts', () => {
     const labour = await addJob([['ตั้งศูนย์', 400], ['ค่าแรง', 300]]);
     expect((await deliver(labour)).status).toBe(200);
     const paid = await addJob([['ปีกนกล่าง L', 2500]]);
-    expect((await request(app).post('/api/stock-deductions').set(as(techToken)).send({ item_id: itemId, lines: [{ qty: 1 }], job_id: paid })).status).toBe(201);
+    expect((await request(app).post("/api/stock-deductions").set(as(shop.token)).send({ item_id: itemId, lines: [{ qty: 1 }], job_id: paid })).status).toBe(201);
     expect((await deliver(paid)).status).toBe(200);
   });
 

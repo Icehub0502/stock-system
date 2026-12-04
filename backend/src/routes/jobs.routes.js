@@ -591,8 +591,8 @@ router.patch('/:id/status', async (req, res) => {
     }
 
     // A car leaves with the parts of its bill: at a branch that tracks the parts of each car (อะไหล่ของรถ switched on),
-    // when some are still to pay out (or none was paid out at all), delivering asks why, so parts do not leave the shop
-    // unrecorded. A branch with it switched off is not asked.
+    // when some are still to pay out, delivering warns first (parts_ack: true once staff saw it, a reason if they give
+    // one) and the delivery keeps the list, so it shows on the daily report. A branch with it switched off is not asked.
     let historyNote = null;
     if (status === 'delivered' && job.status !== 'delivered' && !job.claim_id) {
       const unpaid = await unpaidPartsOfJob(conn, req.shopId, {
@@ -604,15 +604,15 @@ router.patch('/:id/status', async (req, res) => {
         claim_id: job.claim_id,
       });
       const reason = String(req.body?.parts_reason ?? '').trim().slice(0, 200);
-      if (unpaid.length > 0 && reason.length < 3) {
+      if (unpaid.length > 0 && req.body?.parts_ack !== true && reason.length < 3) {
         await conn.rollback();
         return res.status(409).json({
           code: 'PARTS_NOT_PAID_OUT',
           parts: unpaid,
-          error: `อะไหล่ในบิลยังไม่ได้ตัดสต๊อก: ${unpaid.join(', ')} — ตัดสต๊อกให้รถคันนี้ก่อน หรือระบุเหตุผลที่ส่งรถได้`,
+          error: `อะไหล่ในบิลยังไม่ได้ตัดสต๊อก: ${unpaid.join(', ')}`,
         });
       }
-      if (unpaid.length > 0) historyNote = `ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก (${unpaid.join(', ')}): ${reason}`.slice(0, 255);
+      if (unpaid.length > 0) historyNote = `ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก (${unpaid.join(', ')})${reason ? `: ${reason}` : ''}`.slice(0, 255);
     }
 
     // เข้าสถานะ "รอตั้งศูนย์" แล้วจองช่องตั้งศูนย์ให้อัตโนมัติถ้าว่าง — ถ้าไม่ว่างก็

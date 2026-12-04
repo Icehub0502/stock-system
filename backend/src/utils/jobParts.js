@@ -2,8 +2,10 @@
 //
 // Bill lines are free text ("- ปีกนกล่าง L+R / ลูกหมากปีกนกล่าง L+R"), so parseBillLines turns each bill into the
 // parts it names: labour, discounts and package headers are left out, "A / B" and "A+B" are two parts, "L+R" is a
-// left row and a right row ("ปีกนกล่าง ซ้าย" 1 + "ปีกนกล่าง ขวา" 1), "4 ต้น" is four. A part is matched to a stock category by name; staff then pick the stock item
-// (the code), and a part with no category (oil, filters, brake pads...) is ordered as text.
+// left row and a right row ("ปีกนกล่าง ซ้าย" 1 + "ปีกนกล่าง ขวา" 1), "4 ต้น" is four. A part is matched to a stock
+// category by name and the system fills in the code that fits the car; the office changes only a wrong one. A part
+// the shop does not keep (no category holding items: oil, filters...) and a wing arm's bushing are left out.
+// The office prints a pick slip for the stockman, who pays the parts out by scanning them (routes/pickSlips.routes.js).
 //
 // Rows (job_parts) store only what people decided: the item and positions picked, the supplier, and the ordering steps.
 // Everything else is worked out when read (loadPartStates):
@@ -26,6 +28,9 @@ const PAIR_ITEM_RE = /(^|[^a-z])LH?\s*[+&/]\s*RH?(?![a-z])|ซ้าย\s*[+&/-]
 // a wing arm on a bill ("ปีกนกล่าง L+R" is the whole arm), and the lines naming what comes with it
 const ARM_RE = /^ปีกนก/;
 const ARM_PART_RE = /^(ลูกหมาก|(ยาง)?บู[๊็่]?[ชซสท])ปีกนก/;
+// A wing arm's bushing is never paid out of the stock (owner 2026-12-04): with the arm on the bill it comes with the
+// arm, and on its own it is pressed into the old arm (อัดบูช)
+const ARM_BUSHING_RE = /^(ยาง)?บู[๊็่]?[ชซสท]ปีกนก/;
 
 const STATE_LABEL = {
   pick_code: 'ยังไม่เลือกรหัส',
@@ -46,7 +51,9 @@ function normPart(text) {
   return String(text || '').toLowerCase()
     .replace(/โช[๊็้่]?[คก]/g, 'โช้ค')
     .replace(/แร[๊็]?ค/g, 'แร็ค')
-    .replace(/[\s\-_./()[\]'’,:]+/g, '');
+    .replace(/[\s\-_./()[\]'’,:]+/g, '')
+    // the bills say "ยางรัดกันโคลง", the stock "ยางกันโคลง": one part
+    .replace(/ยางรัดกันโคลง/g, 'ยางกันโคลง');
 }
 
 function cleanLine(text) {
@@ -76,15 +83,30 @@ function piecesOf(text, billQty) {
   return qty;
 }
 
-// The category whose name the part names (the longest one, so "ลูกหมากคันชักนอก" wins over "คันชักนอก")
+// The category whose name the part names (the longest one, so "ลูกหมากคันชักนอก" wins over "คันชักนอก"). A wing
+// arm's ball joint is not the arm: "ลูกหมากปีกนกล่าง" never takes the "ปีกนก" category.
 function categoryOf(text, categories) {
   const n = normPart(text);
+  const armPart = ARM_PART_RE.test(n);
   let best = null;
   for (const c of categories) {
     const cn = normPart(c.name);
+    if (armPart && ARM_RE.test(cn)) continue;
     if (cn.length >= 2 && n.includes(cn) && (!best || cn.length > normPart(best.name).length)) best = c;
   }
   return best;
+}
+
+// The categories a bill line can be paid out of: the branch's active categories that hold at least one active item.
+// A part the shop does not keep (oil, filters, a category left empty) is not on the car's list at all.
+async function loadPartCategories(db, shopId) {
+  const [rows] = await db.query(
+    `SELECT c.id, c.name FROM stock_categories c
+     WHERE c.shop_id = ? AND c.is_active = 1
+       AND EXISTS (SELECT 1 FROM stock_items i WHERE i.category_id = c.id AND i.shop_id = c.shop_id AND i.is_active = 1)`,
+    [shopId]
+  );
+  return rows;
 }
 
 // The parts an approved bill names. items: quotation_items rows ({ product_name, quantity, unit_price }) in bill order.
@@ -105,7 +127,10 @@ function parseBillLines(items, categories) {
       .split(/\s\/\s|\s*\+\s*/).map((p) => p.replace(/L&R/g, 'L+R').replace(/ซ้าย&ขวา/g, 'ซ้าย+ขวา').trim())
       .filter((p) => p.length >= 2 && !LABOUR_RE.test(p));
     for (const piece of pieces) {
+      if (ARM_BUSHING_RE.test(normPart(piece))) continue;
       const category = categoryOf(piece, categories);
+      // only what the shop keeps in its stock is paid out to the car
+      if (!category) continue;
       const qty = piecesOf(piece, item.quantity);
       // "ปีกนกล่าง L+R" is a left and a right part: a shop that keeps them under two codes picks each on its own row
       const sides = PAIR_RE.test(piece) && qty % 2 === 0
@@ -462,6 +487,83 @@ async function autoFill(conn, shopId, jobs) {
   }
 }
 
+// Parts already paid out to a car with another code than its row holds (or before the row had a code) are that row's
+// part: the code paid out takes the row, so the car is not asked to pay the same part out twice (owner 2026-12-04:
+// "ถ้าคันไหนตัดไปแล้วก็ไม่เป็นไร ในระบบไม่ต้องตัดซ้ำ"). A deduction belongs to a row when the item's category is the row's,
+// or the row's line names that category ("ลูกหมากคันชักนอก ซ้าย" names "ลูกหมากคันชัก"), and the item is not for another
+// level / axle / side than the line. Rows ordered or arrived for the car keep their code.
+async function adoptPaidOut(conn, shopId, jobIds) {
+  const [moves] = await conn.query(
+    `SELECT m.job_id, m.item_id, m.position, SUM(m.qty_before - m.qty_after) AS qty,
+            i.category_id, i.description, i.has_sides, c.name AS category_name
+     FROM stock_item_movements m
+     JOIN stock_items i ON i.id = m.item_id AND i.shop_id = ?
+     LEFT JOIN stock_categories c ON c.id = i.category_id
+     WHERE m.reason = 'deduct' AND m.voided_at IS NULL AND m.job_id IN (?)
+     GROUP BY m.job_id, m.item_id, m.position, i.category_id, i.description, i.has_sides, c.name
+     ORDER BY MIN(m.id)`,
+    [shopId, jobIds]
+  );
+  if (moves.length === 0) return;
+  const [rows] = await conn.query(
+    `SELECT id, job_id, source_key, line_name, category_id, item_id, position, qty, order_status
+     FROM job_parts WHERE shop_id = ? AND job_id IN (?) AND off_bill = 0 AND covers_key IS NULL
+       AND (order_status IS NULL OR order_status NOT IN ('cancelled', 'not_needed'))
+     ORDER BY job_id, sort_order, id FOR UPDATE`,
+    [shopId, jobIds]
+  );
+  const slot = (itemId, position) => `${itemId}|${position || ''}`;
+  for (const jobId of jobIds) {
+    const own = rows.filter((r) => r.job_id === jobId);
+    const left = new Map();
+    for (const m of moves.filter((x) => x.job_id === jobId)) left.set(slot(m.item_id, m.position), { ...m, qty: Number(m.qty) });
+    // what rows already holding the code paid out take of it
+    for (const r of own) {
+      const m = r.item_id ? left.get(slot(r.item_id, r.position)) : null;
+      if (m && m.qty > 0) {
+        r.paid = Math.min(r.qty, m.qty);
+        m.qty -= r.paid;
+      }
+    }
+    // what is left of each code paid out goes to the car's unpaid rows of that part, in bill order
+    for (const m of left.values()) {
+      if (m.qty <= 0) continue;
+      const cat = normPart(m.category_name);
+      // the left of a two-sided item pays out the left row, not the right one
+      const posSide = /left/.test(m.position || '') ? 'left' : /right/.test(m.position || '') ? 'right' : null;
+      const candidates = own.filter((r) => {
+        if (r.paid || ['ordered', 'arrived'].includes(r.order_status)) return false;
+        if (r.category_id !== m.category_id && !(cat.length >= 2 && normPart(r.line_name).includes(cat))) return false;
+        const h = hintsOf(r.line_name);
+        if (posSide && ['left', 'right'].includes(h.side) && h.side !== posSide) return false;
+        return sideOk(m, h);
+      });
+      for (const r of candidates) {
+        if (m.qty <= 0) break;
+        await conn.execute(
+          `UPDATE job_parts SET item_id = ?, position = ?, category_id = ?, order_without_code = 0, auto_tried = 1, auto_picked = 0
+           WHERE id = ? AND shop_id = ?`,
+          [m.item_id, m.position, m.category_id, r.id, shopId]
+        );
+        r.item_id = m.item_id;
+        r.paid = Math.min(r.qty, m.qty);
+        m.qty -= r.paid;
+        // one pair item (one piece = the left and the right) pays out the other side's row as well: the two become
+        // one row, as when the pair item is picked by hand
+        const otherKey = isPairItem(m) ? otherSideKey(r.source_key) : null;
+        const other = otherKey && own.find((o) => o.source_key === otherKey && !o.paid && o.qty === r.qty
+          && !['ordered', 'arrived'].includes(o.order_status));
+        if (other) {
+          await conn.execute('UPDATE job_parts SET covers_key = ?, line_name = ? WHERE id = ? AND shop_id = ?',
+            [other.source_key, pairName(r.line_name), r.id, shopId]);
+          await conn.execute('DELETE FROM job_parts WHERE id = ? AND shop_id = ?', [other.id, shopId]);
+          other.paid = other.qty;
+        }
+      }
+    }
+  }
+}
+
 function pickVehicle(j) {
   return { brand: j.brand, model: j.model, year: j.year };
 }
@@ -495,24 +597,36 @@ function fitmentToLearn(item, vehicle) {
   };
 }
 
-// อะไหล่ของรถ and its pick slips (ใบเบิก) are paused for every branch while they are redesigned (owner 2026-12-04:
-// "ใช้งานยากเกินไป"): every part of the flow asks getPartsSettings, so with it off the job page shows no parts box,
-// no codes are filled in, deductions and receive bills do not look at the cars' parts, no slip can be issued and a car
-// is delivered without the parts question. A branch's own switch and all the data are kept. Only PARTS_FLOW_PAUSED=0
-// in the environment (the tests) brings the flow back.
-const partsFlowPaused = () => process.env.PARTS_FLOW_PAUSED !== '0';
+// PARTS_FLOW_PAUSED=1 in the environment switches อะไหล่ของรถ off for every branch at once (it was paused that way
+// while it was redesigned, 2026-12-04): every part of the flow asks getPartsSettings, so with it off the job page shows
+// no parts box, no codes are filled in, no slip can be issued and a car is delivered without the parts question.
+const partsFlowPaused = () => process.env.PARTS_FLOW_PAUSED === '1';
 
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// since: the first job day the branch tracks (set when it is switched on); older cars are left as they were
 async function getPartsSettings(db, shopId) {
   const [rows] = await db.query(
-    "SELECT `key`, value FROM app_settings WHERE shop_id = ? AND `key` IN ('parts_tracking', 'parts_buyer_name')",
+    "SELECT `key`, value FROM app_settings WHERE shop_id = ? AND `key` IN ('parts_tracking', 'parts_buyer_name', 'parts_since')",
     [shopId]
   );
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  return { enabled: !partsFlowPaused() && map.parts_tracking === '1', buyer_name: map.parts_buyer_name || '' };
+  return {
+    enabled: !partsFlowPaused() && map.parts_tracking === '1',
+    buyer_name: map.parts_buyer_name || '',
+    since: DAY_RE.test(String(map.parts_since || '')) ? map.parts_since : null,
+  };
 }
 
+// A car of the board that still needs its parts: open, not forgotten, and from the branch's start day on
 function openJobSql(alias = 'j') {
-  return `(${alias}.status IN (${OPEN_JOB_STATUSES.map(() => '?').join(',')}) AND ${alias}.job_date >= CURDATE() - INTERVAL ${OPEN_JOB_DAYS} DAY)`;
+  return `(${alias}.status IN (${OPEN_JOB_STATUSES.map(() => '?').join(',')}) AND ${alias}.job_date >= CURDATE() - INTERVAL ${OPEN_JOB_DAYS} DAY
+    AND ${alias}.job_date >= COALESCE((SELECT ps.value FROM app_settings ps WHERE ps.shop_id = ${alias}.shop_id AND ps.\`key\` = 'parts_since'), '2000-01-01'))`;
+}
+
+// The car is from before the branch started tracking its parts
+function beforeStart(settings, jobDate) {
+  return Boolean(settings.since) && String(jobDate || '').slice(0, 10) < settings.since;
 }
 
 // Brings the rows of these jobs in line with their approved bills, inside the caller's transaction.
@@ -572,6 +686,7 @@ async function syncJobParts(conn, shopId, jobs, billsByJob, categories) {
   const jobIds = jobs.map((j) => j.id);
   await markWithArm(conn, shopId, jobIds);
   await autoFill(conn, shopId, jobs);
+  await adoptPaidOut(conn, shopId, jobIds);
   await pairUp(conn, shopId, jobIds);
 }
 
@@ -685,6 +800,23 @@ async function loadPartStates(db, shopId, { jobIds = null } = {}) {
       stock_now: r.item_id ? alloc.stock.get(slotKey(r.item_id, r.position)) ?? 0 : null,
     };
   });
+}
+
+// What a new pick slip of a car would list: its rows on the shelf and kept for it (states in_stock / arrived), less
+// what its open slips still have to hand out. rows: the car's rows of loadPartStates. Returns [{ row, qty }].
+async function slipReadyLines(db, shopId, jobId, rows) {
+  const [onSlips] = await db.execute(
+    `SELECT l.job_part_id, SUM(l.qty - l.picked_qty) AS left_qty
+     FROM pick_slip_lines l JOIN pick_slips s ON s.id = l.slip_id AND s.shop_id = ?
+     WHERE s.job_id = ? AND s.status IN ('open', 'partial') AND l.job_part_id IS NOT NULL
+     GROUP BY l.job_part_id`,
+    [shopId, jobId]
+  );
+  const listed = new Map(onSlips.map((r) => [r.job_part_id, Number(r.left_qty)]));
+  return rows
+    .filter((r) => r.item_id && ['in_stock', 'arrived'].includes(r.state) && r.covered > 0)
+    .map((r) => ({ row: r, qty: r.covered - (listed.get(r.id) || 0) }))
+    .filter((l) => l.qty > 0);
 }
 
 // What other cars hold of these slots, for a deduction of `lines` from `itemId` for `jobId` (null: no car on the
@@ -829,27 +961,26 @@ function noSupplierNotice(buyerName) {
 // the parts still to pay out). Returns their names; empty when the car is fine. job: { id, customer_id, vehicle_id,
 // job_date (YYYY-MM-DD), quotation_id, claim_id }.
 async function unpaidPartsOfJob(db, shopId, job) {
-  // a branch that has not switched อะไหล่ของรถ on (or switched it off) delivers its cars without the question
-  if (!(await getPartsSettings(db, shopId)).enabled) return [];
+  // a branch that has not switched อะไหล่ของรถ on (or switched it off) delivers its cars without the question, and so
+  // do its cars from before it was switched on
+  const settings = await getPartsSettings(db, shopId);
+  if (!settings.enabled || beforeStart(settings, job.job_date)) return [];
   const { loadBillsForJobs } = require('./stockOutReport');
   const bills = (await loadBillsForJobs(shopId, [job])).get(job.id) || [];
   const items = bills.filter((b) => b.kind === 'quotation')
     .flatMap((b) => b.items.map((i) => ({ product_name: i.name, quantity: i.qty, unit_price: i.unit_price })));
   if (items.length === 0) return [];
-  const [categories] = await db.query('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
-  const stockParts = parseBillLines(items, categories).filter((p) => p.category_id);
-  if (stockParts.length === 0) return [];
-  const rows = await loadPartStates(db, shopId, { jobIds: [job.id] });
-  if (rows.length > 0) {
-    return [...new Set(rows.filter((r) => ['pick_code', 'in_stock', 'arrived', 'to_order', 'ordered'].includes(r.state))
-      .map((r) => `${r.line_name}${r.position_label ? ` (${r.position_label})` : ''}`))];
-  }
-  const [[paid]] = await db.query(
-    `SELECT COUNT(*) AS n FROM stock_item_movements m JOIN stock_items i ON i.id = m.item_id
-     WHERE i.shop_id = ? AND m.job_id = ? AND m.reason = 'deduct' AND m.voided_at IS NULL`,
-    [shopId, job.id]
+  const categories = await loadPartCategories(db, shopId);
+  if (parseBillLines(items, categories).length === 0) return [];
+  // the car's rows brought in line with its bill and with what was paid out to it (inside the caller's transaction)
+  const [[vehicle]] = await db.query(
+    'SELECT v.brand, v.model, v.year FROM jobs j JOIN vehicles v ON v.id = j.vehicle_id WHERE j.id = ? AND j.shop_id = ?',
+    [job.id, shopId]
   );
-  return Number(paid.n) > 0 ? [] : stockParts.map((p) => p.name);
+  await syncJobParts(db, shopId, [{ ...job, ...(vehicle || {}) }], new Map([[job.id, bills]]), categories);
+  const rows = await loadPartStates(db, shopId, { jobIds: [job.id] });
+  return [...new Set(rows.filter((r) => ['pick_code', 'in_stock', 'arrived', 'to_order', 'ordered'].includes(r.state))
+    .map((r) => `${r.line_name}${r.position_label ? ` (${r.position_label})` : ''}`))];
 }
 
 module.exports = {
@@ -876,8 +1007,11 @@ module.exports = {
   fitmentToLearn,
   otherCarOf,
   getPartsSettings,
+  beforeStart,
+  loadPartCategories,
   syncJobParts,
   loadPartStates,
+  slipReadyLines,
   reservationConflict,
   markArrived,
   suggestSuppliers,

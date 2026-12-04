@@ -1,14 +1,15 @@
 // ใบเบิกอะไหล่ (pick slips), mounted at /api/pick-slips. See db/stockControlSchema.js for the tables.
 //
-// The office issues a slip for a car: the parts of its bill that are on the shelf and kept for it (อะไหล่ของรถ, states
-// "in stock" and "arrived"), less what an open slip of the car already lists. The slip prints with a QR of its own page,
-// sorted by shelf (stock_items.location). The stockman scans the QR, then each part: every scan pays that part out to
-// the car (a deduction with the job, so the part becomes "paid out" on the car), and the slip becomes partial, then done.
+// The office prints a slip for a car and hands it to the stockman: the parts of its bill that are on the shelf and kept
+// for it (อะไหล่ของรถ, states "in stock" and "arrived"), less what an open slip of the car already lists, sorted by shelf
+// (stock_items.location). The same slip is on the stockman's phone (ใบที่รอหยิบ); the QR on the paper opens it too.
+// Every part scanned is paid out to the car (a deduction with the job, so the part becomes "paid out" on the car), and
+// the slip becomes partial, then done. The office (or a manager) scans in the stockman's place when he is away.
 //
 //   GET  /                 open slips first (?job_id= one car's slips)
 //   POST /                 { job_id } issue a slip                                  office and above
 //   GET  /:id              the slip, its lines and its QR
-//   POST /:id/pick         { item_id, position, qty } pay one line's part out          anyone who pays parts out
+//   POST /:id/pick         { item_id, position, qty } pay one line's part out          stockman, office and above
 //   POST /:id/cancel       what was paid out stays paid out                           office and above
 const express = require('express');
 const QRCode = require('qrcode');
@@ -17,7 +18,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { positionLabel } = require('../utils/stockPositions');
 const { deductStock } = require('../utils/stockDeduct');
-const { getPartsSettings, loadPartStates } = require('../utils/jobParts');
+const { getPartsSettings, loadPartStates, slipReadyLines } = require('../utils/jobParts');
 
 const router = express.Router();
 router.use(authenticate);
@@ -138,7 +139,7 @@ router.get('/', async (req, res) => {
     res.json({ success: true, data: rows.map((r) => ({ ...shapeSlip(r), qty: Number(r.qty), picked: Number(r.picked) })) });
   } catch (err) {
     console.error('Error loading pick slips:', err);
-    res.status(500).json({ error: 'โหลดใบเบิกไม่สำเร็จ' });
+    res.status(500).json({ error: 'โหลดใบหยิบไม่สำเร็จ' });
   }
 });
 
@@ -160,28 +161,10 @@ router.post('/', requireRole('office'), async (req, res) => {
       return res.status(404).json({ error: 'ไม่พบงานนี้' });
     }
     const rows = await loadPartStates(conn, req.shopId, { jobIds: [jobId] });
-    // what open slips of the car still have to hand out, per part
-    const [onSlips] = await conn.execute(
-      `SELECT l.job_part_id, SUM(l.qty - l.picked_qty) AS left_qty
-       FROM pick_slip_lines l JOIN pick_slips s ON s.id = l.slip_id AND s.shop_id = ?
-       WHERE s.job_id = ? AND s.status IN ('open', 'partial') AND l.job_part_id IS NOT NULL
-       GROUP BY l.job_part_id`,
-      [req.shopId, jobId]
-    );
-    const listed = new Map(onSlips.map((r) => [r.job_part_id, Number(r.left_qty)]));
-    // a code the system picked goes on a slip once staff checked it
-    const unchecked = rows.filter((r) => r.auto_picked && !r.checked_at && ['in_stock', 'arrived'].includes(r.state)).length;
-    const lines = rows
-      .filter((r) => r.item_id && ['in_stock', 'arrived'].includes(r.state) && r.covered > 0 && !(r.auto_picked && !r.checked_at))
-      .map((r) => ({ row: r, qty: r.covered - (listed.get(r.id) || 0) }))
-      .filter((l) => l.qty > 0);
+    const lines = await slipReadyLines(conn, req.shopId, jobId, rows);
     if (lines.length === 0) {
       await conn.rollback();
-      return res.status(400).json({
-        error: unchecked > 0
-          ? `มี ${unchecked} รายการที่ระบบเลือกรหัสให้ ยังไม่ได้ตรวจ — กด "✓ ถูกต้อง" ก่อนออกใบเบิก`
-          : 'ไม่มีอะไหล่ที่พร้อมให้หยิบ (ยังไม่เลือกรหัส ของยังไม่มา หรืออยู่ในใบเบิกที่ออกไปแล้ว)',
-      });
+      return res.status(400).json({ error: 'ไม่มีอะไหล่ที่พร้อมให้หยิบ (ยังไม่มีรหัส ของยังไม่มา หรืออยู่ในใบที่พิมพ์ไปแล้ว)' });
     }
     const day = thaiToday().slice(2).replace(/-/g, '');
     const prefix = `PK${day}-`;
@@ -206,31 +189,38 @@ router.post('/', requireRole('office'), async (req, res) => {
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     console.error('Error issuing a pick slip:', err);
-    res.status(500).json({ error: 'ออกใบเบิกไม่สำเร็จ' });
+    res.status(500).json({ error: 'พิมพ์ใบหยิบไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
 });
+
+// what the slip's car still waits for, in the stockman's words
+const WAITING_LABEL = { pick_code: 'ออฟฟิศยังไม่เลือกรหัส', to_order: 'ยังไม่มีของ รอสั่ง', ordered: 'สั่งแล้ว รอของ' };
 
 router.get('/:id', async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
   try {
     const slip = await loadSlip(pool, id, req.shopId);
-    if (!slip) return res.status(404).json({ error: 'ไม่พบใบเบิกนี้' });
+    if (!slip) return res.status(404).json({ error: 'ไม่พบใบหยิบนี้' });
     const lines = await loadLines(pool, id, req.shopId);
     // the QR is the slip's own page: the scan page opens it, and so does a phone camera
     const proto = req.get('x-forwarded-proto') || req.protocol;
     const url = `${proto}://${req.get('host')}/pick-slips/${id}`;
     const qr = await QRCode.toDataURL(url, { margin: 1, width: 220 });
-    res.json({ success: true, data: { ...shapeSlip(slip), lines, qr, url } });
+    // the car's parts not on the shelf yet, printed at the foot of the slip so the stockman knows they come later
+    const waiting = (await loadPartStates(pool, req.shopId, { jobIds: [slip.job_id] }))
+      .filter((r) => ['pick_code', 'to_order', 'ordered'].includes(r.state))
+      .map((r) => ({ name: r.line_name, code: r.code || null, qty: r.short || r.qty, state_label: WAITING_LABEL[r.state] }));
+    res.json({ success: true, data: { ...shapeSlip(slip), lines, qr, url, waiting } });
   } catch (err) {
     console.error('Error loading a pick slip:', err);
-    res.status(500).json({ error: 'โหลดใบเบิกไม่สำเร็จ' });
+    res.status(500).json({ error: 'โหลดใบหยิบไม่สำเร็จ' });
   }
 });
 
-router.post('/:id/pick', async (req, res) => {
+router.post('/:id/pick', requireRole('office'), async (req, res) => {
   const id = parseId(req.params.id);
   const itemId = parseId(req.body?.item_id);
   const position = req.body?.position ?? null;
@@ -245,11 +235,11 @@ router.post('/:id/pick', async (req, res) => {
     const slip = await loadSlip(conn, id, req.shopId, { lock: true });
     if (!slip) {
       await conn.rollback();
-      return res.status(404).json({ error: 'ไม่พบใบเบิกนี้' });
+      return res.status(404).json({ error: 'ไม่พบใบหยิบนี้' });
     }
     if (!['open', 'partial'].includes(slip.status)) {
       await conn.rollback();
-      return res.status(409).json({ error: `ใบเบิกนี้${STATUS_LABEL[slip.status]}แล้ว` });
+      return res.status(409).json({ error: `ใบหยิบนี้${STATUS_LABEL[slip.status]}แล้ว` });
     }
     // the slip may list one part on several lines (a bill's left row and right row picked with one code)
     const [openLines] = await conn.execute(
@@ -260,18 +250,18 @@ router.post('/:id/pick', async (req, res) => {
     );
     if (openLines.length === 0) {
       await conn.rollback();
-      return res.status(400).json({ error: 'อะไหล่นี้ไม่อยู่ในใบเบิกนี้ (หรือจ่ายครบแล้ว) — ตรวจรหัสและข้างซ้าย/ขวาอีกครั้ง' });
+      return res.status(400).json({ error: 'อะไหล่นี้ไม่อยู่ในใบหยิบนี้ (หรือหยิบครบแล้ว) ระบบไม่ได้ตัดสต๊อก — ตรวจรหัสและข้างซ้าย/ขวาอีกครั้ง' });
     }
     const wanted = openLines.reduce((s, l) => s + l.qty - l.picked_qty, 0);
     if (qty > wanted) {
       await conn.rollback();
-      return res.status(400).json({ error: `ใบเบิกต้องการอีก ${wanted} ชิ้น` });
+      return res.status(400).json({ error: `ใบหยิบต้องการอีก ${wanted} ชิ้น` });
     }
     const vehicleModel = [slip.brand, slip.model].filter(Boolean).join(' ').slice(0, 150) || null;
     const taken = await deductStock(conn, {
       itemId,
       lines: [{ position, qty }],
-      note: `ใบเบิก ${slip.slip_no}`,
+      note: `ใบหยิบ ${slip.slip_no}`,
       vehicleModel,
       car: { jobId: slip.job_id, plate: [slip.license_plate, slip.province].filter(Boolean).join(' ').slice(0, 60) || null },
       userId: req.user.id,
@@ -302,7 +292,7 @@ router.post('/:id/pick', async (req, res) => {
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     console.error('Error paying out a pick slip line:', err);
-    res.status(500).json({ error: 'จ่ายของตามใบเบิกไม่สำเร็จ' });
+    res.status(500).json({ error: 'ตัดสต๊อกตามใบหยิบไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
@@ -316,11 +306,11 @@ router.post('/:id/cancel', requireRole('office'), async (req, res) => {
       "UPDATE pick_slips SET status = 'cancelled', closed_at = NOW() WHERE id = ? AND shop_id = ? AND status IN ('open', 'partial')",
       [id, req.shopId]
     );
-    if (result.affectedRows === 0) return res.status(409).json({ error: 'ยกเลิกไม่ได้ (ไม่พบใบเบิก หรือปิดไปแล้ว)' });
+    if (result.affectedRows === 0) return res.status(409).json({ error: 'ยกเลิกไม่ได้ (ไม่พบใบหยิบ หรือปิดไปแล้ว)' });
     res.json({ success: true });
   } catch (err) {
     console.error('Error cancelling a pick slip:', err);
-    res.status(500).json({ error: 'ยกเลิกใบเบิกไม่สำเร็จ' });
+    res.status(500).json({ error: 'ยกเลิกใบหยิบไม่สำเร็จ' });
   }
 });
 

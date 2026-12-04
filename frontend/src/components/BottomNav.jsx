@@ -71,8 +71,8 @@ const OWNER_ITEMS = [
 ];
 
 const STOCKMAN_ITEMS = [
-  // ใบเบิก is paused while redesigned (utils/features.js)
-  ...(PARTS_FLOW ? [{ to: '/pick-slips', label: 'ใบเบิก', icon: 'receipt' }] : []),
+  // the parts flow's switch: utils/features.js
+  ...(PARTS_FLOW ? [{ to: '/pick-slips', label: 'ใบที่รอหยิบ', icon: 'receipt' }] : []),
   { to: '/scan', label: 'สแกน', icon: 'scan' },
   { to: '/stock-count', label: 'นับสต๊อก', icon: 'stock' },
   { to: '/stock-all', label: 'สต๊อก', icon: 'home' },

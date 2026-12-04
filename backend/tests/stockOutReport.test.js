@@ -2,7 +2,7 @@ const request = require('supertest');
 const { createApp } = require('../src/app');
 const pool = require('../src/db/pool');
 const {
-  getManagerToken, getOfficeToken, getTechnicianToken, createCustomerWithVehicle, cleanupCustomer, createShop, dropShop,
+  getManagerToken, getOfficeToken, getStockmanToken, createCustomerWithVehicle, cleanupCustomer, createShop, dropShop,
 } = require('./helpers');
 
 const app = createApp();
@@ -60,7 +60,7 @@ describe('every deduction names its car, and สรุปสินค้าอ�
   beforeAll(async () => {
     managerToken = await getManagerToken();
     officeToken = await getOfficeToken();
-    techToken = await getTechnicianToken();
+    techToken = await getStockmanToken();
     fixture = await createCustomerWithVehicle({ namePrefix: 'Stock Out Customer' });
     otherFixture = await createCustomerWithVehicle({ namePrefix: 'Stock Out Other' });
     plate = `ทส ${String(Date.now()).slice(-4)}`;

@@ -59,7 +59,7 @@ function StockAlerts({ alerts }) {
         <>
           {openSlips.length > 0 && (
             <>
-              <h3 className="dr-alert-title">🧾 ใบเบิกที่ยังจ่ายของไม่ครบ ({openSlips.length} ใบ)</h3>
+              <h3 className="dr-alert-title">🧾 ใบหยิบที่สต๊อกยังหยิบไม่ครบ ({openSlips.length} ใบ)</h3>
               <ul className="dr-alert-list">
                 {openSlips.map((s) => <li key={s.id}><Link to={`/pick-slips/${s.id}`}>{s.slip_no}</Link> — {s.car} · ยังไม่จ่าย {s.left_qty} ชิ้น</li>)}
               </ul>

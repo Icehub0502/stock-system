@@ -130,9 +130,7 @@
 .sc-location { display: grid; gap: 4px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .sc-location input { padding: 8px; border-radius: 8px; border: 1px solid #94a3b8; }
 
-/* the codes the system picked from the stock's fitments, and staff checking them */
-.jp-check-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: 8px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; font-size: 14px; }
-.jp-auto { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; background: #dbeafe; color: #1d4ed8; font-size: 12px; font-weight: 600; }
+/* the codes the system picked from the stock's fitments; the office changes only a wrong one */
 .jp-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; font-size: 12.5px; }
 .jp-choice { border: 1px solid #2563eb; background: #fff; color: #1d4ed8; border-radius: 6px; padding: 3px 8px; font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
 .jp-choice:hover, .jp-choice:focus-visible { background: #2563eb; color: #fff; }
@@ -144,3 +142,40 @@ td > .jp-pair { margin-left: 0; }
 .jp-warn { margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: #fff7ed; border: 1px solid #fdba74; color: #9a3412; font-size: 13px; }
 /* scrolled into view above the phone's bottom menu bar */
 .jp-picker, .jp-use { scroll-margin-top: 12px; scroll-margin-bottom: 90px; }
+
+/* job page: print the slip for the stockman; slips already printed for the car */
+.jp-print { font-size: 15px; padding: 8px 14px; }
+.jp-slip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 13px; }
+.jp-row-muted td { color: #64748b; background: #f8fafc; }
+
+/* ต้องสั่ง: one card per supplier; the "not known yet" card stands out */
+.jp-group-unknown { border: 2px dashed #f59e0b; background: #fffbeb; }
+.jp-tag-ok, .jp-tag-warn { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: middle; }
+.jp-tag-ok { background: #dcfce7; color: #166534; }
+.jp-tag-warn { background: #fef3c7; color: #92400e; }
+.jp-order-rows { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.jp-order-rows li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; font-size: 14px; }
+.jp-supplier-select { padding: 6px 8px; border-radius: 6px; border: 1px solid #94a3b8; font-size: 14px; max-width: 100%; }
+
+/* pick slip: what the car still waits for (not to be picked yet) */
+.ps-waiting { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: #f8fafc; border: 1px dashed #94a3b8; font-size: 14px; color: #334155; }
+.ps-waiting ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* home page: the office's three parts counts */
+.parts-todo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.parts-todo-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; color: inherit; text-decoration: none; }
+a.parts-todo-tile:hover, a.parts-todo-tile:focus-visible { border-color: #2563eb; }
+.parts-todo-warn { background: #fff7ed; border-color: #fdba74; }
+.parts-todo-ok { background: #f0fdf4; border-color: #86efac; }
+.parts-todo-label { font-size: 13.5px; font-weight: 600; color: #334155; }
+.parts-todo-value { font-size: 22px; font-weight: 700; color: #0f172a; }
+@media (max-width: 640px) {
+  .parts-todo { grid-template-columns: 1fr; }
+}
+
+/* pick slip on a phone: the page head already names the slip and the car, so the paper's own head, QR and sign lines
+   are left for the printout and the first part with its button shows without scrolling */
+@media screen and (max-width: 640px) {
+  .ps-print .ps-head, .ps-print .ps-signs { display: none; }
+  .ps-print .ps-no-shelf { display: none; }
+}

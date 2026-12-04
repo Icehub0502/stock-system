@@ -111,23 +111,23 @@ export default function JobBoardPage() {
   // แค่ทิศทางปุ่ม/status==='approved' เฉยๆ ไม่ได้เช็คสถานะใบเสนอราคาจริง พอเจอ 2 เคสนี้
   // ยิง PATCH /quotations/:id/approve ซ้ำ ฝั่ง backend ปฏิเสธ ("ใบเสนอราคานี้อนุมัติ
   // และสร้างใบเสร็จไปแล้ว") ทำให้ขยับสถานะงานไม่ได้เลย — บั๊กที่เจ้าของร้านแจ้ง)
-  // Delivering a car whose bill has parts never paid out of the stock asks why (the server refuses without a reason),
-  // so parts do not leave the shop unrecorded. Cancelling the question leaves the car where it is.
+  // Delivering a car whose bill has parts not yet paid out of the stock warns first (the server asks for parts_ack);
+  // the car can still go, and the delivery keeps the list for the daily report. Cancelling leaves the car where it is.
   async function deliverOrMove(job, status) {
     try {
       await client.patch(`/jobs/${job.id}/status`, { status });
     } catch (err) {
       const data = err.response?.data;
       if (data?.code !== 'PARTS_NOT_PAID_OUT') throw err;
-      const reason = window.prompt([
-        'อะไหล่ในบิลยังไม่ได้ตัดสต๊อก:',
+      const ok = window.confirm([
+        '⚠️ อะไหล่ในบิลยังไม่ได้ตัดสต๊อก:',
         ...data.parts.map((p) => `- ${p}`),
         '',
-        'ถ้ายังไม่ได้ตัด ให้กดยกเลิกแล้วไปตัดสต๊อกให้รถคันนี้ก่อน',
-        'ถ้าส่งรถได้จริง ให้พิมพ์เหตุผล (เช่น ลูกค้านำอะไหล่มาเอง):',
+        'กด "ตกลง" เพื่อส่งรถต่อ (ระบบจะบันทึกไว้ในรายงานประจำวัน)',
+        'กด "ยกเลิก" ถ้าจะให้สต๊อกหยิบ/ตัดให้รถคันนี้ก่อน',
       ].join('\n'));
-      if (reason === null) return;
-      await client.patch(`/jobs/${job.id}/status`, { status, parts_reason: reason });
+      if (!ok) return;
+      await client.patch(`/jobs/${job.id}/status`, { status, parts_ack: true });
     }
   }
 

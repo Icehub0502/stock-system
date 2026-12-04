@@ -53,12 +53,14 @@ const STOCKMAN_MAY_NOT_READ = [
 function roleRefusal(role, method, url) {
   const path = String(url).split('?')[0].replace(/\/+$/, '');
   const reading = READ_METHODS.includes(method);
+  // technician accounts were closed (owner 2026-12-04); a token signed before that does nothing
+  if (role === 'technician') return 'บัญชีช่างปิดใช้งานแล้ว — ติดต่อผู้จัดการ';
   if (role === 'accountant' && !reading && !ACCOUNTANT_MAY_WRITE.some((re) => re.test(path))) {
     return 'บัญชีดูข้อมูลได้อย่างเดียว ไม่สามารถแก้ไขได้';
   }
   if (role === 'stockman') {
     const allowed = reading ? !STOCKMAN_MAY_NOT_READ.some((re) => re.test(path)) : STOCKMAN_MAY_WRITE.some((re) => re.test(path));
-    if (!allowed) return 'สต๊อกแมนทำได้เฉพาะงานสต๊อก (รับของ จ่ายของตามใบเบิก นับสต๊อก)';
+    if (!allowed) return 'สต๊อกแมนทำได้เฉพาะงานสต๊อก (รับของ หยิบของตามใบหยิบ นับสต๊อก)';
   }
   if (role === 'sales') {
     const rules = reading ? SALES_MAY_NOT_READ : SALES_MAY_NOT_WRITE;

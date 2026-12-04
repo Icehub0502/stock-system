@@ -122,18 +122,29 @@ describe('a pick slip', () => {
       "SELECT item_id, job_id, pick_slip_id, note FROM stock_item_movements WHERE pick_slip_id = ? AND reason = 'deduct' ORDER BY id", [slipId]
     );
     expect(moves).toHaveLength(3);
-    expect(moves.every((m) => m.job_id === jobId && m.note.startsWith('ใบเบิก PK'))).toBe(true);
+    expect(moves.every((m) => m.job_id === jobId && m.note.startsWith('ใบหยิบ PK'))).toBe(true);
     const rows = (await request(app).get(`/api/job-parts/job/${jobId}`).set(as(shop.token))).body.data.rows;
     expect(rows.every((r) => r.state === 'used')).toBe(true);
     const [[stock]] = await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [tieRod]);
     expect(stock.stock_qty).toBe(3);
   });
 
+  test('the stockman away: the office scans the slip in his place; a closed technician account cannot', async () => {
+    const job = await addJob(['ลูกหมากคันชักนอก R']);
+    await pickCodes(job);
+    const issued = await request(app).post('/api/pick-slips').set(as(shop.token)).send({ job_id: job });
+    expect(issued.status).toBe(201);
+    const techToken = jwt.sign({ id: shop.userId, username: 'office', role: 'technician', shop_id: shop.shopId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const pick = (token) => request(app).post(`/api/pick-slips/${issued.body.id}/pick`).set(as(token)).send({ item_id: tieRod });
+    expect((await pick(techToken)).status).toBe(403);
+    expect((await pick(shop.token)).body).toMatchObject({ status: 'done', left: 0 });
+  });
+
   test('a slip not paid out in full shows on the daily report; the office can cancel it', async () => {
     const job2 = await addJob(['ลูกหมากคันชักนอก L']);
     await pickCodes(job2);
     const issued = await request(app).post('/api/pick-slips').set(as(shop.token)).send({ job_id: job2 });
-    expect(issued.body.slip_no).toMatch(/-002$/);
+    expect(issued.body.slip_no).toMatch(/-003$/); // the third slip of the day
     const [[at]] = await pool.query("SELECT DATE_FORMAT(issued_at + INTERVAL 7 HOUR, '%Y-%m-%d') AS day FROM pick_slips WHERE id = ?", [issued.body.id]);
     const report = await request(app).get('/api/reports/daily').query({ date: at.day }).set(as(shop.managerToken));
     expect(report.body.data.stock_alerts.open_slips.find((s) => s.id === issued.body.id)).toMatchObject({ left_qty: 1, status: 'open' });

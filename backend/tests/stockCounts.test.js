@@ -40,7 +40,7 @@ const qtyOf = async (itemId, position = null) => {
 beforeAll(async () => {
   shop = await createShop();
   otherShop = await createShop();
-  techToken = jwt.sign({ id: shop.userId, username: 'office', role: 'technician', shop_id: shop.shopId }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  techToken = jwt.sign({ id: shop.userId, username: 'office', role: 'stockman', shop_id: shop.shopId }, process.env.JWT_SECRET, { expiresIn: '1h' });
   const [c1] = await pool.query('INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, ?, 1)', [shop.shopId, `ปีกนก ${unique}`]);
   const [c2] = await pool.query('INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, ?, 2)', [shop.shopId, `แร็ค ${unique}`]);
   categoryId = c1.insertId;

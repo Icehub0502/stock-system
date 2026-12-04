@@ -7,10 +7,10 @@
 //   GET   /job/:jobId            the parts of a car (brought in line with its approved bill first)
 //   GET   /rows/:id/candidates   stock items to pick for a part (?q= searches every category)
 //   POST  /rows/:id/pick         { item_id, positions: { left: 1, ... } | qty, remember_fitment }   office and above
-//   POST  /job/:jobId/check      { row_ids } the codes the system picked are right   office and above
 //   POST  /rows/:id/unpick       office and above
 //   PATCH /rows/:id              { supplier_id, not_needed, order_without_code, note }   office and above
 //   GET   /orders                what to order, grouped by supplier, with the message to send each one
+//   GET   /summary               the counts on the home page: suppliers to order from, slips waiting, cars to print
 //   POST  /orders/mark           { row_ids, status: 'ordered' | 'arrived' | 'to_order', supplier_id }   office and above
 const express = require('express');
 const pool = require('../db/pool');
@@ -19,7 +19,7 @@ const { positionsFor, positionLabel } = require('../utils/stockPositions');
 const { loadBillsForJobs } = require('../utils/stockOutReport');
 const {
   getPartsSettings, syncJobParts, loadPartStates, suggestSuppliers, rankCandidates, suggestPositions,
-  buildOrderMessage, noSupplierNotice, openJobSql, OPEN_JOB_STATUSES,
+  buildOrderMessage, noSupplierNotice, openJobSql, OPEN_JOB_STATUSES, loadPartCategories, beforeStart, slipReadyLines,
   carOf, carLabel, fits, loadCategoryItems, matchRows, choicesOf, pickRow, fitmentToLearn, otherCarOf,
   isPairItem, sideName,
 } = require('../utils/jobParts');
@@ -48,11 +48,6 @@ async function requireEnabled(req, res, next) {
   }
 }
 
-async function loadCategories(db, shopId) {
-  const [rows] = await db.query('SELECT id, name FROM stock_categories WHERE shop_id = ? AND is_active = 1', [shopId]);
-  return rows;
-}
-
 // Brings the parts of these jobs (all open jobs of the branch when jobIds is null) in line with their bills
 async function sync(shopId, jobIds = null) {
   const conn = await pool.getConnection();
@@ -67,7 +62,7 @@ async function sync(shopId, jobIds = null) {
     );
     if (jobs.length > 0) {
       const bills = await loadBillsForJobs(shopId, jobs);
-      await syncJobParts(conn, shopId, jobs, bills, await loadCategories(conn, shopId));
+      await syncJobParts(conn, shopId, jobs, bills, await loadPartCategories(conn, shopId));
     }
     await conn.commit();
     return jobs;
@@ -114,9 +109,8 @@ function shapeRow(r, supplier, { showCost }) {
     ordered_by_name: r.ordered_by_name,
     arrived_at: r.arrived_at,
     note: r.note,
-    // the system picked the code (or found nothing in the stock for the car) and nobody has checked it yet
+    // the system picked the code (or found nothing in the stock for the car)
     auto_picked: Boolean(r.auto_picked),
-    needs_check: Boolean(r.auto_picked) && !r.checked_at && !['used', 'cancelled', 'not_needed'].includes(r.state),
     // one pair item (one piece = left + right) stands for the left and the right line of the bill
     pair: Boolean(r.covers_key),
     // a ball joint / bushing that comes with the wing arm on the bill
@@ -158,7 +152,14 @@ router.put('/settings', requireManager, async (req, res) => {
       'INSERT INTO app_settings (shop_id, `key`, value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
       [req.shopId, key, value]
     );
-    if (body.enabled !== undefined) await write('parts_tracking', body.enabled ? '1' : '0');
+    if (body.enabled !== undefined) {
+      const before = await getPartsSettings(pool, req.shopId);
+      await write('parts_tracking', body.enabled ? '1' : '0');
+      // switched on: the cars from today on are tracked, the ones already on the board are left as they were
+      if (body.enabled && !before.enabled && !before.since) {
+        await write('parts_since', new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10));
+      }
+    }
     if (buyer !== undefined) await write('parts_buyer_name', buyer);
     res.json({ success: true, data: await getPartsSettings(pool, req.shopId) });
   } catch (err) {
@@ -173,8 +174,11 @@ router.get('/job/:jobId', async (req, res) => {
   try {
     const settings = await getPartsSettings(pool, req.shopId);
     if (!settings.enabled) return res.json({ success: true, data: { enabled: false } });
-    const jobs = await sync(req.shopId, [jobId]);
-    if (jobs.length === 0) return res.status(404).json({ error: 'ไม่พบงานนี้' });
+    const [[job]] = await pool.execute('SELECT job_date FROM jobs WHERE id = ? AND shop_id = ?', [jobId, req.shopId]);
+    if (!job) return res.status(404).json({ error: 'ไม่พบงานนี้' });
+    // a car from before the branch started tracking its parts shows no parts box
+    if (beforeStart(settings, job.job_date)) return res.json({ success: true, data: { enabled: false, before_start: true } });
+    await sync(req.shopId, [jobId]);
     const rows = await loadPartStates(pool, req.shopId, { jobIds: [jobId] });
     const shaped = await shapeRows(req.shopId, rows, req.user);
     // the stock items that fit the car, as one-tap choices on the rows still to pick
@@ -192,6 +196,9 @@ router.get('/job/:jobId', async (req, res) => {
         no_supplier_notice: noSupplierNotice(settings.buyer_name),
         car_label: rows.length > 0 ? carLabel(carOf(rows[0])) : '',
         rows: shaped,
+        // pieces a new pick slip would list now, and the car's slips still being picked
+        ready_to_print: (await slipReadyLines(pool, req.shopId, jobId, rows)).reduce((sum, l) => sum + l.qty, 0),
+        open_slips: await openSlipsOf(req.shopId, jobId),
       },
     });
   } catch (err) {
@@ -199,6 +206,16 @@ router.get('/job/:jobId', async (req, res) => {
     res.status(500).json({ error: 'โหลดรายการอะไหล่ของรถไม่สำเร็จ' });
   }
 });
+
+async function openSlipsOf(shopId, jobId) {
+  const [rows] = await pool.execute(
+    `SELECT s.id, s.slip_no, s.status,
+            (SELECT COALESCE(SUM(l.qty - l.picked_qty), 0) FROM pick_slip_lines l WHERE l.slip_id = s.id) AS left_qty
+     FROM pick_slips s WHERE s.shop_id = ? AND s.job_id = ? AND s.status IN ('open', 'partial') ORDER BY s.id`,
+    [shopId, jobId]
+  );
+  return rows.map((r) => ({ id: r.id, slip_no: r.slip_no, status: r.status, left: Number(r.left_qty) }));
+}
 
 async function loadRow(db, id, shopId, { lock = false } = {}) {
   const [[row]] = await db.execute(
@@ -349,24 +366,6 @@ router.post('/rows/:id/pick', requireRole('office'), requireEnabled, async (req,
   }
 });
 
-// Staff checked the codes the system picked (or its Pre-Order) and they are right
-router.post('/job/:jobId/check', requireRole('office'), requireEnabled, async (req, res) => {
-  const jobId = parseId(req.params.jobId);
-  const ids = Array.isArray(req.body?.row_ids) ? req.body.row_ids.map(parseId) : [];
-  if (!jobId || ids.length === 0 || ids.length > 200 || ids.some((x) => !x)) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
-  try {
-    const [result] = await pool.query(
-      `UPDATE job_parts SET checked_at = NOW(), checked_by = ?
-       WHERE shop_id = ? AND job_id = ? AND id IN (?) AND auto_picked = 1 AND checked_at IS NULL`,
-      [req.user.id, req.shopId, jobId, ids]
-    );
-    res.json({ success: true, changed: result.affectedRows });
-  } catch (err) {
-    console.error('Error checking auto-picked parts:', err);
-    res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
-  }
-});
-
 router.post('/rows/:id/unpick', requireRole('office'), requireEnabled, async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
@@ -464,7 +463,7 @@ router.get('/orders', requireEnabled, async (req, res) => {
     await sync(req.shopId);
     const rows = await shapeRows(req.shopId, await loadPartStates(pool, req.shopId), req.user);
     const [[shop]] = await pool.execute('SELECT name FROM shops WHERE id = ?', [req.shopId]);
-    const toOrder = rows.filter((r) => r.state === 'to_order' && !r.needs_check);
+    const toOrder = rows.filter((r) => r.state === 'to_order');
     const groups = new Map();
     for (const r of toOrder) {
       const key = r.supplier_id || 0;
@@ -484,8 +483,6 @@ router.get('/orders', requireEnabled, async (req, res) => {
             message: g.supplier_id ? buildOrderMessage({ shopName: shop?.name || 'ร้าน', supplierName: g.supplier_name, rows: g.rows }) : null,
           })),
         pick_code: rows.filter((r) => r.state === 'pick_code'),
-        // to order, but the code (or the Pre-Order) is the system's and nobody has checked it yet
-        to_check: rows.filter((r) => r.state === 'to_order' && r.needs_check),
         ordered: rows.filter((r) => r.state === 'ordered'),
         arrived: rows.filter((r) => r.state === 'arrived'),
       },
@@ -493,6 +490,50 @@ router.get('/orders', requireEnabled, async (req, res) => {
   } catch (err) {
     console.error('Error loading the order list:', err);
     res.status(500).json({ error: 'โหลดรายการสั่งอะไหล่ไม่สำเร็จ' });
+  }
+});
+
+// The home page's three counts: how many suppliers there is something to order from (the parts nobody knows where to
+// order count as one), the pick slips waiting for the stockman, and the cars with parts on the shelf for them that no
+// slip lists yet. The open cars are brought in line with their bills first, as on the order page, so a bill approved a
+// minute ago is counted.
+router.get('/summary', async (req, res) => {
+  try {
+    const settings = await getPartsSettings(pool, req.shopId);
+    if (!settings.enabled) return res.json({ success: true, data: { enabled: false } });
+    await sync(req.shopId);
+    const states = await loadPartStates(pool, req.shopId);
+    const toOrder = states.filter((r) => r.state === 'to_order');
+    const suppliers = await suggestSuppliers(pool, req.shopId, toOrder);
+    const [[slips]] = await pool.execute(
+      "SELECT COUNT(*) AS n FROM pick_slips WHERE shop_id = ? AND status IN ('open', 'partial')",
+      [req.shopId]
+    );
+    const printCars = [];
+    for (const jobId of [...new Set(states.filter((r) => ['in_stock', 'arrived'].includes(r.state)).map((r) => r.job_id))]) {
+      const own = states.filter((r) => r.job_id === jobId);
+      if ((await slipReadyLines(pool, req.shopId, jobId, own)).length > 0) {
+        const r = own[0];
+        printCars.push({
+          job_id: jobId,
+          car: [r.queue_no ? `คิว ${r.queue_no}` : null, [r.license_plate, r.province].filter(Boolean).join(' ')].filter(Boolean).join(' · '),
+        });
+      }
+    }
+    res.json({
+      success: true,
+      data: {
+        enabled: true,
+        order_suppliers: new Set(suppliers.map((s) => s.supplier_id || 0)).size,
+        order_parts: toOrder.length,
+        slips_waiting: Number(slips.n),
+        cars_to_print: printCars.length,
+        print_cars: printCars,
+      },
+    });
+  } catch (err) {
+    console.error('Error loading the parts summary:', err);
+    res.status(500).json({ error: 'โหลดสรุปอะไหล่ไม่สำเร็จ' });
   }
 });
 
