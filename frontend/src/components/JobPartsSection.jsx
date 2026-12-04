@@ -77,6 +77,20 @@ function PartPicker({ row, onDone, onCancel }) {
     }
   };
 
+  // nothing on the shelf fits this car: the part goes to ต้องสั่ง without a code
+  const orderNew = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await client.patch(`/job-parts/rows/${row.id}`, { order_without_code: true });
+      onDone();
+    } catch (err) {
+      setError(errorOf(err, 'บันทึกไม่สำเร็จ'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="jp-picker" ref={boxRef}>
       <div className="jp-group-head">
@@ -134,6 +148,9 @@ function PartPicker({ row, onDone, onCancel }) {
           ))}
         </ul>
       )}
+      <div className="jp-actions" style={{ marginTop: 8 }}>
+        <button type="button" className="btn btn-secondary" disabled={busy} onClick={orderNew}>ไม่มีในสต๊อก สั่งใหม่</button>
+      </div>
     </div>
   );
 }
@@ -255,7 +272,8 @@ export default function JobPartsSection({ jobId }) {
                           {r.item_id && !['ordered', 'arrived'].includes(r.order_status) && r.state !== 'used' && (
                             <button type="button" className="btn btn-secondary" onClick={() => unpick(r)}>เปลี่ยน</button>
                           )}
-                          {r.state === 'to_order' && (
+                          {/* a part the car does not need after all: not picked, not ordered, its stock freed */}
+                          {['pick_code', 'in_stock', 'to_order'].includes(r.state) && (
                             <button type="button" className="btn btn-secondary" onClick={() => patch(r, { not_needed: true })}>ไม่ต้องใช้</button>
                           )}
                           {r.state === 'not_needed' && !r.with_arm && (

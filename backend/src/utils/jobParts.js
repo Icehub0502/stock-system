@@ -37,14 +37,14 @@ const STATE_LABEL = {
   in_stock: 'มีในสต๊อก (กันไว้ให้คันนี้)',
   to_order: 'ต้องสั่ง',
   ordered: 'สั่งแล้ว รอของ',
-  arrived: 'ของมาแล้ว รอเบิก',
-  used: 'เบิกแล้ว',
-  not_used: 'ไม่ได้เบิก (ส่งรถแล้ว)',
-  not_needed: 'ไม่ต้องสั่ง',
+  arrived: 'ของมาแล้ว รอหยิบ',
+  used: 'ตัดสต๊อกแล้ว',
+  not_used: 'ไม่ได้ตัด (ส่งรถแล้ว)',
+  not_needed: 'ไม่ต้องใช้',
   cancelled: 'ยกเลิก',
 };
 // a ball joint / bushing line that comes with the wing arm on the same bill
-const WITH_ARM_LABEL = 'มากับปีกนก (ไม่ต้องเบิก/สั่ง)';
+const WITH_ARM_LABEL = 'มากับปีกนก (ไม่ต้องตัด/สั่ง)';
 
 // Compare part names ignoring case, spaces, punctuation and the ways shock / rack are spelt
 function normPart(text) {

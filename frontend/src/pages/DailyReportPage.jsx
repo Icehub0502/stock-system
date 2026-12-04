@@ -75,7 +75,7 @@ function StockAlerts({ alerts }) {
           )}
           {alerts.delivered.length > 0 && (
             <>
-              <h3 className="dr-alert-title">✍️ ส่งรถโดยระบุเหตุผลว่าไม่ได้ตัดสต๊อก ({alerts.delivered.length} คัน)</h3>
+              <h3 className="dr-alert-title">✍️ ส่งรถทั้งที่อะไหล่ยังไม่ได้ตัดสต๊อก ({alerts.delivered.length} คัน)</h3>
               <ul className="dr-alert-list">
                 {alerts.delivered.map((d) => <li key={d.job_id}><Link to={`/jobs/${d.job_id}`}>{d.car}</Link> — {d.note.replace(/^ส่งรถโดยอะไหล่ยังไม่ตัดสต๊อก /, '')} <span className="dr-sub">({d.user_name || '-'})</span></li>)}
               </ul>
