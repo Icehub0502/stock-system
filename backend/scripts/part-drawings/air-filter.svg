@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Panel air / cabin filter: rubber frame with pleated paper. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- frame thickness (front faces) -->
+    <path d="M40 150 L130 214 L130 240 L40 176 Z"/>
+    <path d="M130 214 L370 170 L370 196 L130 240 Z"/>
+    <!-- frame top face -->
+    <path d="M40 150 L280 106 L370 170 L130 214 Z"/>
+    <!-- pleated area -->
+    <path d="M78 152 L276 116 L334 158 L134 196 Z"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+    <!-- pleats: folds running front to back -->
+    <path d="M96 149 L152 193 M114 145 L170 189 M132 142 L188 186 M150 139 L206 183 M168 136 L224 179 M186 132 L242 176 M204 129 L260 172 M222 126 L278 169 M240 123 L296 165 M258 119 L314 162"/>
+    <!-- zigzag edge of the pleats along the front -->
+    <path d="M134 196 l9 -8 l9 6 l9 -8 l9 5 l9 -8 l9 5 l9 -8 l9 5 l9 -7 l9 5 l9 -7 l9 5 l9 -7 l9 5 l9 -7 l9 5 l9 -7 l9 5 l9 -7 l12 -4"/>
+    <!-- frame front shading -->
+    <path d="M150 232 l24 -4 M196 223 l24 -4 M242 215 l24 -4 M288 206 l24 -4 M334 198 l24 -4"/>
+  </g>
+</svg>

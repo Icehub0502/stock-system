@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Drive-shaft (CV joint) boot: rubber bellows with a clamp at each end. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M50 84 L90 84 Q108 43 130 94 Q150 54 170 102 Q190 67 210 110 Q228 80 246 117 Q262 93 278 123 L284 124 L340 124
+             L340 176 L284 176 L278 177 Q262 207 246 183 Q228 220 210 190 Q190 233 170 198 Q150 246 130 206 Q108 257 90 216 L50 216 Z"/>
+    <ellipse cx="50" cy="150" rx="14" ry="66"/>
+    <ellipse cx="50" cy="150" rx="7" ry="44"/>
+    <ellipse cx="340" cy="150" rx="6" ry="26"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="4" stroke-linecap="round">
+    <path d="M62 84 A12 66 0 0 1 62 216 M82 84 A12 66 0 0 1 82 216"/>
+    <path d="M300 124 A5 26 0 0 1 300 176 M316 124 A5 26 0 0 1 316 176"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M130 94 A10 56 0 0 1 130 206 M170 102 A9 48 0 0 1 170 198 M210 110 A8 40 0 0 1 210 190 M246 117 A7 33 0 0 1 246 183 M278 123 A6 27 0 0 1 278 177"/>
+    <path d="M112 190 q6 12 0 22 M152 182 q5 10 0 18 M192 176 q5 8 0 16"/>
+  </g>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Steel strut top cap / spring cap: domed cover with a centre hole. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M80 196 L80 212 A120 36 0 0 0 320 212 L320 196"/>
+    <ellipse cx="200" cy="196" rx="120" ry="36"/>
+    <path d="M128 194 Q136 120 164 110 L236 110 Q264 120 272 194 A72 20 0 0 1 128 194 Z"/>
+    <ellipse cx="200" cy="110" rx="36" ry="11"/>
+    <ellipse cx="200" cy="110" rx="15" ry="5"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M238 122 Q252 150 256 196 M226 120 Q238 150 240 200"/>
+    <path d="M100 222 l20 4 M150 232 l22 2 M212 234 l22 -1 M268 228 l20 -4"/>
+  </g>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 270">
+  <!-- Wheel alignment: a car seen from above with dashed straight-ahead lines
+       through the wheels and the angle of each front wheel marked — the
+       picture every alignment readout shows. Original line drawing. -->
+  <g fill="none" stroke="#111" stroke-width="5" stroke-dasharray="14 10" stroke-linecap="round">
+    <path d="M40 46 H452 M40 224 H452"/>
+  </g>
+  <g fill="#111" stroke="#111" stroke-width="4" stroke-linejoin="round">
+    <rect x="96" y="32" width="66" height="28" rx="8"/>
+    <rect x="96" y="210" width="66" height="28" rx="8"/>
+    <rect x="300" y="32" width="66" height="28" rx="8" transform="rotate(-14 333 46)"/>
+    <rect x="300" y="210" width="66" height="28" rx="8" transform="rotate(14 333 224)"/>
+  </g>
+  <g fill="#fff" stroke="#111" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M70 92 Q70 62 104 60 L330 60 Q396 64 404 110 L404 160 Q396 206 330 210 L104 210 Q70 208 70 178 Z"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M300 82 Q330 135 300 188 L262 176 Q280 135 262 94 Z"/>
+    <path d="M130 86 Q116 135 130 184 L150 178 Q140 135 150 92 Z"/>
+    <path d="M150 92 L262 94 M150 178 L262 176"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="7" stroke-linecap="round">
+    <path d="M333 46 L452 16 M333 224 L452 254"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="8" stroke-linecap="round">
+    <path d="M425 46 A92 92 0 0 0 422 24 M425 224 A92 92 0 0 1 422 246"/>
+  </g>
+</svg>

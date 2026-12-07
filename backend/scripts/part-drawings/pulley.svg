@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Belt idler / tensioner pulley on its arm. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M190 160 L330 236 Q352 250 340 270 Q326 290 304 276 L176 196 Z"/>
+    <circle cx="322" cy="258" r="12"/>
+    <path d="M190 50 L212 50 A90 90 0 0 1 212 230 L190 230"/>
+    <circle cx="190" cy="140" r="90"/>
+    <circle cx="190" cy="140" r="74"/>
+    <circle cx="190" cy="140" r="36"/>
+    <path d="M178 120 L202 120 L214 140 L202 160 L178 160 L166 140 Z"/>
+    <circle cx="190" cy="140" r="7"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M200 52 h10 M206 60 h8 M210 72 h8 M214 220 h-8 M210 212 h-8"/>
+    <circle cx="190" cy="140" r="50"/>
+    <path d="M136 92 a72 72 0 0 1 40 -24"/>
+  </g>
+</svg>

@@ -29,11 +29,33 @@ export default function RepairWorksheetPrintModal({ data, onClose, markPrintedUr
     return () => window.removeEventListener('afterprint', handleAfterPrint);
   }, [markPrintedUrl]);
 
-  const handlePrint = () => {
+  const [preparing, setPreparing] = useState(false);
+
+  // The rows carry part drawings (RepairWorksheetPrintTemplate). Printing right
+  // after the modal opens could catch them half-loaded, so wait until every
+  // drawing in the print copy has decoded. A broken or slow picture must never
+  // block printing: failures are ignored and the wait is capped.
+  const waitForPartImages = () => {
+    const imgs = Array.from(document.querySelectorAll('#repair-worksheet-print-area .rw-img img'));
+    const loaded = Promise.all(imgs.map((img) => img.decode().catch(() => {})));
+    const cap = new Promise((resolve) => { setTimeout(resolve, 5000); });
+    return Promise.race([loaded, cap]);
+  };
+
+  const handlePrint = async () => {
+    if (preparing) return;
+    setPreparing(true);
+    try {
+      await waitForPartImages();
+    } finally {
+      setPreparing(false);
+    }
     window.print();
     setJustPrinted(true);
     setTimeout(() => setJustPrinted(false), 2500);
   };
+
+  const printLabel = preparing ? '⏳ กำลังโหลดรูป…' : (justPrinted ? '✅ พิมพ์แล้วครับ' : '🖨️ พิมพ์');
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -41,8 +63,8 @@ export default function RepairWorksheetPrintModal({ data, onClose, markPrintedUr
         <div className="modal-header print-header">
           <h2>ใบแจ้งซ่อม (ตัวอย่างการพิมพ์)</h2>
           <div className="print-actions">
-            <button className="btn btn-primary" onClick={handlePrint}>
-              {justPrinted ? '✅ พิมพ์แล้วครับ' : '🖨️ พิมพ์'}
+            <button className="btn btn-primary" onClick={handlePrint} disabled={preparing}>
+              {printLabel}
             </button>
             <button className="btn-close" onClick={onClose}>✕</button>
           </div>
@@ -55,8 +77,8 @@ export default function RepairWorksheetPrintModal({ data, onClose, markPrintedUr
         </div>
 
         <div className="modal-footer no-print">
-          <button className="btn btn-primary" onClick={handlePrint}>
-            {justPrinted ? '✅ พิมพ์แล้วครับ' : '🖨️ พิมพ์'}
+          <button className="btn btn-primary" onClick={handlePrint} disabled={preparing}>
+            {printLabel}
           </button>
           <button className="btn btn-secondary" onClick={onClose}>ปิด</button>
         </div>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Shock bump stop: ribbed rubber cone with a centre hole. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M160 52 Q132 86 158 120 Q120 156 152 190 Q110 232 135 264 A65 18 0 0 0 265 264 Q290 232 248 190 Q280 156 242 120 Q268 86 240 52 Z"/>
+    <ellipse cx="200" cy="52" rx="40" ry="12"/>
+    <ellipse cx="200" cy="52" rx="16" ry="5"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="4" stroke-linecap="round">
+    <path d="M158 120 A42 12 0 0 0 242 120"/>
+    <path d="M152 190 A48 14 0 0 0 248 190"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M232 70 q14 20 2 42 M246 136 q16 24 0 46 M252 206 q20 26 4 52"/>
+    <path d="M222 66 q10 22 0 44 M234 140 q12 22 0 44 M240 210 q14 26 2 50"/>
+  </g>
+</svg>

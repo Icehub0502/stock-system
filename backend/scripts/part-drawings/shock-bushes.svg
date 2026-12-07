@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 300">
+  <!-- Shock-eye / top rubber bushes: a pair of stepped rubber grommets and a cup washer. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M60 170 L60 214 A55 16 0 0 0 170 214 L170 170"/>
+    <ellipse cx="115" cy="170" rx="55" ry="16"/>
+    <path d="M85 128 L85 168 A30 9 0 0 0 145 168 L145 128"/>
+    <ellipse cx="115" cy="128" rx="30" ry="9"/>
+    <ellipse cx="115" cy="128" rx="12" ry="4"/>
+    <path d="M230 170 L230 214 A55 16 0 0 0 340 214 L340 170"/>
+    <ellipse cx="285" cy="170" rx="55" ry="16"/>
+    <path d="M255 128 L255 168 A30 9 0 0 0 315 168 L315 128"/>
+    <ellipse cx="285" cy="128" rx="30" ry="9"/>
+    <ellipse cx="285" cy="128" rx="12" ry="4"/>
+    <path d="M150 80 L150 88 A50 14 0 0 0 250 88 L250 80"/>
+    <ellipse cx="200" cy="80" rx="50" ry="14"/>
+    <ellipse cx="200" cy="80" rx="14" ry="4"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M150 180 v34 M160 178 v34 M320 180 v34 M330 178 v34 M134 136 v32 M304 136 v32"/>
+  </g>
+</svg>

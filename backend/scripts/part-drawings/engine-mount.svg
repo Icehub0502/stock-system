@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Engine / gearbox mount: steel base plate, rubber block, steel cap with stud. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- base plate: thickness then top face -->
+    <path d="M40 214 L110 258 L110 274 L40 230 Z"/>
+    <path d="M110 258 L370 238 L370 254 L110 274 Z"/>
+    <path d="M40 214 L300 194 L370 238 L110 258 Z"/>
+    <!-- plate bolt holes with bolts -->
+    <ellipse cx="88" cy="226" rx="17" ry="7"/>
+    <ellipse cx="322" cy="226" rx="17" ry="7"/>
+    <path d="M78 226 v-10 h20 v10"/>
+    <path d="M312 226 v-10 h20 v10"/>
+    <!-- rubber block (cylinder) -->
+    <path d="M128 112 C122 150 126 182 134 220 C170 238 240 238 276 220 C284 182 288 150 282 112 Z"/>
+    <!-- steel cap -->
+    <path d="M132 112 L132 96 A73 22 0 0 1 278 96 L278 112 A73 22 0 0 1 132 112 Z"/>
+    <ellipse cx="205" cy="96" rx="73" ry="22"/>
+    <!-- hex nut and stud -->
+    <path d="M182 96 L182 82 L194 74 L216 74 L228 82 L228 96 L216 104 L194 104 Z"/>
+    <path d="M182 82 L194 90 L216 90 L228 82"/>
+    <path d="M194 90 V104 M216 90 V104"/>
+    <rect x="195" y="22" width="20" height="56" rx="3"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <!-- thread on the stud -->
+    <path d="M195 30 l20 -4 M195 38 l20 -4 M195 46 l20 -4 M195 54 l20 -4 M195 62 l20 -4"/>
+    <!-- rubber bulges and shading -->
+    <path d="M131 150 C170 166 240 166 279 150"/>
+    <path d="M132 186 C170 202 240 202 278 186"/>
+    <path d="M250 126 C254 160 254 190 250 222 M262 124 C266 158 266 192 262 220 M238 128 C241 160 241 190 238 224"/>
+    <!-- plate edge shading -->
+    <path d="M130 266 l20 -2 M170 263 l20 -2 M210 260 l20 -2 M250 257 l20 -2 M290 254 l20 -2"/>
+  </g>
+</svg>

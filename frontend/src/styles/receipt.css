@@ -1737,7 +1737,7 @@
 .rnf-code { text-align: right; margin-top: 6px; font-size: 12px; color: #9ca3af; }
 
 /* ── ใบแจ้งซ่อมแบบใหม่ (RepairWorksheetPrintTemplate.jsx) — หน้าตาแบบ checklist
-   ตัวใหญ่เหมือนของเดิม (.rnf-*) แต่ไม่มีรูปประกอบ ตัวหนังสือใหญ่กว่า และรายการมา
+   ตัวใหญ่เหมือนของเดิม (.rnf-*) มีรูปลายเส้นของอะไหล่ต่อแถว (.rw-img) ตัวหนังสือใหญ่กว่า และรายการมา
    จากใบเสนอราคาโดยตรง (จำนวนแถวไม่ตายตัวเหมือนเดิม) ใช้ prefix rw- แยกขาดจาก
    .rnf-* ทั้งหมด กันไม่ให้แก้ที่นี่กระทบระบบเดิมที่ยังใช้งานคู่ขนานอยู่ ── */
 .rw-page { font-size: 15px; }
@@ -1793,6 +1793,14 @@
 .rw-footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 18px; font-size: 16px; }
 .rw-fill { display: inline-block; min-width: 140px; border-bottom: 1px solid #9aa0a6; padding: 0 24px 2px; font-weight: 700; color: #1d4ed8; }
 .rw-code { text-align: right; margin-top: 8px; font-size: 13px; color: #9ca3af; }
+
+/* Part drawing column. Wider than tall because many parts are long (rack,
+   drive shaft, shock); the drawings are cropped to their own shape, so
+   object-fit: contain lets each one fill the box. 60px tall makes a row about
+   4px taller than a text-only row, and 10 rows still fit one sheet with room
+   to spare (ITEMS_PER_PAGE unchanged). */
+.rw-table td.rw-img { width: 124px; padding: 2px 6px; text-align: center; }
+.rw-img img { display: block; width: 112px; height: 60px; margin: 0 auto; object-fit: contain; }
 
 /* Print the repair notice at roughly half an A4 sheet (≈ A5), on a LANDSCAPE
    sheet. A named @page (referenced via `page: repairNotice`) scopes the

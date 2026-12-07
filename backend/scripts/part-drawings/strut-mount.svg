@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Strut top mount: round steel flange with studs, rubber dome, bearing hole. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M50 190 L50 208 A150 48 0 0 0 350 208 L350 190"/>
+    <ellipse cx="200" cy="190" rx="150" ry="48"/>
+    <path d="M115 140 L115 186 A85 28 0 0 0 285 186 L285 140"/>
+    <ellipse cx="200" cy="140" rx="85" ry="28"/>
+    <ellipse cx="200" cy="140" rx="48" ry="16"/>
+    <ellipse cx="200" cy="140" rx="24" ry="8"/>
+    <rect x="80" y="128" width="18" height="66" rx="3"/>
+    <rect x="302" y="128" width="18" height="66" rx="3"/>
+    <ellipse cx="89" cy="196" rx="18" ry="6"/>
+    <ellipse cx="311" cy="196" rx="18" ry="6"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M80 138 l18 -4 M80 148 l18 -4 M80 158 l18 -4 M80 168 l18 -4 M80 178 l18 -4"/>
+    <path d="M302 138 l18 -4 M302 148 l18 -4 M302 158 l18 -4 M302 168 l18 -4 M302 178 l18 -4"/>
+    <path d="M118 162 A84 26 0 0 0 282 162"/>
+    <path d="M250 168 v40 M262 164 v38 M272 158 v36"/>
+    <path d="M110 226 l22 4 M160 236 l22 2 M220 238 l22 -1 M276 230 l22 -4"/>
+  </g>
+</svg>

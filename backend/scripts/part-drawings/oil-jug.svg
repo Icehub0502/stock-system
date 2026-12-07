@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 420">
+  <!-- Engine oil jug (gallon) with handle, cap and label. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- side face for depth -->
+    <path d="M292 124 L326 108 L326 360 L292 382 Z"/>
+    <!-- handle -->
+    <path d="M198 118 L214 64 Q218 54 230 54 L292 54 Q304 54 304 66 L304 112 L326 108 L326 64 Q326 34 296 34 L226 34 Q200 34 192 60 L176 118 Z"/>
+    <!-- body -->
+    <path d="M108 140 Q108 118 128 112 L190 110 L292 124 L292 362 Q292 382 272 382 L128 382 Q108 382 108 362 Z"/>
+    <!-- handle hole -->
+    <path d="M226 74 L284 74 L284 112 L216 112 Z"/>
+    <!-- neck and cap -->
+    <rect x="128" y="82" width="52" height="32" rx="4"/>
+    <rect x="120" y="50" width="68" height="34" rx="6"/>
+    <!-- label -->
+    <rect x="132" y="176" width="136" height="164" rx="10"/>
+    <!-- oil drop on label -->
+    <path d="M200 206 C186 230 174 246 174 262 A26 26 0 0 0 226 262 C226 246 214 230 200 206 Z"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <!-- cap ridges -->
+    <path d="M132 56 v24 M144 56 v24 M156 56 v24 M168 56 v24 M180 56 v24"/>
+    <!-- fake text lines on the label -->
+    <path d="M154 306 h92 M164 322 h72"/>
+    <!-- shine on the drop -->
+    <path d="M188 262 a12 12 0 0 0 10 12"/>
+    <!-- side shading -->
+    <path d="M300 140 v214 M310 134 v214 M318 128 v214"/>
+    <!-- level window -->
+    <path d="M118 150 v214"/>
+  </g>
+</svg>

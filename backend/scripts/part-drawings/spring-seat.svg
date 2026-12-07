@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300">
+  <!-- Lower spring seat plate: dished steel plate with a raised collar. Original line drawing. -->
+  <g fill="#fff" stroke="#111" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M60 170 L60 186 A140 42 0 0 0 340 186 L340 170"/>
+    <ellipse cx="200" cy="170" rx="140" ry="42"/>
+    <ellipse cx="200" cy="170" rx="110" ry="32"/>
+    <path d="M140 150 L140 168 A60 18 0 0 0 260 168 L260 150"/>
+    <ellipse cx="200" cy="150" rx="60" ry="18"/>
+    <ellipse cx="200" cy="150" rx="32" ry="10"/>
+    <path d="M300 164 L322 150 L330 160 L310 176 Z"/>
+  </g>
+  <g fill="none" stroke="#111" stroke-width="3" stroke-linecap="round">
+    <path d="M90 170 l-14 6 M120 196 l-8 10 M170 204 l-3 11 M230 204 l3 11 M280 196 l8 10 M310 170 l14 6"/>
+    <path d="M232 156 v14 M244 154 v14"/>
+  </g>
+</svg>

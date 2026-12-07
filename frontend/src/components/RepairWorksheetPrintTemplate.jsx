@@ -1,13 +1,22 @@
 import React from 'react';
 import { useDocHeader } from '../hooks/useDocHeader';
+import { partImageFor } from '../utils/partImages';
 
 // ใบแจ้งซ่อมแบบใหม่ — ให้หน้าตาเหมือนใบแจ้งซ่อมกระดาษแบบเดิม (checklist ตัวใหญ่
 // ติ๊ก ✓ ไม่ใช่ตารางใบเสร็จ/ใบเสนอราคา) แต่รายการมาจากใบเสนอราคาที่เลือกไว้แล้ว
 // โดยตรง ไม่ต้องติ๊กเลือกซ้ำเอง (ต่างจาก RepairNoticePrintTemplate.jsx เดิมที่เป็น
-// checklist 9 หมวดตายตัว มีรูปประกอบ) — ตั้งใจไม่ใช้รูปประกอบเลยและไม่แชร์ class
-// ร่วมกับ .rnf-* ของระบบเดิม (ดู styles/receipt.css) กันไม่ให้ปรับที่นี่กระทบของเดิม
-// โดยไม่ตั้งใจ ใช้ .doc-page เป็น wrapper ร่วม (แค่กำหนดขนาด A4/ระยะขอบ) เหมือน
-// เอกสารอื่นทุกใบในระบบ
+// checklist 9 หมวดตายตัว)
+//
+// Each row shows a small line drawing of the part (owner's request, Dec 2026) so
+// technicians see at a glance which piece to replace. The picture is guessed
+// from the item name by utils/partImages.js; rows it cannot name (labour,
+// alignment, pieces with no drawing) keep the picture cell empty. Drawings are
+// black-and-white line art from public/part-thumbs/ so a mono printer is fine.
+// RepairWorksheetPrintModal waits for them to load before printing.
+//
+// Still no shared classes with .rnf-* of the old form (see styles/receipt.css),
+// so tweaks here cannot change the old form by accident. .doc-page is the
+// common A4 wrapper used by every document in the system.
 const ITEMS_PER_PAGE = 10;
 
 function formatThaiDate(dateInput) {
@@ -75,19 +84,26 @@ export default function RepairWorksheetPrintTemplate({ data, header: headerOverr
 
             <table className="rw-table">
               <tbody>
-                {pageItems.map((it, idx) => (
-                  <tr key={startNo + idx}>
-                    <td className="rw-num"><span>{startNo + idx + 1}</span></td>
-                    <td className="rw-part">
-                      {it.product_name}
-                      {it.quantity > 1 && <span className="rw-qty"> x{it.quantity}</span>}
-                    </td>
-                    <td className="rw-ans"><span className="rw-box rw-box-on">✓</span></td>
-                  </tr>
-                ))}
+                {pageItems.map((it, idx) => {
+                  const imgSrc = partImageFor(it.product_name);
+                  return (
+                    <tr key={startNo + idx}>
+                      <td className="rw-num"><span>{startNo + idx + 1}</span></td>
+                      <td className="rw-img">
+                        {imgSrc && <img src={imgSrc} alt={it.product_name} loading="eager" />}
+                      </td>
+                      <td className="rw-part">
+                        {it.product_name}
+                        {it.quantity > 1 && <span className="rw-qty"> x{it.quantity}</span>}
+                      </td>
+                      <td className="rw-ans"><span className="rw-box rw-box-on">✓</span></td>
+                    </tr>
+                  );
+                })}
                 {Array.from({ length: ITEMS_PER_PAGE - pageItems.length }).map((_, idx) => (
                   <tr key={`blank-${idx}`} className="rw-row-blank">
                     <td className="rw-num">&nbsp;</td>
+                    <td className="rw-img" />
                     <td className="rw-part">&nbsp;</td>
                     <td className="rw-ans"><span className="rw-box" /></td>
                   </tr>
