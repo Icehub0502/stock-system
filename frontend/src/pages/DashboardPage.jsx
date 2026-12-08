@@ -5,6 +5,7 @@ import { useAuth } from "../context/AuthContext";
 import { hasRole } from "../utils/roles";
 import PaymentBreakdown from "../components/PaymentBreakdown";
 import PartsTodoTiles from "../components/PartsTodoTiles";
+import ExportAllExcelButton from "../components/ExportAllExcelButton";
 import { PARTS_FLOW } from "../utils/features";
 import { methodsFromObject, mergeByMethod } from "../utils/paymentMethods";
 
@@ -64,6 +65,8 @@ export default function DashboardPage() {
   // office staff get the same page without those parts (the API refuses them anyway)
   const { user } = useAuth();
   const canSeeSales = hasRole(user, 'manager');
+  // the full export holds every customer's phone number: owner and managers only, not the accountant
+  const canExportAll = canSeeSales && user?.role !== 'accountant';
   const [todaySummary, setTodaySummary] = useState({ bill_count: 0, customer_count: 0, total_revenue: 0 });
   const [todayMethods, setTodayMethods] = useState([]);
   const [monthMethods, setMonthMethods] = useState([]);
@@ -145,6 +148,11 @@ export default function DashboardPage() {
           <h1>แดชบอร์ด</h1>
           <p className="subtitle">ภาพรวมยอดขายและสต๊อกวันนี้</p>
         </div>
+        {canExportAll && (
+          <div className="quotation-actions">
+            <ExportAllExcelButton />
+          </div>
+        )}
       </div>
 
       {loading ? (
