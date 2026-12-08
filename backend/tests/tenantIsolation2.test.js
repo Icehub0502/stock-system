@@ -361,11 +361,11 @@ describe('claims, repair notices, catalogues', () => {
   });
 
   test('service items, quote part prices, product costs', async () => {
-    const si = await request(app).post('/api/service-items').set(as(tokenA)).send({ category: 'ISO2', product_name: 'ISO2 item' });
+    const si = await request(app).post('/api/service-items').set(as(tokenA)).send({ category: 'อื่นๆ', product_name: 'ISO2 item' });
     expect(si.status).toBe(201);
     const siId = si.body.data.id;
     expect((await request(app).get('/api/service-items?search=ISO2').set(as(tokenB))).body.data).toEqual([]);
-    expect((await request(app).put(`/api/service-items/${siId}`).set(as(tokenB)).send({ category: 'x', product_name: 'x' })).status).toBe(404);
+    expect((await request(app).put(`/api/service-items/${siId}`).set(as(tokenB)).send({ category: 'อื่นๆ', product_name: 'x' })).status).toBe(404);
     expect((await request(app).get(`/api/service-items/${siId}/components`).set(as(tokenB))).body.data).toEqual([]);
     expect((await request(app).delete(`/api/service-items/${siId}`).set(as(tokenB))).status).toBe(404);
     await pool.query('DELETE FROM service_items WHERE id = ?', [siId]);

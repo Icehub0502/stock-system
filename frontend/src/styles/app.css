@@ -5461,6 +5461,65 @@ body:has(.modal-backdrop) .page-fade-in {
   color: #1f1300;
 }
 
+/* CatalogPicker.jsx — the picker opens on "ใช้บ่อย" instead of the whole catalogue; chips carry the item count,
+   the secondary categories fold under "หมวดอื่น ▾" */
+.jdp-category-chip-count {
+  font-weight: 500;
+  opacity: 0.75;
+  margin-left: 2px;
+}
+.jdp-category-chip.jdp-category-more {
+  background: #fff;
+  border-style: dashed;
+}
+.jdp-category-chip.jdp-category-more.open {
+  background: #eff6ff;
+  border-style: solid;
+}
+.jdp-category-bar-secondary {
+  margin-top: -6px;
+  padding: 8px;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+.jdp-picker-heading {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #6b7280;
+}
+.jdp-picker-more {
+  display: block;
+  margin: -6px 0 16px;
+  padding: 8px 14px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d4ed8;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.jdp-picker-more:hover { background: #eff6ff; }
+.jdp-picker-more-note {
+  margin: -6px 0 16px;
+  font-size: 0.85rem;
+  color: #6b7280;
+}
+/* phones: the main chips stay on one row that scrolls sideways, so the items stay close to the search box */
+@media (max-width: 640px) {
+  .jdp-category-bar.jdp-category-bar-main {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .jdp-category-bar.jdp-category-bar-main::-webkit-scrollbar { display: none; }
+  .jdp-category-bar-main .jdp-category-chip { flex: 0 0 auto; }
+}
+
 /* รายการที่เลือกไว้ — โชว์ตลอดไม่ว่าจะกรองหมวดหมู่ไหนอยู่ (แก้ปัญหาเดิม: ติ๊ก
    แล้วเปลี่ยนหมวดหมู่ มองไม่เห็นว่าเลือกอะไรไว้บ้าง) รวมทั้งของเดิมที่มีอยู่แล้ว
    ในใบเสนอราคาและของที่เพิ่งติ๊กเพิ่ม แก้จำนวน/ราคา/ลบได้ตรงนี้เลย */

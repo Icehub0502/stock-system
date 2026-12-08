@@ -2,6 +2,34 @@ const express = require('express');
 const pool = require('../db/pool');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { ownsRow } = require('../utils/tenant');
+const { normalizeName } = require('../utils/normalizeName');
+const { isServiceCategory, cleanCategoryText } = require('../utils/serviceCategories');
+
+// How far back "ใช้บ่อย" (frequently used) looks
+const USAGE_DAYS = 90;
+const usageKey = (name) => normalizeName(cleanCategoryText(name));
+
+// Bills (receipts) of the shop in the last USAGE_DAYS days that carry each item, matched by name: receipt lines
+// keep only the printed name (service_item_id is almost never filled), so the name with spaces, case and
+// punctuation ignored is the link. Returns Map(usageKey -> number of bills).
+async function loadUsageByName(shopId) {
+  const [rows] = await pool.query(
+    `SELECT ri.product_name_snapshot AS name, COUNT(DISTINCT ri.receipt_id) AS bills
+     FROM receipt_items ri
+     JOIN receipts r ON r.id = ri.receipt_id AND r.shop_id = ?
+     WHERE r.receipt_date >= CURDATE() - INTERVAL ? DAY
+     GROUP BY ri.product_name_snapshot`,
+    [shopId, USAGE_DAYS]
+  );
+  const usage = new Map();
+  rows.forEach((r) => {
+    const key = usageKey(r.name);
+    if (key) usage.set(key, (usage.get(key) || 0) + Number(r.bills));
+  });
+  return usage;
+}
+
+const CATEGORY_ERROR = 'หมวดหมู่ไม่ถูกต้อง กรุณาเลือกหมวดจากรายการที่มีให้';
 
 const router = express.Router();
 router.use(authenticate);
@@ -28,6 +56,11 @@ router.get('/', requireRole('office'), async (req, res) => {
       query += ' LIMIT 200';
     }
     const [rows] = await pool.execute(query, params);
+    // ?with_usage=1: how many bills of this shop used each item lately (the item picker's "ใช้บ่อย")
+    if (req.query.with_usage === '1') {
+      const usage = await loadUsageByName(req.shopId);
+      rows.forEach((r) => { r.usage_count = usage.get(usageKey(r.product_name)) || 0; });
+    }
     res.json({ success: true, data: rows });
   } catch (err) {
     console.error('Error loading service items:', err);
@@ -68,6 +101,9 @@ router.post('/', requireRole('office'), async (req, res) => {
   const { category, product_name, warranty_id, is_set, components } = req.body;
   if (!category || !product_name) {
     return res.status(400).json({ error: 'กรุณากรอกข้อมูลรายการสินค้า/บริการให้ครบถ้วน' });
+  }
+  if (!isServiceCategory(category)) {
+    return res.status(400).json({ error: CATEGORY_ERROR });
   }
   if (is_set && (!Array.isArray(components) || components.filter((c) => c.component_name?.toString().trim()).length === 0)) {
     return res.status(400).json({ error: 'กรุณาเพิ่มรายการย่อยอย่างน้อยหนึ่งรายการสำหรับชุดสินค้า' });
@@ -112,6 +148,9 @@ router.put('/:id', requireRole('office'), async (req, res) => {
   const { category, product_name, warranty_id, is_active, is_set, components } = req.body;
   if (!category || !product_name) {
     return res.status(400).json({ error: 'กรุณากรอกข้อมูลรายการสินค้า/บริการให้ครบถ้วน' });
+  }
+  if (!isServiceCategory(category)) {
+    return res.status(400).json({ error: CATEGORY_ERROR });
   }
   if (is_set && (!Array.isArray(components) || components.filter((c) => c.component_name?.toString().trim()).length === 0)) {
     return res.status(400).json({ error: 'กรุณาเพิ่มรายการย่อยอย่างน้อยหนึ่งรายการสำหรับชุดสินค้า' });

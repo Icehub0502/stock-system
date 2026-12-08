@@ -15,6 +15,8 @@ import RepairWorksheetPrintModal from '../components/RepairWorksheetPrintModal';
 import WarrantyNumberCard from '../components/WarrantyNumberCard';
 import ReworkJobPanel from '../components/ReworkJobPanel';
 import JobPartsSection from '../components/JobPartsSection';
+import CatalogPicker from '../components/CatalogPicker';
+import ServiceCategorySelect from '../components/ServiceCategorySelect';
 import { CASE_BADGE_LABEL } from '../utils/claimCases';
 import CarModelPicker from '../components/CarModelPicker';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
@@ -72,8 +74,6 @@ export default function JobDetailPage() {
   const [catalogParts, setCatalogParts] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [partSearch, setPartSearch] = useState('');
   const [selectedParts, setSelectedParts] = useState({});
   // ลำดับที่แท้จริงของรายการที่เลือก — เก็บแยกจาก selectedParts เพราะคีย์บางตัวเป็น
   // ตัวเลขล้วน (part.id จากแคตตาล็อก) ซึ่งตาม JS spec คีย์ตัวเลขจะถูกเรียงจากน้อยไป
@@ -335,10 +335,13 @@ export default function JobDetailPage() {
     if (!job) return;
     setCatalogLoading(true);
     setCatalogError('');
-    client.get('/service-items')
+    // with_usage: how many bills used each item in the last 90 days, for the picker's "ใช้บ่อย" (CatalogPicker)
+    client.get('/service-items', { params: { with_usage: 1 } })
       .then((res) => setCatalogParts(
         (res.data.data || [])
-          .map((si) => ({ id: si.id, part_name: si.product_name, category: si.category, kind: si.is_set ? 'set' : 'part' }))
+          .map((si) => ({
+            id: si.id, part_name: si.product_name, category: si.category, kind: si.is_set ? 'set' : 'part', usage_count: si.usage_count || 0,
+          }))
       ))
       .catch((err) => setCatalogError(err.response?.data?.error || 'โหลดรายการสินค้า/บริการไม่สำเร็จ'))
       .finally(() => setCatalogLoading(false));
@@ -634,31 +637,10 @@ export default function JobDetailPage() {
     setDragTargetIndex(null);
   }
 
-  const catalogCategories = useMemo(() => {
-    const seen = new Set();
-    const list = [];
-    catalogParts.forEach((p) => {
-      if (p.category && !seen.has(p.category)) {
-        seen.add(p.category);
-        list.push(p.category);
-      }
-    });
-    return list;
-  }, [catalogParts]);
-
-  // พิมพ์ค้นหาได้ (แคตตาล็อกอะไหล่ยาวขึ้นเรื่อย ๆ เลื่อนหาด้วยตาไม่ไหวแล้ว) — แยกคำด้วย
-  // ช่องว่างแล้วต้องมีครบทุกคำ (เช่น "โช๊ค showa") ตรงกับชื่อหรือหมวดหมู่ก็ได้ ตอนมีคำ
-  // ค้นหาจะค้นข้ามทุกหมวดเลย ไม่ติดชิปหมวดที่เลือกค้างไว้ ไม่งั้นพิมพ์แล้วไม่เจอเพราะ
-  // ชิปกรองอยู่ ทั้งที่ของอยู่อีกหมวด
-  const searchTokens = partSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filteredCatalogParts = searchTokens.length > 0
-    ? catalogParts.filter((p) => {
-        const haystack = `${p.part_name || ''} ${p.category || ''}`.toLowerCase();
-        return searchTokens.every((t) => haystack.includes(t));
-      })
-    : categoryFilter
-      ? catalogParts.filter((p) => p.category === categoryFilter)
-      : catalogParts;
+  // A promo set is "picked" when any of its expanded lines is in the list; a plain item by its own key (see togglePart)
+  const isCatalogPartSelected = (part) => (part.kind === 'set'
+    ? Object.values(selectedParts).some((it) => it.setId === part.id)
+    : Boolean(selectedParts[part.id]));
 
   // ยึด orderedKeys เป็นแหล่งความจริงของลำดับ (ดูคอมเมนต์ตอนประกาศ state) แทน
   // Object.values(selectedParts) ที่ไม่รับประกันลำดับเมื่อมีคีย์ตัวเลขปนอยู่
@@ -695,21 +677,22 @@ export default function JobDetailPage() {
       setAddPartError('กรุณากรอกชื่อสินค้า/บริการ');
       return;
     }
-    if (!newPart.category.trim()) {
-      setAddPartError('กรุณากรอกหมวดหมู่');
+    if (!newPart.category) {
+      setAddPartError('กรุณาเลือกหมวดหมู่');
       return;
     }
     setAddingPart(true);
     setAddPartError('');
     try {
       const res = await client.post('/service-items', {
-        category: newPart.category.trim(),
+        category: newPart.category,
         product_name: newPart.part_name.trim(),
       });
       const created = {
         id: res.data.data.id,
         part_name: newPart.part_name.trim(),
-        category: newPart.category.trim(),
+        category: newPart.category,
+        usage_count: 0,
       };
       setCatalogParts((prev) => [...prev, created]);
       setSelectedParts((prev) => ({
@@ -1277,68 +1260,7 @@ export default function JobDetailPage() {
           {catalogLoading || itemsLoading ? (
             <div className="loading">กำลังโหลดรายการสินค้า/บริการ...</div>
           ) : (
-            <>
-              <div className="jdp-part-search">
-                <input
-                  type="search"
-                  placeholder="พิมพ์ค้นหาอะไหล่/รายการ เช่น โช๊ค, ลูกหมาก, น้ำมัน..."
-                  value={partSearch}
-                  onChange={(e) => setPartSearch(e.target.value)}
-                />
-                {partSearch && (
-                  <button type="button" onClick={() => setPartSearch('')} aria-label="ล้างคำค้นหา">✕</button>
-                )}
-              </div>
-              {catalogCategories.length > 0 && (
-                <div className="jdp-category-bar">
-                  <button
-                    type="button"
-                    className={`jdp-category-chip ${!categoryFilter ? 'active' : ''}`}
-                    onClick={() => setCategoryFilter('')}
-                  >
-                    ทั้งหมด
-                  </button>
-                  {catalogCategories.map((cat) => (
-                    <button
-                      type="button"
-                      key={cat}
-                      className={`jdp-category-chip ${categoryFilter === cat ? 'active' : ''}`}
-                      onClick={() => setCategoryFilter(cat)}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {filteredCatalogParts.length === 0 ? (
-                <p className="empty-message">
-                  {searchTokens.length > 0
-                    ? `ไม่พบรายการที่ตรงกับ "${partSearch.trim()}" — ลองคำอื่น หรือเพิ่มใหม่ได้ด้านล่าง`
-                    : 'ยังไม่มีรายการสินค้า/บริการในระบบ — เพิ่มใหม่ได้ด้านล่าง'}
-                </p>
-              ) : (
-                <div className="jdp-item-grid">
-                  {filteredCatalogParts.map((part) => {
-                    const selected = part.kind === 'set'
-                      ? Object.values(selectedParts).some((it) => it.setId === part.id)
-                      : selectedParts[part.id];
-                    return (
-                      <button
-                        type="button"
-                        key={part.id}
-                        className={`jdp-item-btn ${selected ? 'active' : ''} ${part.kind === 'set' ? 'jdp-item-set' : ''}`}
-                        onClick={() => togglePart(part)}
-                      >
-                        {selected && <span className="jdp-item-check">✓</span>}
-                        {part.part_name}
-                        {part.kind === 'set' && <span className="jdp-item-set-badge">ชุดโปร</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </>
+            <CatalogPicker parts={catalogParts} isSelected={isCatalogPartSelected} onToggle={togglePart} />
           )}
 
           <div className="jdp-add-part">
@@ -1355,15 +1277,10 @@ export default function JobDetailPage() {
                   onChange={(e) => setNewPart({ ...newPart, part_name: e.target.value })}
                 />
                 <label>หมวดหมู่</label>
-                <input
-                  type="text"
-                  list="jdp-category-options"
+                <ServiceCategorySelect
                   value={newPart.category}
-                  onChange={(e) => setNewPart({ ...newPart, category: e.target.value })}
+                  onChange={(category) => setNewPart({ ...newPart, category })}
                 />
-                <datalist id="jdp-category-options">
-                  {catalogCategories.map((c) => <option key={c} value={c} />)}
-                </datalist>
                 {addPartError && <p className="error-text">{addPartError}</p>}
                 <div className="modal-actions">
                   <button type="submit" className="btn-primary" disabled={addingPart}>

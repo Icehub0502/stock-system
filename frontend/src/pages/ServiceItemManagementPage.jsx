@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import client from '../api/client';
+import ServiceCategorySelect from '../components/ServiceCategorySelect';
+import { SERVICE_CATEGORIES } from '../utils/serviceCategories';
 
 const emptyForm = { category: '', product_name: '', warranty_id: '', is_set: false, components: [{ component_name: '', default_qty: 1 }] };
 
@@ -114,6 +116,10 @@ export default function ServiceItemManagementPage() {
       setError('กรุณากรอกหมวดและชื่อรายการ');
       return;
     }
+    if (!SERVICE_CATEGORIES.includes(form.category)) {
+      setError('กรุณาเลือกหมวดจากรายการ (หมวดเดิมของรายการนี้ไม่อยู่ในรายชื่อหมวดมาตรฐานแล้ว)');
+      return;
+    }
     if (form.is_set && form.components.filter((c) => c.component_name.trim()).length === 0) {
       setError('กรุณาเพิ่มรายการย่อยของชุดอย่างน้อยหนึ่งรายการ');
       return;
@@ -217,11 +223,11 @@ export default function ServiceItemManagementPage() {
             {error && <div className="error-message">{error}</div>}
             <form onSubmit={saveItem} className="modal-form">
               <div className="form-group">
-                <label>หมวด</label>
-                <input
-                  type="text"
+                <label htmlFor="service-item-category">หมวด</label>
+                <ServiceCategorySelect
+                  id="service-item-category"
                   value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  onChange={(category) => setForm({ ...form, category })}
                   required
                 />
               </div>
