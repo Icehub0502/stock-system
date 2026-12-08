@@ -9,7 +9,7 @@ import { useBranchIdentity } from "../hooks/useDocHeader";
 import { PARTS_FLOW } from "../utils/features";
 
 // the stockman sees only the stock pages of their work (the server refuses the rest)
-const STOCKMAN_PAGES = ["/stock-all", "/receipts", "/stock-count", "/pick-slips"];
+const STOCKMAN_PAGES = ["/stock-all", "/receipts", "/stock-count"];
 function navCategoriesFor(user) {
   if (!isStockman(user)) return NAV_CATEGORIES;
   return NAV_CATEGORIES.filter((c) => c.key === "stock")
@@ -27,7 +27,6 @@ const NAV_CATEGORIES = [
       // the parts flow's switch: utils/features.js
       ...(PARTS_FLOW ? [
         { to: "/parts-orders", label: "ต้องสั่ง", movesStock: true, notFor: ["stockman"] },
-        { to: "/pick-slips", label: "ใบที่รอหยิบ", movesStock: true },
       ] : []),
       { to: "/receipts", label: "บิลรับของเข้า", notFor: ["sales"] },
       { to: "/product-costs", label: "ต้นทุนสินค้า", min: "manager" },

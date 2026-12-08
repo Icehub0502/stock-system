@@ -162,7 +162,7 @@ td > .jp-pair { margin-left: 0; }
 .ps-waiting ul { margin: 4px 0 0; padding-left: 18px; }
 
 /* home page: the office's three parts counts */
-.parts-todo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.parts-todo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .parts-todo-tile { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; color: inherit; text-decoration: none; }
 a.parts-todo-tile:hover, a.parts-todo-tile:focus-visible { border-color: #2563eb; }
 .parts-todo-warn { background: #fff7ed; border-color: #fdba74; }

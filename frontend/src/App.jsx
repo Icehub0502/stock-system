@@ -82,8 +82,8 @@ function Home() {
   // utils/isQueueHost.js) — พาไปหน้ารายการงานแทนเสมอไม่ว่า role ไหน
   if (isQueueHost()) return <Navigate to="/jobs" replace />;
   if (user.role === "owner") return <Navigate to="/owner" replace />;
-  // the stockman starts on ใบที่รอหยิบ (the stock list while the parts flow is switched off in utils/features.js)
-  if (user.role === "stockman") return <Navigate to={PARTS_FLOW ? "/pick-slips" : "/stock-all"} replace />;
+  // the stockman starts on the stock list; pick slips reach him on paper (their QR opens /pick-slips/:id)
+  if (user.role === "stockman") return <Navigate to="/stock-all" replace />;
   return hasRole(user, "office") ? (
     <Navigate to="/dashboard" replace />
   ) : (
@@ -395,22 +395,12 @@ function AppRoutes() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="/pick-slips"
-            element={
-              // ใบที่รอหยิบ / ต้องสั่ง follow the switch in utils/features.js
-              PARTS_FLOW ? (
-                <ProtectedRoute roles={["office"]} notFor={["sales"]}>
-                  <PickSlipPage />
-                </ProtectedRoute>
-              ) : (
-                <Navigate to="/" replace />
-              )
-            }
-          />
+          {/* the list of slips (ใบที่รอหยิบ) was removed 2026-12-08: slips are printed from the job page */}
+          <Route path="/pick-slips" element={<Navigate to="/" replace />} />
           <Route
             path="/pick-slips/:id"
             element={
+              // follows the switch in utils/features.js
               PARTS_FLOW ? (
                 <ProtectedRoute roles={["office"]} notFor={["sales"]}>
                   <PickSlipPage />

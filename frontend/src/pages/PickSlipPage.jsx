@@ -9,8 +9,7 @@ import { formatDbDateTime } from '../utils/format';
 import '../styles/stockCount.css';
 
 // ใบหยิบอะไหล่: the office prints a slip of the parts on the shelf kept for a car (from อะไหล่ของรถ on the job page) and
-// hands it to the stockman. The same slips are on his phone (ใบที่รอหยิบ, his home page); the QR on the paper opens one
-// too. He scans each part off the shelf: every scan pays that part out to the car. The office scans in his place when
+// hands it to the stockman; the QR on the paper opens it on his phone. He scans each part off the shelf: every scan pays that part out to the car. The office scans in his place when
 // he is away.
 // Data from /pick-slips (backend/src/routes/pickSlips.routes.js).
 
@@ -34,55 +33,6 @@ function scannedCode(raw) {
 // a code without case or separators: ABC-123 and abc123 are the same code
 function compact(text) {
   return String(text ?? '').toUpperCase().replace(/[\s\-_./]/g, '');
-}
-
-// a new slip printed at the office shows up on the stockman's phone without reloading
-const LIST_REFRESH_MS = 30000;
-
-function SlipList() {
-  const [slips, setSlips] = useState(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const load = () => client.get('/pick-slips').then((res) => { setSlips(res.data.data); setError(''); })
-      .catch((err) => setError(errorOf(err, 'โหลดไม่สำเร็จ')));
-    load();
-    const timer = setInterval(load, LIST_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, []);
-  const open = (slips || []).filter((s) => ['open', 'partial'].includes(s.status));
-  const closed = (slips || []).filter((s) => !['open', 'partial'].includes(s.status));
-  const Item = ({ s }) => (
-    <li>
-      <Link to={`/pick-slips/${s.id}`} className="sc-round">
-        <span className="sc-round-title">{s.slip_no}</span>
-        <span className={`sc-chip ps-chip-${s.status}`}>{s.status_label}</span>
-        <span>{s.car.text} · {s.car.vehicle}</span>
-        <span className="sc-muted">หยิบแล้ว {s.picked}/{s.qty} ชิ้น · พิมพ์เมื่อ {formatDbDateTime(s.issued_at)} โดย {s.issued_by_name || '-'}</span>
-      </Link>
-    </li>
-  );
-  return (
-    <div className="quotation-page stock-count-page">
-      <div className="quotation-header">
-        <div>
-          <h1>ใบที่รอหยิบ</h1>
-          <p className="subtitle">ใบที่ออฟฟิศพิมพ์ให้ ขึ้นที่นี่ด้วย — เปิดใบ หยิบตามชั้น แล้วสแกนอะไหล่ทีละชิ้นเพื่อตัดสต๊อก</p>
-        </div>
-      </div>
-      {error && <div className="error-message">{error}</div>}
-      <div className="dash-panel">
-        <div className="dash-panel-title">รอหยิบ ({open.length})</div>
-        {!slips ? <div className="loading">กำลังโหลด...</div> : open.length === 0 ? <div className="empty-message">ไม่มีใบที่รอหยิบ</div>
-          : <ul className="sc-rounds">{open.map((s) => <Item key={s.id} s={s} />)}</ul>}
-      </div>
-      {closed.length > 0 && (
-        <div className="dash-panel">
-          <div className="dash-panel-title">ปิดแล้ว (3 วันล่าสุด)</div>
-          <ul className="sc-rounds">{closed.map((s) => <Item key={s.id} s={s} />)}</ul>
-        </div>
-      )}
-    </div>
-  );
 }
 
 function SlipDetail({ id }) {
@@ -164,7 +114,6 @@ function SlipDetail({ id }) {
     <div className="quotation-page stock-count-page">
       <div className="quotation-header ps-noprint">
         <div>
-          <Link to="/pick-slips" className="sc-link">← ใบที่รอหยิบ</Link>
           <h1>{slip.slip_no} <span className={`sc-chip ps-chip-${slip.status}`}>{slip.status_label}</span></h1>
           <p className="subtitle">{slip.car.text} · {slip.car.vehicle} · หยิบแล้ว {totals.picked}/{totals.qty} ชิ้น · เรียงตามชั้น</p>
         </div>
@@ -247,5 +196,5 @@ function SlipDetail({ id }) {
 
 export default function PickSlipPage() {
   const { id } = useParams();
-  return id ? <SlipDetail id={id} /> : <SlipList />;
+  return <SlipDetail id={id} />;
 }

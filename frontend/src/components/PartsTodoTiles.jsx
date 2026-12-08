@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import client from '../api/client';
 import '../styles/stockCount.css';
 
-// The home page's three parts counts for the office (owner 2026-12-04): what to order (ต้องสั่ง), the slips waiting for
-// the stockman, and the cars with parts on the shelf that no slip lists yet — each a tap away from where it is done.
+// The home page's parts counts for the office (owner 2026-12-04): what to order (ต้องสั่ง) and the cars with parts on
+// the shelf that no slip lists yet — each a tap away from where it is done.
 // Hidden where the branch has not switched อะไหล่ของรถ on. Data from GET /job-parts/summary.
 export default function PartsTodoTiles() {
   const [data, setData] = useState(null);
@@ -22,10 +22,6 @@ export default function PartsTodoTiles() {
           <span className="parts-todo-label">🛒 ต้องสั่ง</span>
           <span className="parts-todo-value">{data.order_suppliers} ร้าน</span>
           <span className="sc-muted">{data.order_parts} รายการ</span>
-        </Link>
-        <Link to="/pick-slips" className="parts-todo-tile">
-          <span className="parts-todo-label">📦 รอสต๊อกหยิบ</span>
-          <span className="parts-todo-value">{data.slips_waiting} ใบ</span>
         </Link>
         <div className={`parts-todo-tile ${data.cars_to_print > 0 ? 'parts-todo-ok' : ''}`}>
           <span className="parts-todo-label">✅ พร้อมพิมพ์ใบ</span>
