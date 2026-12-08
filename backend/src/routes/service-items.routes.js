@@ -1,6 +1,6 @@
 const express = require('express');
 const pool = require('../db/pool');
-const { authenticate, requireRole } = require('../middleware/auth');
+const { authenticate, requireRole, roleRank } = require('../middleware/auth');
 const { ownsRow } = require('../utils/tenant');
 const { normalizeName } = require('../utils/normalizeName');
 const { isServiceCategory, cleanCategoryText } = require('../utils/serviceCategories');
@@ -30,6 +30,18 @@ async function loadUsageByName(shopId) {
 }
 
 const CATEGORY_ERROR = 'หมวดหมู่ไม่ถูกต้อง กรุณาเลือกหมวดจากรายการที่มีให้';
+
+// part_type: the picture of the part on the repair worksheet — a picture key of frontend/src/utils/partImages.js (Thai
+// words, digits, "-" and "+"), 'none' for "no picture", or NULL to guess it from the name. Managers set it (plan step 4
+// of docs/plans/repair-worksheet-part-images.md). Returns undefined when the field was not sent, so it is left as is.
+const PART_TYPE_ERROR = 'ประเภทอะไหล่ไม่ถูกต้อง';
+function parsePartType(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text && text.length <= 50 && /^[\p{L}\p{M}\p{N} +-]+$/u.test(text) ? text : false;
+}
+const maySetPartType = (user) => roleRank(user?.role) >= roleRank('manager');
 
 const router = express.Router();
 router.use(authenticate);
@@ -105,6 +117,8 @@ router.post('/', requireRole('office'), async (req, res) => {
   if (!isServiceCategory(category)) {
     return res.status(400).json({ error: CATEGORY_ERROR });
   }
+  const partType = maySetPartType(req.user) ? parsePartType(req.body.part_type) : undefined;
+  if (partType === false) return res.status(400).json({ error: PART_TYPE_ERROR });
   if (is_set && (!Array.isArray(components) || components.filter((c) => c.component_name?.toString().trim()).length === 0)) {
     return res.status(400).json({ error: 'กรุณาเพิ่มรายการย่อยอย่างน้อยหนึ่งรายการสำหรับชุดสินค้า' });
   }
@@ -123,8 +137,8 @@ router.post('/', requireRole('office'), async (req, res) => {
     // item — price is intentionally NOT stored here; staff fill it in per
     // line when the set is expanded on the receipt.
     const [result] = await conn.execute(
-      'INSERT INTO service_items (shop_id, category, product_name, warranty_id, is_set) VALUES (?, ?, ?, ?, ?)',
-      [req.shopId, category, product_name, warranty_id || null, is_set ? 1 : 0]
+      'INSERT INTO service_items (shop_id, category, product_name, warranty_id, is_set, part_type) VALUES (?, ?, ?, ?, ?, ?)',
+      [req.shopId, category, product_name, warranty_id || null, is_set ? 1 : 0, partType ?? null]
     );
 
     if (is_set) {
@@ -152,6 +166,9 @@ router.put('/:id', requireRole('office'), async (req, res) => {
   if (!isServiceCategory(category)) {
     return res.status(400).json({ error: CATEGORY_ERROR });
   }
+  // office staff may edit the item but not its picture: the field is ignored for them
+  const partType = maySetPartType(req.user) ? parsePartType(req.body.part_type) : undefined;
+  if (partType === false) return res.status(400).json({ error: PART_TYPE_ERROR });
   if (is_set && (!Array.isArray(components) || components.filter((c) => c.component_name?.toString().trim()).length === 0)) {
     return res.status(400).json({ error: 'กรุณาเพิ่มรายการย่อยอย่างน้อยหนึ่งรายการสำหรับชุดสินค้า' });
   }
@@ -183,6 +200,9 @@ router.put('/:id', requireRole('office'), async (req, res) => {
       await conn.rollback();
       return res.status(404).json({ error: 'ไม่พบรายการ' });
     }
+    if (partType !== undefined) {
+      await conn.execute('UPDATE service_items SET part_type = ? WHERE id = ? AND shop_id = ?', [partType, req.params.id, req.shopId]);
+    }
 
     if (is_set) {
       await saveComponents(conn, req.params.id, components);
@@ -198,6 +218,44 @@ router.put('/:id', requireRole('office'), async (req, res) => {
     }
     console.error('Error updating service item:', err);
     res.status(500).json({ error: 'อัปเดตรายการไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+// "เดาให้ทั้งหมด" on the sale / service items page: many pictures at once. only_empty: rows someone already set are not
+// touched (the page guesses only for the empty ones, and another manager may have set one meanwhile).
+const MAX_PART_TYPE_ITEMS = 3000;
+router.patch('/part-types', requireRole('manager'), async (req, res) => {
+  const items = req.body?.items;
+  if (!Array.isArray(items) || items.length === 0 || items.length > MAX_PART_TYPE_ITEMS) {
+    return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  }
+  const parsed = items.map((it) => ({ id: Number(it?.id), partType: parsePartType(it?.part_type) }));
+  if (parsed.some((it) => !Number.isInteger(it.id) || it.id <= 0 || it.partType === false || it.partType === undefined)) {
+    return res.status(400).json({ error: PART_TYPE_ERROR });
+  }
+  const onlyEmpty = req.body.only_empty === true;
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    let updated = 0;
+    for (const it of parsed) {
+      const [result] = await conn.execute(
+        `UPDATE service_items SET part_type = ? WHERE id = ? AND shop_id = ?${onlyEmpty ? ' AND part_type IS NULL' : ''}`,
+        [it.partType, it.id, req.shopId]
+      );
+      updated += result.affectedRows;
+    }
+    await conn.commit();
+    res.json({ success: true, data: { updated } });
+  } catch (err) {
+    if (conn) {
+      try { await conn.rollback(); } catch (rollbackErr) { console.error('Rollback error:', rollbackErr); }
+    }
+    console.error('Error saving part types:', err);
+    res.status(500).json({ error: 'บันทึกประเภทอะไหล่ไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }

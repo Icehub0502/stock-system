@@ -39,8 +39,13 @@ const FALLBACK_SERVICE_CATEGORY = 'อื่นๆ';
 // Zero-width characters that slipped into some old names and categories
 const INVISIBLE_CHARS = /[​‌‍﻿]/g;
 
+// the text without zero-width characters (spaces kept as they are)
+function stripInvisible(value) {
+  return String(value ?? '').replace(INVISIBLE_CHARS, '');
+}
+
 function cleanCategoryText(value) {
-  return String(value ?? '').replace(INVISIBLE_CHARS, '').trim();
+  return stripInvisible(value).trim();
 }
 
 function isServiceCategory(value) {
@@ -53,5 +58,6 @@ module.exports = {
   SERVICE_CATEGORIES,
   FALLBACK_SERVICE_CATEGORY,
   cleanCategoryText,
+  stripInvisible,
   isServiceCategory,
 };

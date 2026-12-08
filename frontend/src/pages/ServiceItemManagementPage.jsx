@@ -2,10 +2,19 @@ import React, { useEffect, useState } from 'react';
 import client from '../api/client';
 import ServiceCategorySelect from '../components/ServiceCategorySelect';
 import { SERVICE_CATEGORIES } from '../utils/serviceCategories';
+import PartTypeSelect, { PartTypeThumb } from '../components/PartTypeSelect';
+import { partImageKey } from '../utils/partImages';
+import { useAuth } from '../context/AuthContext';
+import { canChange } from '../utils/roles';
 
-const emptyForm = { category: '', product_name: '', warranty_id: '', is_set: false, components: [{ component_name: '', default_qty: 1 }] };
+const emptyForm = { category: '', product_name: '', warranty_id: '', is_set: false, part_type: '', components: [{ component_name: '', default_qty: 1 }] };
 
 export default function ServiceItemManagementPage() {
+  const { user } = useAuth();
+  // the picture on the repair worksheet is chosen by managers (the server ignores it from office staff)
+  const mayPickPicture = canChange(user, 'manager');
+  const [guessing, setGuessing] = useState(false);
+  const [notice, setNotice] = useState('');
   const [items, setItems] = useState([]);
   const [warranties, setWarranties] = useState([]);
   const [search, setSearch] = useState('');
@@ -67,13 +76,14 @@ export default function ServiceItemManagementPage() {
           product_name: item.product_name || '',
           warranty_id: item.warranty_id || '',
           is_set: true,
+          part_type: item.part_type || '',
           components: components.length > 0
             ? components.map((c) => ({ component_name: c.component_name, default_qty: c.default_qty }))
             : [{ component_name: '', default_qty: 1 }],
         });
       } catch (err) {
         console.error('Error loading set components:', err);
-        setForm({ ...emptyForm, category: item.category || '', product_name: item.product_name || '', warranty_id: item.warranty_id || '', is_set: true });
+        setForm({ ...emptyForm, category: item.category || '', product_name: item.product_name || '', warranty_id: item.warranty_id || '', is_set: true, part_type: item.part_type || '' });
       }
     } else {
       setForm({
@@ -81,6 +91,7 @@ export default function ServiceItemManagementPage() {
         product_name: item.product_name || '',
         warranty_id: item.warranty_id || '',
         is_set: false,
+        part_type: item.part_type || '',
         components: [{ component_name: '', default_qty: 1 }],
       });
     }
@@ -131,6 +142,7 @@ export default function ServiceItemManagementPage() {
         warranty_id: form.warranty_id || null,
         is_set: form.is_set,
         components: form.is_set ? form.components.filter((c) => c.component_name.trim()) : [],
+        ...(mayPickPicture ? { part_type: form.part_type || null } : {}),
       };
       if (editing) {
         await client.put(`/service-items/${editing.id}`, { ...payload, is_active: 1 });
@@ -142,6 +154,31 @@ export default function ServiceItemManagementPage() {
     } catch (err) {
       console.error('Save service item error:', err);
       setError(err.response?.data?.error || 'บันทึกรายการสินค้าบริการไม่สำเร็จ');
+    }
+  };
+
+  // "เดาให้ทั้งหมด": fills the picture of every item that has none yet with the guess from its name, so a manager can
+  // look the list over and correct the wrong ones. Items already set are left alone (only_empty).
+  const guessAll = async () => {
+    const guesses = items
+      .filter((item) => !item.part_type)
+      .map((item) => ({ id: item.id, part_type: partImageKey(item.product_name) }))
+      .filter((g) => g.part_type);
+    if (guesses.length === 0) {
+      setNotice('ไม่มีรายการที่ต้องเดาเพิ่ม');
+      return;
+    }
+    if (!window.confirm(`ใส่รูปที่เดาจากชื่อให้ ${guesses.length} รายการที่ยังไม่ได้เลือกรูป?\nรายการที่เลือกรูปไว้แล้วจะไม่ถูกแตะ`)) return;
+    setGuessing(true);
+    setError('');
+    try {
+      const res = await client.patch('/service-items/part-types', { only_empty: true, items: guesses });
+      setNotice(`ใส่รูปให้ ${res.data.data.updated} รายการแล้ว — ตรวจดูในคอลัมน์ "รูปในใบแจ้งซ่อม" แล้วแก้รายการที่รูปไม่ตรง`);
+      fetchItems();
+    } catch (err) {
+      setError(err.response?.data?.error || 'บันทึกรูปไม่สำเร็จ');
+    } finally {
+      setGuessing(false);
     }
   };
 
@@ -171,12 +208,19 @@ export default function ServiceItemManagementPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {mayPickPicture && (
+            <button className="btn btn-secondary" onClick={guessAll} disabled={guessing || loading}
+              title="ใส่รูปในใบแจ้งซ่อมจากชื่อรายการ ให้รายการที่ยังไม่ได้เลือกรูป">
+              {guessing ? 'กำลังบันทึก...' : '🖼️ เดารูปให้ทั้งหมด'}
+            </button>
+          )}
           <button className="btn btn-primary" onClick={openAdd}>
             + เพิ่มรายการ
           </button>
         </div>
       </div>
       {error && !showModal && <div className="error-message">{error}</div>}
+      {notice && <p className="success-text" role="status">{notice}</p>}
       {loading ? (
         <div className="loading">กำลังโหลด...</div>
       ) : items.length === 0 ? (
@@ -190,6 +234,7 @@ export default function ServiceItemManagementPage() {
                 <th>รายการ</th>
                 <th>ประเภท</th>
                 <th>การรับประกัน</th>
+                <th>รูปในใบแจ้งซ่อม</th>
                 <th>จัดการ</th>
               </tr>
             </thead>
@@ -200,6 +245,7 @@ export default function ServiceItemManagementPage() {
                   <td data-label="รายการ">{item.product_name}</td>
                   <td data-label="ประเภท">{item.is_set ? <span className="status-badge status-badge-warning">📦 ชุด</span> : <span className="status-badge status-badge-neutral">รายการเดี่ยว</span>}</td>
                   <td data-label="การรับประกัน">{item.warranty_name || '-'}</td>
+                  <td data-label="รูปในใบแจ้งซ่อม"><PartTypeThumb partType={item.part_type} productName={item.product_name} /></td>
                   <td className="actions" data-label="จัดการ">
                     <button onClick={() => openEdit(item)}>แก้ไข</button>
                     <button className="btn-danger" onClick={() => deleteItem(item.id)}>
@@ -267,6 +313,18 @@ export default function ServiceItemManagementPage() {
                   ))}
                 </select>
               </div>
+
+              {mayPickPicture && (
+                <div className="form-group">
+                  <label htmlFor="service-item-part-type">รูปในใบแจ้งซ่อม</label>
+                  <PartTypeSelect
+                    id="service-item-part-type"
+                    value={form.part_type}
+                    productName={form.product_name}
+                    onChange={(partType) => setForm({ ...form, part_type: partType })}
+                  />
+                </div>
+              )}
 
               {form.is_set && (
                 <div className="form-group">

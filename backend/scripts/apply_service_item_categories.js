@@ -11,6 +11,7 @@
 // skipped and listed. One transaction per run: any error rolls back every row. Nothing is deleted.
 const fs = require('fs');
 const path = require('path');
+const { parseCsvRecords } = require('./lib/csv');
 const { cleanCategoryText, isServiceCategory, SERVICE_CATEGORIES, FALLBACK_SERVICE_CATEGORY } = require('../src/utils/serviceCategories');
 
 const BRANCH_SHOP_IDS = { SPK: 1, PKS: 2 };
@@ -20,29 +21,8 @@ const COLUMNS = ['branch', 'id', 'product_name', 'old_category', 'new_category',
 // inside a name counted as one (the reviewed file collapsed them; some names in the database still have two)
 const matchKey = (value) => cleanCategoryText(value).replace(/\s+/g, ' ');
 
-// RFC 4180-style parser: quoted fields, doubled quotes, commas and newlines inside quotes
 function parseCsv(text) {
-  const src = text.replace(/^﻿/, '');
-  const records = [];
-  let field = '';
-  let record = [];
-  let inQuotes = false;
-  for (let i = 0; i < src.length; i += 1) {
-    const ch = src[i];
-    if (inQuotes) {
-      if (ch === '"' && src[i + 1] === '"') { field += '"'; i += 1; } else if (ch === '"') inQuotes = false;
-      else field += ch;
-    } else if (ch === '"') inQuotes = true;
-    else if (ch === ',') { record.push(field); field = ''; } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && src[i + 1] === '\n') i += 1;
-      record.push(field); field = '';
-      if (record.some((f) => f !== '')) records.push(record);
-      record = [];
-    } else field += ch;
-  }
-  record.push(field);
-  if (record.some((f) => f !== '')) records.push(record);
-
+  const records = parseCsvRecords(text);
   const [header, ...body] = records;
   if (!header || COLUMNS.some((c, i) => header[i]?.trim() !== c)) {
     throw new Error(`CSV header must be: ${COLUMNS.join(',')}`);

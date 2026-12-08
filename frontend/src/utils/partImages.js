@@ -202,6 +202,26 @@ export function partImageFor(productName) {
   return key ? `${THUMB_DIR}/${key}.png` : null;
 }
 
+// service_items.part_type value meaning "this item has no picture" (a manager's choice; NULL means guess from the name)
+export const NO_PICTURE = 'none';
+
+// Name as a lookup key: invisible characters, spaces and case ignored (quotation lines keep the typed name).
+export function partNameKey(name) {
+  return clean(name || '').toLowerCase();
+}
+
+// The picture for a worksheet line: the part type a manager chose for the item wins, else the guess from the name.
+export function partImageForItem(productName, partType) {
+  if (partType === NO_PICTURE) return null;
+  if (partType && PART_IMAGE_KEYS.includes(partType)) return `${THUMB_DIR}/${partType}.png`;
+  return partImageFor(productName);
+}
+
+// Public URL of a picture key (the item page shows the chosen picture).
+export function partTypeImage(key) {
+  return key && key !== NO_PICTURE ? `${THUMB_DIR}/${key}.png` : null;
+}
+
 // For checks and the review page: every picture key a rule can return.
 export const PART_IMAGE_KEYS = [
   ...new Set([...KIT_RULES, ...RULES].map(([, key]) => key).concat(ALIGNMENT_KEY).filter(Boolean)),

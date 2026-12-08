@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
+import { partNameKey } from '../utils/partImages';
 import client from '../api/client';
 import { plateWithProvince } from '../utils/thaiProvinces';
 import ProvinceSelect from '../components/ProvinceSelect';
@@ -341,6 +342,7 @@ export default function JobDetailPage() {
         (res.data.data || [])
           .map((si) => ({
             id: si.id, part_name: si.product_name, category: si.category, kind: si.is_set ? 'set' : 'part', usage_count: si.usage_count || 0,
+            part_type: si.part_type || null,
           }))
       ))
       .catch((err) => setCatalogError(err.response?.data?.error || 'โหลดรายการสินค้า/บริการไม่สำเร็จ'))
@@ -661,6 +663,13 @@ export default function JobDetailPage() {
   const catalogCategoryByName = useMemo(() => {
     const map = {};
     catalogParts.forEach((p) => { map[p.part_name] = p.category; });
+    return map;
+  }, [catalogParts]);
+  // the part picture a manager chose for the item (service_items.part_type), found by name like the category above;
+  // lines without one get a picture guessed from the name (utils/partImages.js)
+  const catalogPartTypeByName = useMemo(() => {
+    const map = {};
+    catalogParts.forEach((p) => { if (p.part_type) map[partNameKey(p.part_name)] = p.part_type; });
     return map;
   }, [catalogParts]);
   const worksheetPartsList = activePartsList.filter((p) => {
@@ -1554,7 +1563,9 @@ export default function JobDetailPage() {
             customer_name: job.customer_name,
             phone: job.phone,
             vehicle: { brand: job.brand, model: job.model, color: job.color, license_plate: job.license_plate, mileage: job.mileage_in },
-            items: worksheetPartsList.map((p) => ({ product_name: p.part_name, quantity: p.quantity })),
+            items: worksheetPartsList.map((p) => ({
+              product_name: p.part_name, quantity: p.quantity, part_type: catalogPartTypeByName[partNameKey(p.part_name)] || null,
+            })),
             warranty_no: warrantyNo,
           }}
           markPrintedUrl={`/jobs/${id}/mark-worksheet-printed`}

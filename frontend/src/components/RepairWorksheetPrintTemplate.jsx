@@ -1,6 +1,6 @@
 import React from 'react';
 import { useDocHeader } from '../hooks/useDocHeader';
-import { partImageFor } from '../utils/partImages';
+import { partImageForItem } from '../utils/partImages';
 
 // ใบแจ้งซ่อมแบบใหม่ — ให้หน้าตาเหมือนใบแจ้งซ่อมกระดาษแบบเดิม (checklist ตัวใหญ่
 // ติ๊ก ✓ ไม่ใช่ตารางใบเสร็จ/ใบเสนอราคา) แต่รายการมาจากใบเสนอราคาที่เลือกไว้แล้ว
@@ -8,8 +8,9 @@ import { partImageFor } from '../utils/partImages';
 // checklist 9 หมวดตายตัว)
 //
 // Each row shows a small line drawing of the part (owner's request, Dec 2026) so
-// technicians see at a glance which piece to replace. The picture is guessed
-// from the item name by utils/partImages.js; rows it cannot name (labour,
+// technicians see at a glance which piece to replace. The picture is the part
+// type a manager chose for the item (part_type), else guessed from the item
+// name by utils/partImages.js; rows it cannot name (labour,
 // alignment, pieces with no drawing) keep the picture cell empty. Drawings are
 // black-and-white line art from public/part-thumbs/ so a mono printer is fine.
 // RepairWorksheetPrintModal waits for them to load before printing.
@@ -85,7 +86,7 @@ export default function RepairWorksheetPrintTemplate({ data, header: headerOverr
             <table className="rw-table">
               <tbody>
                 {pageItems.map((it, idx) => {
-                  const imgSrc = partImageFor(it.product_name);
+                  const imgSrc = partImageForItem(it.product_name, it.part_type);
                   return (
                     <tr key={startNo + idx}>
                       <td className="rw-num"><span>{startNo + idx + 1}</span></td>

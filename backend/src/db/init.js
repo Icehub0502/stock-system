@@ -288,6 +288,10 @@ async function initDatabase() {
     ADD COLUMN set_price DECIMAL(10,2) DEFAULT NULL
   `).catch(ignoreIfAlreadyApplied);
 
+  // The picture of the part on the repair worksheet (a key of frontend/src/utils/partImages.js, or 'none'). NULL: the
+  // picture is guessed from the item name. Set by managers on the sale / service items page (2026-12-08).
+  await conn.query('ALTER TABLE service_items ADD COLUMN part_type VARCHAR(50) DEFAULT NULL').catch(ignoreIfAlreadyApplied);
+
   await conn.query(`
     CREATE TABLE IF NOT EXISTS service_item_components (
       id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

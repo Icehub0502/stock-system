@@ -7364,3 +7364,9 @@ a.dash-stat-card.dash-stat-link { text-decoration: none; color: inherit; display
 .stock-all-qty-hint { margin: 4px 0 8px; padding: 6px 10px; border-radius: 8px; background: #f1f5f9; color: #475569; font-size: 13px; }
 .stock-all-qty-reason { display: grid; gap: 6px; margin: 6px 0 10px; padding: 8px 10px; border: 1px solid #fdba74; border-radius: 8px; background: #fff7ed; }
 .stock-all-location { font-size: 12px; color: #475569; margin-top: 2px; }
+
+/* รูปในใบแจ้งซ่อม on the sale / service items page (PartTypeSelect.jsx) */
+.pts { display: flex; flex-direction: column; gap: 6px; }
+.pts-thumb { display: inline-flex; align-items: center; gap: 8px; }
+.pts-thumb img { width: 64px; height: 36px; object-fit: contain; background: #fff; border: 1px solid #e5e7eb; border-radius: 4px; }
+.pts-muted { color: #6b7280; font-size: 0.85em; }
