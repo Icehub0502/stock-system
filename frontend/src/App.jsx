@@ -6,6 +6,7 @@ import NavBar from "./components/NavBar";
 import QueueNavBar from "./components/QueueNavBar";
 import BottomNav from "./components/BottomNav";
 import PageSkeleton from "./components/PageSkeleton";
+import ReleaseNotice from "./components/ReleaseNotice";
 import { hasRole, isReadOnly } from "./utils/roles";
 import { BranchBanner } from "./components/BranchSwitcher";
 import { isQueueHost } from "./utils/isQueueHost";
@@ -495,6 +496,8 @@ function AppRoutes() {
         </div>
       </div>
       {!isKiosk && !queueHost && <BottomNav />}
+      {/* what changed after a deploy: over every page of a signed-in staff member, until they confirm */}
+      <ReleaseNotice />
     </>
   );
 }

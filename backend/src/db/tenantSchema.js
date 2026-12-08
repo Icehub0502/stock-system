@@ -18,6 +18,7 @@ const SHOP_TABLES = [
   'service_items', 'receipts', 'repair_notices', 'claims', 'quote_part_prices', 'app_settings', 'jobs',
   'technicians', 'decline_reasons', 'suppliers', 'parts', 'part_codes', 'stock_ledger', 'stock_counts',
   'stock_categories', 'stock_items', 'warranty_numbers', 'receipt_reissues', 'job_parts', 'stock_takes', 'pick_slips',
+  'release_acknowledgements',
 ];
 
 // single/multi-column UNIQUE constraints that must become per-shop

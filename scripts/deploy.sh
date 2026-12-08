@@ -42,6 +42,12 @@ if [ "$LOCAL_HEAD" != "$REMOTE_HEAD" ]; then
   exit 1
 fi
 
+echo "==> Checking for a release note for staff..."
+if ! scripts/check-release-notice.sh; then
+  echo "!! Deploy cancelled." >&2
+  exit 1
+fi
+
 echo "==> Running backend test suite locally before deploying..."
 if ! (cd backend && npx jest --runInBand --forceExit); then
   echo "!! Tests failed — aborting deploy. Fix tests before deploying." >&2

@@ -8,7 +8,11 @@
 
 const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
+// every staff role confirms it has read a release note (routes/releases.routes.js)
+const RELEASE_ACK = /^\/api\/releases\/[^/]+\/acknowledge$/;
+
 const ACCOUNTANT_MAY_WRITE = [
+  RELEASE_ACK,
   /^\/api\/auth\/change-password$/,
   /^\/api\/(receipts|quotations)\/\d+\/mark-printed$/, // printing a document only records that it was printed
 ];
@@ -33,6 +37,7 @@ const SALES_MAY_NOT_READ = [
 // stockman (สต๊อกแมน): receives, pays parts out on pick slips, counts and looks after the shelf. Sits beside office for
 //   the stock pages; sees nothing of sales, customers, costs or reports, and changes nothing but the stock flow.
 const STOCKMAN_MAY_WRITE = [
+  RELEASE_ACK,
   /^\/api\/auth\//,
   /^\/api\/stock-receive(\/|$)/,
   /^\/api\/stock-deductions(\/|$)/,

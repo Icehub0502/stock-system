@@ -1225,6 +1225,9 @@ async function initDatabase() {
   // stock counts and the parts each car's bill needs (see stockControlSchema.js)
   await require('./stockControlSchema').migrateStockControl(conn);
 
+  // who has read which release note shown after a deploy (see releaseSchema.js)
+  await require('./releaseSchema').migrateReleases(conn);
+
   // Manager page starts from zero on 2026-10-30: only cars / quotations / deposits from that day on are counted
   // (INSERT IGNORE: a cutoff that is already stored is never moved)
   await conn.query("INSERT IGNORE INTO app_settings (shop_id, `key`, value) SELECT id, 'manager_page_since', '2026-10-30' FROM shops");

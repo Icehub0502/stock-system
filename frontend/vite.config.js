@@ -47,7 +47,10 @@ export default defineConfig({
             // GET by default, so POST/PUT/DELETE (stock changes, receipts,
             // login) are left completely untouched and always hit the network.
             urlPattern: ({ url, request }) =>
-              request.method === 'GET' && url.pathname.startsWith('/api/'),
+              request.method === 'GET' && url.pathname.startsWith('/api/')
+              // release notes must come from the server: an old cached answer offline would bring back
+              // a note already confirmed, with no way to confirm it again until the network returns
+              && !url.pathname.startsWith('/api/releases/'),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-cache',

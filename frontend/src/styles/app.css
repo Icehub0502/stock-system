@@ -7370,3 +7370,81 @@ a.dash-stat-card.dash-stat-link { text-decoration: none; color: inherit; display
 .pts-thumb { display: inline-flex; align-items: center; gap: 8px; }
 .pts-thumb img { width: 64px; height: 36px; object-fit: contain; background: #fff; border: 1px solid #e5e7eb; border-radius: 4px; }
 .pts-muted { color: #6b7280; font-size: 0.85em; }
+
+/* ── release notes after a deploy (components/ReleaseNotice.jsx) ──
+   Above every other layer of the app (photo lightbox 2000, pickers 1200) so no page can cover it;
+   the "new version — refresh" banner stays above it so a refresh is always possible. */
+.release-notice-backdrop { z-index: 3000; }
+body:has(.release-notice-backdrop) .pwa-update-banner { z-index: 3001; }
+.release-notice {
+  background: #fff;
+  color: #111827;
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  box-shadow: 0 20px 48px -16px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+.release-notice-head { padding: 18px 20px 12px; border-bottom: 1px solid #e5e7eb; flex-shrink: 0; }
+.release-notice-tag { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 0.85rem; color: #6b7280; }
+.release-notice-count { font-weight: 700; color: #b45309; }
+.release-notice-head h2 { margin: 6px 0 0; font-size: 1.25rem; line-height: 1.45; color: #111827; }
+.release-notice-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 20px 8px;
+  font-size: 1.05rem;
+  line-height: 1.7;
+}
+.release-notice-body:focus { outline: none; }
+.release-notice-body:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.release-notice-body h3 { margin: 0 0 6px; font-size: 1rem; color: #111827; }
+.release-notice-body ul,
+.release-notice-body ol { margin: 0 0 18px; padding-left: 1.4em; }
+.release-notice-body ul { list-style: disc; }
+.release-notice-body ol { list-style: decimal; }
+.release-notice-body li { display: list-item; }
+.release-notice-body li { margin-bottom: 8px; }
+.release-notice-body img { display: block; max-width: 100%; height: auto; margin-top: 8px; border: 1px solid #e5e7eb; border-radius: 8px; }
+.release-notice-end { height: 24px; text-align: center; color: #9ca3af; font-size: 0.85rem; }
+.release-notice-foot {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 20px calc(14px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid #e5e7eb;
+  background: #f9fafb;
+}
+.release-notice-hint { margin: 0; color: #b45309; font-weight: 600; font-size: 0.95rem; }
+.release-notice-check { display: flex; gap: 10px; align-items: flex-start; font-size: 1rem; font-weight: 600; cursor: pointer; line-height: 1.5; }
+.release-notice-check input { width: 22px; height: 22px; flex-shrink: 0; margin: 1px 0 0; cursor: inherit; }
+.release-notice-check.is-locked { color: #9ca3af; cursor: not-allowed; }
+.release-notice-foot .error-message { margin: 0; }
+.release-notice-ok { width: 100%; min-height: 48px; font-size: 1.05rem; }
+.release-notice-ok:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (max-width: 480px) {
+  .release-notice-backdrop { padding: 8px; }
+  .release-notice { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); border-radius: 12px; }
+  .release-notice-head,
+  .release-notice-body,
+  .release-notice-foot { padding-left: 14px; padding-right: 14px; }
+}
+
+/* manager page: who has read each release note (components/ReleaseReadReport.jsx) */
+.rr-item { border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; margin-bottom: 8px; }
+.rr-item > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; cursor: pointer; }
+.rr-title { font-weight: 700; flex: 1 1 220px; }
+.rr-score { font-weight: 700; font-size: 0.85rem; padding: 2px 8px; border-radius: 999px; background: #ecfdf5; color: #065f46; }
+.rr-score-open { background: #fef2f2; color: #b91c1c; }
+.rr-group { padding: 4px 12px 10px; }
+.rr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rr-chip { font-size: 0.85rem; padding: 4px 10px; border-radius: 999px; border: 1px solid #e5e7eb; }
+.rr-chip-unread { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }

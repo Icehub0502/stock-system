@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import client from '../api/client';
 import { formatMoney } from '../utils/format';
 import { formatDateTh } from '../utils/dateGroups';
+import ReleaseReadReport from '../components/ReleaseReadReport';
 
 // หน้าผู้จัดการสาขา: what needs a decision today. Data from GET /manager/today (backend/src/routes/manager.routes.js).
 // Red = a car in the shop longer than the limit or past its booked day; every row opens the thing to act on.
@@ -158,6 +159,7 @@ export default function ManagerPage() {
         )}
       </div>
 
+      <ReleaseReadReport />
     </div>
   );
 }

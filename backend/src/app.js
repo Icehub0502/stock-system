@@ -65,6 +65,7 @@ const jobPartsRoutes = require('./routes/jobParts.routes');
 const pickSlipsRoutes = require('./routes/pickSlips.routes');
 const exportsRoutes = require('./routes/exports.routes');
 const reportsRoutes = require('./routes/reports.routes');
+const releasesRoutes = require('./routes/releases.routes');
 const { activityLogger } = require('./middleware/activityLogger');
 
 const { UPLOADS_DIR } = require('./utils/photoStorage');
@@ -196,6 +197,8 @@ function createApp() {
   app.use('/api/job-parts', jobPartsRoutes);
   app.use('/api/pick-slips', pickSlipsRoutes);
   app.use('/api/exports', exportsRoutes);
+  // release notes after a deploy: pending / acknowledge / who has read them
+  app.use('/api/releases', releasesRoutes);
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.get('/api/landing-images', (req, res) => {
