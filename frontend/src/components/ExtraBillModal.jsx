@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import client from '../api/client';
+import CatalogPicker from './CatalogPicker';
 import { todayStr } from '../utils/format';
 
 // สร้างบิลแยกต่างหากสำหรับงาน/คิวเดียวกัน — เจ้าของร้านขอให้แยกบิลได้เรื่อยๆ ใน
@@ -9,11 +10,10 @@ import { todayStr } from '../utils/format';
 // เลย — ดู GET /jobs/:id/quotations ฝั่ง backend ที่รวบรวมบิลเหล่านี้มาแสดงที่หน้า
 // รายละเอียดงาน (จับคู่ด้วยลูกค้า+รถ+วันเดียวกัน ไม่ต้องมีคอลัมน์ผูกใหม่)
 //
-// ใช้ตัวเลือกอะไหล่แบบเดียวกับแผงหลักใน JobDetailPage.jsx (ติ๊ก+จำนวน+ราคา, ชุดโปร
+// ใช้ตัวเลือกอะไหล่แบบเดียวกับแผงหลักใน JobDetailPage.jsx (CatalogPicker, ติ๊ก+จำนวน+ราคา, ชุดโปร
 // กระเด้งขยายเป็นรายการย่อย) แต่เป็น state แยกต่างหากของตัวเอง ไม่แตะ selectedParts
 // ของบิลหลักเลย — catalogParts รับมาจาก parent (โหลดไว้แล้ว ไม่ต้องยิงซ้ำ)
 export default function ExtraBillModal({ job, catalogParts, onClose, onCreated }) {
-  const [categoryFilter, setCategoryFilter] = useState('');
   const [selectedParts, setSelectedParts] = useState({});
   const [mode, setMode] = useState('deposit'); // 'deposit' | 'quote_only'
   const [depositAmount, setDepositAmount] = useState('');
@@ -21,22 +21,6 @@ export default function ExtraBillModal({ job, catalogParts, onClose, onCreated }
   const [scheduledDate, setScheduledDate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  const catalogCategories = useMemo(() => {
-    const seen = new Set();
-    const list = [];
-    catalogParts.forEach((p) => {
-      if (p.category && !seen.has(p.category)) {
-        seen.add(p.category);
-        list.push(p.category);
-      }
-    });
-    return list;
-  }, [catalogParts]);
-
-  const filteredCatalogParts = categoryFilter
-    ? catalogParts.filter((p) => p.category === categoryFilter)
-    : catalogParts;
 
   const selectedPartsList = Object.values(selectedParts);
   const selectedPartsTotal = selectedPartsList.reduce((sum, p) => sum + p.quantity * (Number(p.unitPrice) || 0), 0);
@@ -192,41 +176,13 @@ export default function ExtraBillModal({ job, catalogParts, onClose, onCreated }
           </div>
         )}
 
-        {catalogCategories.length > 0 && (
-          <div className="jdp-category-bar">
-            <button type="button" className={`jdp-category-chip ${!categoryFilter ? 'active' : ''}`} onClick={() => setCategoryFilter('')}>
-              ทั้งหมด
-            </button>
-            {catalogCategories.map((cat) => (
-              <button
-                type="button" key={cat}
-                className={`jdp-category-chip ${categoryFilter === cat ? 'active' : ''}`}
-                onClick={() => setCategoryFilter(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="jdp-item-grid" style={{ maxHeight: 240, overflowY: 'auto' }}>
-          {filteredCatalogParts.map((part) => {
-            const selected = part.kind === 'set'
-              ? Object.values(selectedParts).some((it) => it.setId === part.id)
-              : selectedParts[part.id];
-            return (
-              <button
-                type="button" key={part.id}
-                className={`jdp-item-btn ${selected ? 'active' : ''} ${part.kind === 'set' ? 'jdp-item-set' : ''}`}
-                onClick={() => togglePart(part)}
-              >
-                {selected && <span className="jdp-item-check">✓</span>}
-                {part.part_name}
-                {part.kind === 'set' && <span className="jdp-item-set-badge">ชุดโปร</span>}
-              </button>
-            );
-          })}
-        </div>
+        <CatalogPicker
+          parts={catalogParts}
+          isSelected={(part) => (part.kind === 'set'
+            ? Object.values(selectedParts).some((it) => it.setId === part.id)
+            : Boolean(selectedParts[part.id]))}
+          onToggle={togglePart}
+        />
 
         <div className="modal-form" style={{ marginTop: 12 }}>
           <label>บิลนี้เป็นแบบไหน</label>

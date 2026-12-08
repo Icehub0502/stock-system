@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import client from '../api/client';
 import { todayStr } from '../utils/format';
 import { formatDateTh } from '../utils/dateGroups';
@@ -6,6 +6,7 @@ import { CASE_TYPE_LABEL, OUTCOME_LABEL, followUpDateOf } from '../utils/claimCa
 import FollowUpSelect from './FollowUpSelect';
 import ClaimPrintModal from './ClaimPrintModal';
 import WarrantySection from './WarrantySection';
+import CatalogPicker from './CatalogPicker';
 import {
   RACK_KEYWORDS, BALL_JOINT_KEYWORDS, ALL_WARRANTY_KEYWORDS, applyWarrantyToItems, findMatchingWarrantyId, fillChosenWarranties,
 } from '../utils/warrantyKeywords';
@@ -59,7 +60,6 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
 
   const [catalogParts, setCatalogParts] = useState([]);
   const [catalogLoading, setCatalogLoading] = useState(false);
-  const [categoryFilter, setCategoryFilter] = useState('');
   // คีย์ด้วย part.id (ของจากแคตตาล็อก) หรือ `custom-<index>` (พิมพ์เองสด ๆ ไม่มีในแคตตาล็อก)
   const [items, setItems] = useState(() => {
     const seeded = {};
@@ -106,9 +106,12 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
 
   useEffect(() => {
     setCatalogLoading(true);
-    client.get('/service-items')
+    // with_usage: the picker lists the items this shop billed most first
+    client.get('/service-items', { params: { with_usage: 1 } })
       .then((res) => setCatalogParts(
-        (res.data.data || []).filter((si) => !si.is_set).map((si) => ({ id: si.id, part_name: si.product_name, category: si.category }))
+        (res.data.data || []).filter((si) => !si.is_set).map((si) => ({
+          id: si.id, part_name: si.product_name, category: si.category, usage_count: Number(si.usage_count) || 0,
+        }))
       ))
       .catch(() => {})
       .finally(() => setCatalogLoading(false));
@@ -125,19 +128,6 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
       .then((res) => setSimilarCases(res.data.data || []))
       .catch(() => setSimilarCases([]));
   }, [selectedVehicleId, claim?.id]);
-
-  const catalogCategories = useMemo(() => {
-    const seen = new Set();
-    const list = [];
-    catalogParts.forEach((p) => {
-      if (p.category && !seen.has(p.category)) { seen.add(p.category); list.push(p.category); }
-    });
-    return list;
-  }, [catalogParts]);
-
-  const filteredCatalogParts = categoryFilter
-    ? catalogParts.filter((p) => p.category === categoryFilter)
-    : catalogParts;
 
   const itemsList = Object.entries(items);
   const itemsTotal = itemsList.reduce((sum, [, it]) => sum + Number(it.quantity) * (Number(it.unitPrice) || 0), 0);
@@ -448,41 +438,11 @@ export default function ClaimCaseForm({ claim, vehicle, onSaved, onCancel, cance
           {catalogLoading ? (
             <div className="loading">กำลังโหลดรายการสินค้า/บริการ...</div>
           ) : (
-            <>
-              {catalogCategories.length > 0 && (
-                <div className="jdp-category-bar">
-                  <button type="button" className={`jdp-category-chip ${!categoryFilter ? 'active' : ''}`} onClick={() => setCategoryFilter('')}>
-                    ทั้งหมด
-                  </button>
-                  {catalogCategories.map((cat) => (
-                    <button
-                      type="button"
-                      key={cat}
-                      className={`jdp-category-chip ${categoryFilter === cat ? 'active' : ''}`}
-                      onClick={() => setCategoryFilter(cat)}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="jdp-item-grid">
-                {filteredCatalogParts.map((part) => {
-                  const selected = Boolean(items[`catalog-${part.id}`]);
-                  return (
-                    <button
-                      type="button"
-                      key={part.id}
-                      className={`jdp-item-btn ${selected ? 'active' : ''}`}
-                      onClick={() => toggleCatalogPart(part)}
-                    >
-                      {selected && <span className="jdp-item-check">✓</span>}
-                      {part.part_name}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
+            <CatalogPicker
+              parts={catalogParts}
+              isSelected={(part) => Boolean(items[`catalog-${part.id}`])}
+              onToggle={toggleCatalogPart}
+            />
           )}
 
           <div className="jdp-add-part">
