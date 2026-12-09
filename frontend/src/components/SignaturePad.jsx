@@ -8,6 +8,9 @@ export default function SignaturePad({ onChange }) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
   const lastPointRef = useRef(null);
+  // a ref as well as state: a quick first stroke can end (pointerup) before React re-renders with
+  // hasSignature = true, and the stale state would drop that stroke without telling the parent
+  const drewRef = useRef(false);
   const [hasSignature, setHasSignature] = useState(false);
 
   useEffect(() => {
@@ -48,18 +51,22 @@ export default function SignaturePad({ onChange }) {
     ctx.lineTo(point.x, point.y);
     ctx.stroke();
     lastPointRef.current = point;
-    if (!hasSignature) setHasSignature(true);
+    if (!drewRef.current) {
+      drewRef.current = true;
+      setHasSignature(true);
+    }
   };
 
   const handlePointerUp = () => {
     drawingRef.current = false;
-    if (hasSignature) onChange?.(canvasRef.current.toDataURL('image/png'));
+    if (drewRef.current) onChange?.(canvasRef.current.toDataURL('image/png'));
   };
 
   const handleClear = () => {
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drewRef.current = false;
     setHasSignature(false);
     onChange?.(null);
   };

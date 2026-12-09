@@ -14,6 +14,7 @@ import PhotoLightbox from '../components/PhotoLightbox';
 import QuotationPrintModal from '../components/QuotationPrintModal';
 import RepairWorksheetPrintModal from '../components/RepairWorksheetPrintModal';
 import WarrantyNumberCard from '../components/WarrantyNumberCard';
+import ValuablesSignoff from '../components/ValuablesSignoff';
 import ReworkJobPanel from '../components/ReworkJobPanel';
 import JobPartsSection from '../components/JobPartsSection';
 import CatalogPicker from '../components/CatalogPicker';
@@ -1087,6 +1088,8 @@ export default function JobDetailPage() {
           </>
         )}
       </div>
+
+      {user?.role !== 'stockman' && <ValuablesSignoff jobId={Number(id)} user={user} />}
 
       <WarrantyNumberCard jobId={Number(id)} onChange={(info) => setWarrantyNo(info.warranty_no)} />
 

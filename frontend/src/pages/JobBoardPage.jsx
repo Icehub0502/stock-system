@@ -415,6 +415,16 @@ export default function JobBoardPage() {
                       </span>
                     )
                   )}
+                  {/* valuables sign-off at intake (ValuablesSignoff); a reminder only, it blocks nothing */}
+                  {user?.role !== 'stockman' && j.status !== 'delivered' && (
+                    Number(j.valuables_signed) === 1 ? (
+                      <span className="job-card-worksheet-badge job-card-worksheet-printed">✍️ เซ็นนำของออกแล้ว</span>
+                    ) : Number(j.valuables_staff_signed) === 1 ? (
+                      <span className="job-card-worksheet-badge job-card-worksheet-waiting">✍️ รอลูกค้าเซ็นนำของออก</span>
+                    ) : (
+                      <span className="job-card-worksheet-badge job-card-worksheet-unprinted">ยังไม่เซ็นนำของออก</span>
+                    )
+                  )}
                 </div>
 
                 <div className="job-card-vehicle">

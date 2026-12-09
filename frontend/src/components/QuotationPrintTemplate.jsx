@@ -47,6 +47,8 @@ function findWarrantySlotText(items, slot, excludeWarrantyNames = []) {
 // payment-method checkbox row).
 const ITEMS_PER_PAGE = 11;
 
+const VALUABLES_NOTICE = 'กรุณานำทรัพย์สินมีค่าออกจากรถ หากเกิดการสูญหายหรือเสียหาย ทางร้านจะไม่รับผิดชอบ';
+
 function formatThaiDate(dateInput) {
   const d = new Date(dateInput);
   const dd = String(d.getDate()).padStart(2, '0');
@@ -232,7 +234,15 @@ export default function QuotationPrintTemplate({ data, header: headerOverride })
               })()}
             </div>
 
-            <div className="doc-remark-row"><b>หมายเหตุ :</b> {highlightDeposit(remark) || ''}</div>
+            {/* the printed quotation is the car-intake slip: its last row reminds the customer to take valuables
+                out (owner's choice, no signature boxes). A typed remark (e.g. a warranty note) stays, above the reminder. */}
+            <div className="doc-remark-row doc-valuables-row">
+              <b>หมายเหตุ :</b>
+              <span className="doc-valuables-text">
+                {remark && String(remark).trim() && <span className="doc-valuables-remark">{highlightDeposit(remark)}</span>}
+                <span className="doc-valuables-notice">{VALUABLES_NOTICE}</span>
+              </span>
+            </div>
 
             <SignatureBlock
               sellerName={data.staff_name || header.company_name}

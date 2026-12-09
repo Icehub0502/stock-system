@@ -33,7 +33,7 @@ const SUB_ACTION_LABEL = {
   approve: 'อนุมัติ', schedule: 'นัดวัน', deposit: 'รับมัดจำ', decline: 'ลูกค้าไม่ทำ', 'quote-draft': 'ร่างใบเสนอราคา',
   status: 'เปลี่ยนสถานะ', photos: 'รูป', 'part-photos': 'รูปอะไหล่', restore: 'กู้คืน', 'reset-password': 'รีเซ็ตรหัสผ่าน',
   'found-via': 'ช่องทางลูกค้า', 'change-password': 'เปลี่ยนรหัสผ่าน', move: 'ย้ายวัน', 'attach-vehicle': 'ผูกรุ่นรถ',
-  signature: 'ลายเซ็น', quotation: 'ใบเสนอราคา', print: 'พิมพ์', purge: 'ล้าง',
+  signature: 'ลายเซ็น', valuables: 'เซ็นนำของออกจากรถ', quotation: 'ใบเสนอราคา', print: 'พิมพ์', purge: 'ล้าง',
   'receipt-session': 'เปิดบิล', 'receipt-sessions': 'บิล', lines: 'รายการในบิล', sessions: 'บิล', commit: 'บันทึกบิล',
   movements: 'ยกเลิกรายการ', qty: 'ปรับจำนวน', costs: 'ต้นทุน', categories: 'หมวดหมู่', 'expense-settings': 'ตั้งค่าค่าใช้จ่าย',
 };

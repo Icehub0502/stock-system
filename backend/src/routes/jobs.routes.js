@@ -77,12 +77,15 @@ router.get('/', async (req, res) => {
              q.deposit_amount, q.deposit_date,
              cl.id AS case_id, cl.claim_no AS case_no, cl.case_type,
              (SELECT SUM(ci.quantity * ci.unit_price) FROM claim_items ci WHERE ci.claim_id = cl.id) AS case_charge,
-             (SELECT COALESCE(p.photo_thumb_data, p.photo_data) FROM job_photos p WHERE p.job_id = j.id AND p.photo_type = 'intake' ORDER BY p.sort_order LIMIT 1) AS photo_thumb
+             (SELECT COALESCE(p.photo_thumb_data, p.photo_data) FROM job_photos p WHERE p.job_id = j.id AND p.photo_type = 'intake' ORDER BY p.sort_order LIMIT 1) AS photo_thumb,
+             (vs.staff_signed_at IS NOT NULL AND vs.customer_signed_at IS NOT NULL) AS valuables_signed,
+             (vs.staff_signed_at IS NOT NULL) AS valuables_staff_signed
       FROM jobs j
       LEFT JOIN customers c ON c.id = j.customer_id
       LEFT JOIN vehicles v ON v.id = j.vehicle_id
       LEFT JOIN quotations q ON q.id = j.quotation_id
       LEFT JOIN claims cl ON cl.id = j.claim_id AND cl.shop_id = j.shop_id
+      LEFT JOIN job_valuables_signoffs vs ON vs.job_id = j.id AND vs.shop_id = j.shop_id
       WHERE j.shop_id = ? AND j.job_date = ?
       ORDER BY CAST(j.queue_no AS UNSIGNED), j.id
     `, [req.shopId, jobDate]);

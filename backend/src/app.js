@@ -48,6 +48,7 @@ const docSettingsRoutes = require('./routes/docSettings.routes');
 const vehicleModelsRoutes = require('./routes/vehicleModels.routes');
 const jobsMoveDateRoutes = require('./routes/jobsMoveDate.routes');
 const jobsRoutes = require('./routes/jobs.routes');
+const jobValuablesRoutes = require('./routes/jobValuables.routes');
 const techniciansRoutes = require('./routes/technicians.routes');
 const boardRoutes = require('./routes/board.routes');
 const trackRoutes = require('./routes/track.routes');
@@ -180,6 +181,8 @@ function createApp() {
   // เตือนในไฟล์ board.routes.js ก่อนแก้ query)
   // ต้องมาก่อน jobsRoutes: PATCH /api/jobs/move-date ไม่ให้ไปตกที่ PATCH /api/jobs/:id
   app.use('/api/jobs', jobsMoveDateRoutes);
+  // valuables sign-off at intake: /api/jobs/:id/valuables...
+  app.use('/api/jobs', jobValuablesRoutes);
   app.use('/api/jobs', jobsRoutes);
   app.use('/api/technicians', techniciansRoutes);
   app.use('/api/board', boardRoutes);

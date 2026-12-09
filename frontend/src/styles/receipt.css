@@ -1580,6 +1580,11 @@
 .doc-deposit-row { justify-content: space-between; }
 .doc-remaining-balance { color: #dc2626; font-weight: 700; }
 
+/* Quotation (car-intake slip): the last row reminds the customer to take valuables out of the car;
+   a typed remark, when there is one, sits on its own line above the reminder */
+.doc-valuables-text { display: flex; flex-direction: column; gap: 2px; }
+.doc-valuables-notice { color: #b91c1c; font-weight: 700; }
+
 /* Highlights "มัดจำ <amount>" wherever remark text is rendered read-only
    (print templates, detail views) — a warm badge-like pill so a deposit note
    can't be missed. print-color-adjust:exact (set globally under @media print

@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import client from '../api/client';
 import { formatDateTh } from '../utils/dateGroups';
 import { ROLE_LABEL } from '../utils/roles';
+import { formatDbDateTime } from '../utils/format';
 
 // Manager page: who in this branch has read each release note shown after a deploy (GET /releases/report).
 // Staff whose account was made after a note are not listed for it — they were never asked to read it.
 
 const audienceText = (audience) => (audience === 'all' ? 'ทุกคน' : audience.map((r) => ROLE_LABEL[r] || r).join(', '));
-const timeText = (at) => (at ? String(at).slice(0, 16).replace('T', ' ') : '');
+// the database keeps UTC: shown in the viewer's own time
+const timeText = (at) => formatDbDateTime(at);
 
 export default function ReleaseReadReport() {
   const [releases, setReleases] = useState(null);
