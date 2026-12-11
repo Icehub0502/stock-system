@@ -39,7 +39,9 @@ export default defineConfig({
         // and serves the React app shell instead, leaving visitors with a
         // blank page under the dashboard navbar.
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /^\/landing/, /^\/champ-power-landing/],
+        // /privacy and /terms are static public pages (frontend/public/<name>/index.html)
+        // linked from the Meta app settings — they must load without the app shell too.
+        navigateFallbackDenylist: [/^\/api\//, /^\/landing/, /^\/champ-power-landing/, /^\/privacy(\/|$)/, /^\/terms(\/|$)/],
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2}'],
         runtimeCaching: [
           {
