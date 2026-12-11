@@ -6,6 +6,8 @@ import { resizePhotos, describePhotoFailures, IMAGE_ACCEPT } from '../utils/resi
 import ProvinceSelect from './ProvinceSelect';
 import ComboInput from './ComboInput';
 import { FOUND_VIA_CHANNELS, foundViaLabel } from '../utils/foundViaChannels';
+import { ValuablesSignDialog, ValuablesSignedView } from './ValuablesSignoff';
+import { useAuth } from '../context/AuthContext';
 
 // ยี่ห้อ/รุ่นรถ: ช่องค้นหา (ComboInput) — พิมพ์แล้วกรองจากสมุดรุ่นรถ ต้องเลือกยี่ห้อก่อนถึงจะกรอกรุ่น
 // ได้ ถ้าหาไม่เจอพิมพ์เองได้ (รถรุ่นใหม่) ค่าที่พิมพ์เองจะเข้าสมุดแบบ "รอตรวจ" ต้องให้ dev อนุมัติ
@@ -40,6 +42,8 @@ function newCar(overrides = {}) {
     foundVia: '', foundViaNote: '',
     // ใบเสนอราคาเดิมที่ค้างของรถคันนี้ (ทุกใบ) + id ใบที่พนักงานเลือกดึงเข้าคิว
     openQuotations: [], pullInId: null,
+    // valuables sign-off: { staff_name, staff_signature, customer_signature, note } once signed (required per car)
+    valuables: null,
     ...overrides,
   };
 }
@@ -70,9 +74,10 @@ function knownChannel(matchedVehicle, prefill) {
 // ฟอร์มของรถหนึ่งคัน (controlled — state อยู่ที่ AddJobModal) มี effect ค้นข้อมูลรถเดิม/ใบเสนอราคาค้างของตัวเอง
 function CarForm({
   car, index, total, vehicles, brands, prefill, onChange, onRemove,
-  queueNo, onQueueNoChange, setError,
+  queueNo, onQueueNoChange, setError, staffName,
 }) {
   const [models, setModels] = useState([]);
+  const [signing, setSigning] = useState(false);
   const matchedVehicle = useMemo(() => findVehicle(vehicles, car.plate, car.province), [vehicles, car.plate, car.province]);
   const plateAmbiguous = !car.province.trim() && plateCandidates(vehicles, car.plate).length > 1;
   const savedChannel = knownChannel(matchedVehicle, prefill);
@@ -330,11 +335,43 @@ function CarForm({
         </label>
         {car.photosBusy && <span style={{ fontSize: 13, color: '#6b7280' }}>กำลังย่อรูป...</span>}
       </div>
+
+      {/* required for every car: saved with the new job (POST /jobs valuables) */}
+      <h4 className="ajm-section">เซ็นนำของมีค่าออกจากรถ <span className="ajm-required">*</span></h4>
+      {car.valuables ? (
+        <div className="ajm-valuables-done">
+          <span className="vs-badge vs-badge-done">✅ เซ็นครบแล้ว</span>
+          <ValuablesSignedView
+            staffName={car.valuables.staff_name}
+            staffSignature={car.valuables.staff_signature}
+            customerSignature={car.valuables.customer_signature}
+          />
+          {car.valuables.note && <p className="ajm-hint">หมายเหตุ: {car.valuables.note}</p>}
+          <button type="button" onClick={() => setSigning(true)}>เซ็นใหม่</button>
+        </div>
+      ) : (
+        <>
+          <p className="ajm-hint">ตรวจภายในรถกับลูกค้า ให้ลูกค้าเอาของมีค่าออก แล้วพนักงานเซ็นก่อน ตามด้วยลูกค้า</p>
+          <button type="button" className="btn-primary ajm-valuables-btn" onClick={() => setSigning(true)}>
+            เซ็นยืนยันนำทรัพย์สินออกจากรถ
+          </button>
+        </>
+      )}
+      {signing && (
+        <ValuablesSignDialog
+          defaultStaffName={car.valuables?.staff_name || staffName}
+          defaultNote={car.valuables?.note || ''}
+          subtitle={[total > 1 ? `คันที่ ${index + 1}` : '', car.plate.trim().toUpperCase()].filter(Boolean).join(' ')}
+          onDone={(value) => { onChange({ valuables: value }); setSigning(false); setError(''); }}
+          onClose={() => setSigning(false)}
+        />
+      )}
     </section>
   );
 }
 
 export default function AddJobModal({ onClose, onCreated, prefill = null }) {
+  const { user } = useAuth();
   const [vehicles, setVehicles] = useState([]);
   const [brands, setBrands] = useState([]);
   const [loadingVehicles, setLoadingVehicles] = useState(true);
@@ -450,6 +487,7 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
       symptom: car.symptom.trim(),
       photos: car.photos,
       quotation_id: car.pullInId || (isFirst ? prefill?.quotation_id || null : null),
+      valuables: car.valuables,
       ...(knownChannel(matchedVehicle, prefill) ? {} : { found_via: car.foundVia, found_via_note: car.foundViaNote.trim() }),
     });
     return res.data.id;
@@ -477,6 +515,7 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
         if (!c.foundVia) return setError(`${label}กรุณาเลือกช่องทางที่ลูกค้าเจอเรา`);
         if (c.foundVia === 'other' && !c.foundViaNote.trim()) return setError(`${label}กรุณาระบุช่องทางที่ลูกค้าเจอเรา`);
       }
+      if (!c.valuables) return setError(`${label}กรุณาให้พนักงานและลูกค้าเซ็นนำของมีค่าออกจากรถก่อน`);
     }
 
     setSubmitting(true);
@@ -531,6 +570,7 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
               queueNo={queueNo}
               onQueueNoChange={setQueueNo}
               setError={setError}
+              staffName={user?.full_name || user?.username || ''}
             />
           ))}
 

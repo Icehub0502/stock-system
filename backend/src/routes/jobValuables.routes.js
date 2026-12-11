@@ -1,14 +1,15 @@
 // Valuables sign-off at car intake, per job (tables: db/jobValuablesSchema.js).
-//   GET   /api/jobs/:id/valuables            status + signatures of one job
-//   PATCH /api/jobs/:id/valuables/staff      step 1: the staff member who received the car signs
-//   PATCH /api/jobs/:id/valuables/customer   step 2: the customer signs (only after step 1)
-//   POST  /api/jobs/:id/valuables/reset      manager and above: start over; the old sign-off is kept in the history table
-// Until both have signed, office staff may sign their step again. Once both have signed, it is fixed: only a manager
-// can start it over. Nothing here blocks the job's status — cars from the LINE bot or without the customer present
-// carry on as before. accountant: read only (middleware/rolePolicy.js). stockman: not shown at all.
+//   GET /api/jobs/:id/valuables   status + signatures of one job
+//   PUT /api/jobs/:id/valuables   both signatures at once (staff member who received the car, then the customer):
+//                                 signs a job that has none yet, or signs it again — the sign-off it replaces is
+//                                 copied to the history table first, so no signature is ever lost
+// The usual place to sign is the add-queue form (AddJobModal): POST /api/jobs takes the same fields as `valuables`
+// and saves them in the job's own transaction (writeSignoff below). The job page is for jobs that missed it
+// (LINE bot, older jobs) and for signing again. Nothing here blocks the job's status.
+// Who: office, sales, manager, owner. accountant: read only (middleware/rolePolicy.js). stockman: not shown at all.
 const express = require('express');
 const pool = require('../db/pool');
-const { authenticate, requireRole, roleRank } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(authenticate);
@@ -20,7 +21,6 @@ const MAX_NAME = 100;
 const MAX_NOTE = 255;
 const SIGNOFF_FIELDS = `staff_user_id, staff_name, staff_signature, staff_signed_at,
   customer_signature, customer_signed_at, customer_recorded_by, note`;
-const ALREADY_DONE = 'เซ็นครบทั้ง 2 ฝั่งแล้ว — ถ้าต้องเซ็นใหม่ ให้ผู้จัดการกด "เซ็นใหม่"';
 
 // the stockman sees nothing of customers (same rule as rolePolicy.js STOCKMAN_MAY_NOT_READ)
 router.use('/:id/valuables', (req, res, next) => {
@@ -28,29 +28,38 @@ router.use('/:id/valuables', (req, res, next) => {
   next();
 });
 
-function signatureError(signature) {
-  if (typeof signature !== 'string' || !signature.startsWith(PNG_PREFIX)) return 'ลายเซ็นต้องเป็นรูปภาพ PNG';
-  if (signature.length > MAX_SIGNATURE_LENGTH) return 'ลายเซ็นมีขนาดใหญ่เกินไป';
+function signatureError(signature, who) {
+  if (typeof signature !== 'string' || !signature.startsWith(PNG_PREFIX)) return `ลายเซ็น${who}ต้องเป็นรูปภาพ PNG`;
+  if (signature.length > MAX_SIGNATURE_LENGTH) return `ลายเซ็น${who}มีขนาดใหญ่เกินไป`;
   const data = signature.slice(PNG_PREFIX.length);
-  if (data.length < 20 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return 'ลายเซ็นต้องเป็นรูปภาพ PNG';
+  if (data.length < 20 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return `ลายเซ็น${who}ต้องเป็นรูปภาพ PNG`;
   return null;
 }
 
-// undefined = not sent (keep what is stored); '' / null = clear; otherwise the trimmed text. false = too long / not text
-function parseNote(value) {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (typeof value !== 'string') return false;
-  const note = value.trim();
-  if (note.length > MAX_NOTE) return false;
-  return note || null;
+// Checks a full sign-off sent by the page. Returns { error } or { value } ready for writeSignoff.
+// The staff name defaults to the signed-in user's name.
+function parseSignoff(body, user) {
+  const input = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  const staffError = signatureError(input.staff_signature, 'พนักงานรับรถ');
+  if (staffError) return { error: staffError };
+  const customerError = signatureError(input.customer_signature, 'ลูกค้า');
+  if (customerError) return { error: customerError };
+  const rawName = typeof input.staff_name === 'string' ? input.staff_name.trim() : '';
+  const staffName = rawName || user.full_name || user.username || '';
+  if (!staffName || staffName.length > MAX_NAME) return { error: `กรุณากรอกชื่อพนักงานรับรถ (ไม่เกิน ${MAX_NAME} ตัวอักษร)` };
+  if (input.note != null && typeof input.note !== 'string') return { error: 'หมายเหตุไม่ถูกต้อง' };
+  const note = (input.note || '').trim();
+  if (note.length > MAX_NOTE) return { error: `หมายเหตุยาวได้ไม่เกิน ${MAX_NOTE} ตัวอักษร` };
+  return {
+    value: {
+      staffName, staffSignature: input.staff_signature, customerSignature: input.customer_signature, note: note || null,
+    },
+  };
 }
 
-const jobId = (req) => (/^\d+$/.test(String(req.params.id)) ? Number(req.params.id) : null);
-const mayReset = (user) => roleRank(user.role) >= roleRank('manager') && user.role !== 'accountant';
-const isDone = (row) => Boolean(row && row.staff_signed_at && row.customer_signed_at);
+const isRealId = (value) => /^\d+$/.test(String(value));
 
-function view(row, user) {
+function view(row) {
   const status = !row || !row.staff_signed_at ? 'none' : (row.customer_signed_at ? 'done' : 'staff');
   return {
     status,
@@ -60,126 +69,79 @@ function view(row, user) {
     customer_signature: row?.customer_signature || null,
     customer_signed_at: row?.customer_signed_at || null,
     note: row?.note || null,
-    can_reset: Boolean(row) && mayReset(user),
   };
 }
 
-// lock = true inside a write: two first signatures for one job arriving together (a double tap) then wait for each
-// other on the job row instead of both inserting a sign-off row and deadlocking on the gap lock
-async function jobExists(conn, id, shopId, lock = false) {
-  const [rows] = await conn.execute(`SELECT id FROM jobs WHERE id = ? AND shop_id = ?${lock ? ' FOR UPDATE' : ''}`, [id, shopId]);
-  return rows.length > 0;
-}
-
-async function loadSignoff(conn, id, shopId, lock = false) {
+async function loadSignoff(conn, jobId, shopId, lock = false) {
   const [rows] = await conn.execute(
     `SELECT ${SIGNOFF_FIELDS} FROM job_valuables_signoffs WHERE job_id = ? AND shop_id = ?${lock ? ' FOR UPDATE' : ''}`,
-    [id, shopId]
+    [jobId, shopId]
   );
   return rows[0] || null;
 }
 
-// runs fn(conn) in a transaction on a job of this shop; fn returns [status, body]
-async function inJobTransaction(req, res, fn) {
-  const id = jobId(req);
-  if (!id) return res.status(400).json({ error: 'รหัสคิวไม่ถูกต้อง' });
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    if (!(await jobExists(conn, id, req.shopId, true))) {
-      await conn.rollback();
-      return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    }
-    const [status, body] = await fn(conn, id);
-    if (status === 200) await conn.commit();
-    else await conn.rollback();
-    return res.status(status).json(body);
-  } catch (err) {
-    await conn.rollback().catch(() => {});
-    console.error('[job-valuables]', err.message);
-    return res.status(500).json({ error: 'บันทึกการเซ็นไม่สำเร็จ กรุณาลองใหม่' });
-  } finally {
-    conn.release();
+// Saves a full sign-off on a job of this shop, inside the caller's transaction (the caller has locked or just created
+// the job row). A sign-off already there is copied to the history table, then replaced.
+async function writeSignoff(conn, { shopId, jobId, userId, value }) {
+  const current = await loadSignoff(conn, jobId, shopId, true);
+  if (current) {
+    await conn.execute(
+      `INSERT INTO job_valuables_signoff_history (shop_id, job_id, ${SIGNOFF_FIELDS}, reset_by)
+       SELECT shop_id, job_id, ${SIGNOFF_FIELDS}, ? FROM job_valuables_signoffs WHERE job_id = ? AND shop_id = ?`,
+      [userId, jobId, shopId]
+    );
+    await conn.execute('DELETE FROM job_valuables_signoffs WHERE job_id = ? AND shop_id = ?', [jobId, shopId]);
   }
+  await conn.execute(
+    `INSERT INTO job_valuables_signoffs
+       (shop_id, job_id, staff_user_id, staff_name, staff_signature, staff_signed_at,
+        customer_signature, customer_signed_at, customer_recorded_by, note, updated_by)
+     VALUES (?, ?, ?, ?, ?, NOW(), ?, NOW(), ?, ?, ?)`,
+    [shopId, jobId, userId, value.staffName, value.staffSignature, value.customerSignature, userId, value.note, userId]
+  );
 }
 
 router.get('/:id/valuables', async (req, res) => {
-  const id = jobId(req);
-  if (!id) return res.status(400).json({ error: 'รหัสคิวไม่ถูกต้อง' });
+  if (!isRealId(req.params.id)) return res.status(400).json({ error: 'รหัสคิวไม่ถูกต้อง' });
+  const id = Number(req.params.id);
   try {
-    if (!(await jobExists(pool, id, req.shopId))) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    res.json({ success: true, data: view(await loadSignoff(pool, id, req.shopId), req.user) });
+    const [jobs] = await pool.execute('SELECT id FROM jobs WHERE id = ? AND shop_id = ?', [id, req.shopId]);
+    if (jobs.length === 0) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
+    res.json({ success: true, data: view(await loadSignoff(pool, id, req.shopId)) });
   } catch (err) {
     console.error('[job-valuables] get', err.message);
     res.status(500).json({ error: 'โหลดการเซ็นนำของออกไม่สำเร็จ' });
   }
 });
 
-router.patch('/:id/valuables/staff', async (req, res) => {
-  const { signature, staff_name: rawName } = req.body || {};
-  const sigError = signatureError(signature);
-  if (sigError) return res.status(400).json({ error: sigError });
-  const note = parseNote(req.body?.note);
-  if (note === false) return res.status(400).json({ error: `หมายเหตุยาวได้ไม่เกิน ${MAX_NOTE} ตัวอักษร` });
-  const staffName = (typeof rawName === 'string' && rawName.trim()) || req.user.full_name || req.user.username || '';
-  if (!staffName || staffName.length > MAX_NAME) return res.status(400).json({ error: `กรุณากรอกชื่อพนักงานรับรถ (ไม่เกิน ${MAX_NAME} ตัวอักษร)` });
+router.put('/:id/valuables', async (req, res) => {
+  if (!isRealId(req.params.id)) return res.status(400).json({ error: 'รหัสคิวไม่ถูกต้อง' });
+  const id = Number(req.params.id);
+  const parsed = parseSignoff(req.body, req.user);
+  if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-  return inJobTransaction(req, res, async (conn, id) => {
-    const current = await loadSignoff(conn, id, req.shopId, true);
-    if (isDone(current)) return [409, { error: ALREADY_DONE }];
-    const keepNote = note === undefined;
-    if (current) {
-      await conn.execute(
-        `UPDATE job_valuables_signoffs
-         SET staff_user_id = ?, staff_name = ?, staff_signature = ?, staff_signed_at = NOW(),
-             note = ${keepNote ? 'note' : '?'}, updated_by = ?
-         WHERE job_id = ? AND shop_id = ?`,
-        [req.user.id, staffName, signature, ...(keepNote ? [] : [note]), req.user.id, id, req.shopId]
-      );
-    } else {
-      await conn.execute(
-        `INSERT INTO job_valuables_signoffs
-           (shop_id, job_id, staff_user_id, staff_name, staff_signature, staff_signed_at, note, updated_by)
-         VALUES (?, ?, ?, ?, ?, NOW(), ?, ?)`,
-        [req.shopId, id, req.user.id, staffName, signature, keepNote ? null : note, req.user.id]
-      );
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    // locking the job row makes two saves for one job (a double tap) wait for each other
+    const [jobs] = await conn.execute('SELECT id FROM jobs WHERE id = ? AND shop_id = ? FOR UPDATE', [id, req.shopId]);
+    if (jobs.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบคิวนี้' });
     }
-    return [200, { success: true, data: view(await loadSignoff(conn, id, req.shopId), req.user) }];
-  });
+    await writeSignoff(conn, { shopId: req.shopId, jobId: id, userId: req.user.id, value: parsed.value });
+    const saved = await loadSignoff(conn, id, req.shopId);
+    await conn.commit();
+    res.json({ success: true, data: view(saved) });
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    console.error('[job-valuables] save', err.message);
+    res.status(500).json({ error: 'บันทึกการเซ็นไม่สำเร็จ กรุณาลองใหม่' });
+  } finally {
+    conn.release();
+  }
 });
-
-router.patch('/:id/valuables/customer', async (req, res) => {
-  const sigError = signatureError(req.body?.signature);
-  if (sigError) return res.status(400).json({ error: sigError });
-  const note = parseNote(req.body?.note);
-  if (note === false) return res.status(400).json({ error: `หมายเหตุยาวได้ไม่เกิน ${MAX_NOTE} ตัวอักษร` });
-
-  return inJobTransaction(req, res, async (conn, id) => {
-    const current = await loadSignoff(conn, id, req.shopId, true);
-    if (!current || !current.staff_signed_at) return [400, { error: 'ให้พนักงานรับรถเซ็นก่อน แล้วจึงให้ลูกค้าเซ็น' }];
-    if (isDone(current)) return [409, { error: ALREADY_DONE }];
-    const keepNote = note === undefined;
-    await conn.execute(
-      `UPDATE job_valuables_signoffs
-       SET customer_signature = ?, customer_signed_at = NOW(), customer_recorded_by = ?,
-           note = ${keepNote ? 'note' : '?'}, updated_by = ?
-       WHERE job_id = ? AND shop_id = ?`,
-      [req.body.signature, req.user.id, ...(keepNote ? [] : [note]), req.user.id, id, req.shopId]
-    );
-    return [200, { success: true, data: view(await loadSignoff(conn, id, req.shopId), req.user) }];
-  });
-});
-
-router.post('/:id/valuables/reset', requireRole('manager'), async (req, res) => inJobTransaction(req, res, async (conn, id) => {
-  const current = await loadSignoff(conn, id, req.shopId, true);
-  if (!current) return [404, { error: 'คิวนี้ยังไม่มีการเซ็น' }];
-  await conn.execute(
-    `INSERT INTO job_valuables_signoff_history (shop_id, job_id, ${SIGNOFF_FIELDS}, reset_by)
-     SELECT shop_id, job_id, ${SIGNOFF_FIELDS}, ? FROM job_valuables_signoffs WHERE job_id = ? AND shop_id = ?`,
-    [req.user.id, id, req.shopId]
-  );
-  await conn.execute('DELETE FROM job_valuables_signoffs WHERE job_id = ? AND shop_id = ?', [id, req.shopId]);
-  return [200, { success: true, data: view(null, req.user) }];
-}));
 
 module.exports = router;
+module.exports.parseSignoff = parseSignoff;
+module.exports.writeSignoff = writeSignoff;

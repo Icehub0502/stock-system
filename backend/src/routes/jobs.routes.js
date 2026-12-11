@@ -20,6 +20,7 @@ const { ownsRow } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
 const { undoApproval } = require('../utils/undoApproval');
 const { unpaidPartsOfJob } = require('../utils/jobParts');
+const { parseSignoff, writeSignoff } = require('./jobValuables.routes');
 // ใช้ตรรกะออกเลขที่/กรองรายการชุดเดียวกับ quotations.routes.js — กันไม่ให้เลขที่
 // เอกสาร/กติกากรองรายการแยกกันเป็น 2 ชุดที่อาจเพี้ยนไม่ตรงกันในอนาคต (ดู
 // promoteDraftToQuotation ด้านล่าง ที่ใช้ตอน "โปรโมท" quote_draft เป็นใบเสนอราคาจริง)
@@ -276,11 +277,18 @@ router.post('/', async (req, res) => {
     job_date = null, mileage_in = null, symptom = '', note = '',
     technician = null, bay = null, est_minutes = null, photos = [],
     quotation_id: explicitQuotationId = null,
-    found_via = null, found_via_note = null,
+    found_via = null, found_via_note = null, valuables = null,
   } = req.body || {};
   let quotation_id = explicitQuotationId;
 
   if (!vehicle_id) return res.status(400).json({ error: 'กรุณาเลือกรถ' });
+  // valuables sign-off made in the add-queue form (staff + customer signatures): saved with the job, or no job at all
+  let valuablesSignoff = null;
+  if (valuables != null) {
+    const parsed = parseSignoff(valuables, req.user);
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    valuablesSignoff = parsed.value;
+  }
   const jobDate = DATE_ONLY_RE.test(job_date || '') ? job_date : todayStr();
   if (bay && !isValidBay(bay)) return res.status(400).json({ error: 'ช่องยกไม่ถูกต้อง' });
 
@@ -445,6 +453,10 @@ router.post('/', async (req, res) => {
           [result.insertId, photoUrl, thumbUrl, i]
         );
       }
+    }
+
+    if (valuablesSignoff) {
+      await writeSignoff(conn, { shopId: req.shopId, jobId: result.insertId, userId: req.user.id, value: valuablesSignoff });
     }
 
     await conn.commit();

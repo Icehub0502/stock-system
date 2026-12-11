@@ -3,7 +3,7 @@
 //   job_valuables_signoffs         one row per job (a job is the car visit, whether or not it has a quotation yet).
 //                                  Kept out of the jobs table: the signatures are images (base64 PNG, tens of KB each)
 //                                  and the jobs list is read on every board refresh.
-//   job_valuables_signoff_history  a full copy of a completed sign-off each time a manager starts it over — the
+//   job_valuables_signoff_history  a full copy of the sign-off each time the job is signed again — the
 //                                  activity log does not keep images, so the signatures that were replaced live here.
 const SIGNOFF_COLUMNS = `
       staff_user_id INT DEFAULT NULL,
