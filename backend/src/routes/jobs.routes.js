@@ -20,6 +20,7 @@ const { ownsRow } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
 const { undoApproval } = require('../utils/undoApproval');
 const { unpaidPartsOfJob } = require('../utils/jobParts');
+const { syncAppointmentLog } = require('../utils/appointmentLog');
 const { parseSignoff, writeSignoff } = require('./jobValuables.routes');
 // ใช้ตรรกะออกเลขที่/กรองรายการชุดเดียวกับ quotations.routes.js — กันไม่ให้เลขที่
 // เอกสาร/กติกากรองรายการแยกกันเป็น 2 ชุดที่อาจเพี้ยนไม่ตรงกันในอนาคต (ดู
@@ -1291,6 +1292,7 @@ router.post('/:id/quotation/schedule', async (req, res) => {
 
     await conn.execute('UPDATE jobs SET quotation_id = ?, status = ?, quote_draft = NULL WHERE id = ? AND shop_id = ?', [promoted.quotation_id, 'scheduled', job.id, req.shopId]);
     await conn.execute('INSERT INTO job_status_history (job_id, status, changed_by) VALUES (?,?,?)', [job.id, 'scheduled', req.user.id]);
+    await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: promoted.quotation_id, userId: req.user.id });
 
     await conn.commit();
 

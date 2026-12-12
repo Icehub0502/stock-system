@@ -45,6 +45,13 @@ describe('layer 1: rules', () => {
     expect(Object.values(r).every((v) => v === null)).toBe(true);
   });
 
+  test('real-chat shape: "วันจันทร์ที่ 14 ช่วง 10.00", then "name phone" + plate on the next line', () => {
+    const r = extractRules(msgs('วันไหนคนน้อย คิวไม่เยอะบ้างค่ะ', 'วันจันทร์ที่ 14 ช่วง 10.00', 'ได้ไหม', 'เอ 0812345678\n7กข1234'), TODAY);
+    expect(r).toMatchObject({ customer_name: 'เอ', plate: '7กข1234', appointment_date: '2026-12-14', appointment_time: '10:00' });
+    // a dotted number without a time word stays a price, not a time
+    expect(extractRules(msgs('ราคา 10.00 บาท'), TODAY).appointment_time).toBeNull();
+  });
+
   test('6. a phone number is not a plate', () => {
     expect(extractRules(msgs('โทร 0812345678'), TODAY).plate).toBeNull();
     expect(extractRules(msgs('โทร 0812'), TODAY).plate).toBeNull();

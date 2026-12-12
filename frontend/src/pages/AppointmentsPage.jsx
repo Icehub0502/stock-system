@@ -9,6 +9,11 @@ import StatusBadge from "../components/StatusBadge";
 import AddJobModal from "../components/AddJobModal";
 import { todayStr } from "../utils/format";
 import useRealtimeEvent from "../hooks/useRealtimeEvent";
+import AppointmentCalendar, { monthRange, byTime } from "../components/AppointmentCalendar";
+import { channelShort } from "../utils/bookingChannels";
+
+const VIEW_KEY = 'appointments.view';
+const thaiDay = (date) => new Date(`${date}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 // รวมใบเสนอราคาที่ยังไม่อนุมัติและอยู่ในสถานะ "นัดหมาย" ไว้หน้าเดียว แยกเป็น 2
 // กลุ่มชัดเจน: มีวันนัดแล้ว (status='scheduled') กับยังไม่ได้ระบุวันนัด
@@ -27,6 +32,50 @@ export default function AppointmentsPage() {
   const [editingQuotation, setEditingQuotation] = useState(null);
   const [schedulingQuotation, setSchedulingQuotation] = useState(null);
   const [creatingJobFor, setCreatingJobFor] = useState(null);
+
+  // ตาราง (month calendar) is the default; the old list stays one tap away and the choice is remembered per device
+  const [view, setView] = useState(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'calendar'));
+  const today = todayStr();
+  const [calMonth, setCalMonth] = useState(() => ({ year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }));
+  const [selectedDate, setSelectedDate] = useState(today);
+  const [summary, setSummary] = useState({});
+
+  // a month change picks today when it is in that month, otherwise the 1st, so the list never shows another month
+  const changeMonth = (year, month) => {
+    setCalMonth({ year, month });
+    const key = `${year}-${String(month + 1).padStart(2, '0')}`;
+    setSelectedDate(today.startsWith(key) ? today : `${key}-01`);
+  };
+
+  // picking a day brings its list into view when it sits below the screen (staff are often on the phone with the customer)
+  const selectDay = (date) => {
+    setSelectedDate(date);
+    requestAnimationFrame(() => {
+      const el = document.getElementById('apc-day-title');
+      if (el && el.getBoundingClientRect().top > window.innerHeight - 220) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const chooseView = (v) => {
+    setView(v);
+    localStorage.setItem(VIEW_KEY, v);
+  };
+
+  const fetchSummary = async () => {
+    const { from, to } = monthRange(calMonth.year, calMonth.month);
+    try {
+      const res = await client.get('/quotations/calendar/summary', { params: { from, to } });
+      setSummary(Object.fromEntries((res.data.data || []).map((d) => [d.date, d])));
+    } catch {
+      // the grid still shows the open appointments without the counts
+      setSummary({});
+    }
+  };
+
+  useEffect(() => {
+    fetchSummary();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calMonth.year, calMonth.month]);
 
   const fetchQuotations = async ({ silent } = {}) => {
     try {
@@ -56,8 +105,11 @@ export default function AppointmentsPage() {
         return;
       }
       fetchQuotations({ silent: true });
+      fetchSummary();
     }
   );
+  // a car taken into the queue changes "มาจริง"
+  useRealtimeEvent(['job:created'], () => fetchSummary());
 
   useEffect(() => {
     if (actioningId === null && !showFormModal && pendingRefreshRef.current) {
@@ -76,8 +128,13 @@ export default function AppointmentsPage() {
     () =>
       openAppointments
         .filter((q) => q.status === 'scheduled')
-        .sort((a, b) => new Date(a.scheduled_date) - new Date(b.scheduled_date)),
+        .sort((a, b) => (a.scheduled_date || '').localeCompare(b.scheduled_date || '') || byTime(a, b)),
     [openAppointments]
+  );
+
+  const dayRows = useMemo(
+    () => scheduled.filter((q) => q.scheduled_date === selectedDate).sort(byTime),
+    [scheduled, selectedDate]
   );
 
   // อะไหล่มาถึงร้านแล้ว โทรแจ้งลูกค้าแล้ว แต่ยังไม่ได้วันที่แน่นอน — แยกจาก noDate
@@ -113,6 +170,7 @@ export default function AppointmentsPage() {
       await client.patch(`/quotations/${schedulingQuotation.id}/schedule`, { scheduled_date: date, ...depositPayload });
       setSchedulingQuotation(null);
       fetchQuotations();
+      fetchSummary();
     } catch (err) {
       alert(err.response?.data?.error || "บันทึกวันนัดหมายไม่สำเร็จ");
     } finally {
@@ -163,6 +221,7 @@ export default function AppointmentsPage() {
       await client.patch(`/quotations/${schedulingQuotation.id}/no-date`, depositPayload);
       setSchedulingQuotation(null);
       fetchQuotations();
+      fetchSummary();
     } catch (err) {
       alert(err.response?.data?.error || "บันทึกไม่สำเร็จ");
     } finally {
@@ -188,6 +247,7 @@ export default function AppointmentsPage() {
         <thead>
           <tr>
             <th>เลขที่</th>
+            <th>เวลานัด</th>
             <th>ชื่อลูกค้า</th>
             <th>รุ่น/สี/ทะเบียน</th>
             <th>จำนวนรวม</th>
@@ -200,15 +260,24 @@ export default function AppointmentsPage() {
           {rows.map((q) => (
             <tr key={q.id} className={q.status === 'scheduled' && q.scheduled_date === todayStr() ? 'row-scheduled-today' : ''}>
               <td data-label="เลขที่"><strong>{q.quotation_no}</strong></td>
-              <td className="col-customer-name" data-label="ชื่อลูกค้า">{q.customer_name}</td>
+              <td data-label="เวลานัด">
+                {q.status !== 'scheduled' ? '-' : q.scheduled_time ? `${q.scheduled_time} น.` : <span className="apc-muted">ไม่ระบุเวลา</span>}
+                {q.status === 'scheduled' && q.scheduled_date < todayStr() && !q.linked_job_id && (
+                  <span className="apc-tag apc-tag--overdue">เลยวันนัด ยังไม่มา</span>
+                )}
+              </td>
+              <td className="col-customer-name" data-label="ชื่อลูกค้า">
+                {q.customer_name}
+                {q.booking_channel && <span className={`apc-tag apc-tag--${q.booking_channel}`}>{channelShort(q.booking_channel)}</span>}
+              </td>
               <td className="car-info" data-label="รุ่น/สี/ทะเบียน">
                 {q.brand || q.car_brand} {q.model || q.car_model} / {q.color || q.car_color} / {plateWithProvince(q.license_plate, q.province)}
               </td>
               <td className="amount" data-label="จำนวนรวม">฿{parseFloat(q.total_amount).toFixed(2)}</td>
               <td data-label="มัดจำ">
                 {q.deposit_amount
-                  ? `฿${parseFloat(q.deposit_amount).toFixed(2)}${q.deposit_date ? ` (${new Date(q.deposit_date).toLocaleDateString('th-TH')})` : ''}`
-                  : '-'}
+                  ? <span className="apc-tag apc-tag--deposit">มัดจำแล้ว ฿{parseFloat(q.deposit_amount).toFixed(2)}{q.deposit_date ? ` (${new Date(q.deposit_date).toLocaleDateString('th-TH')})` : ''}</span>
+                  : <span className="apc-muted">ยังไม่มัดจำ</span>}
               </td>
               <td data-label="สถานะ">
                 <StatusBadge status={q.status} scheduledDate={q.scheduled_date} closedAt={q.closed_at} />
@@ -274,6 +343,10 @@ export default function AppointmentsPage() {
     <div className="quotation-page">
       <div className="quotation-header">
         <h1>ลูกค้าที่นัดหมาย</h1>
+        <div className="apc-switch" role="group" aria-label="รูปแบบการแสดง">
+          <button type="button" className={view === 'calendar' ? 'active' : ''} aria-pressed={view === 'calendar'} onClick={() => chooseView('calendar')}>📅 ตาราง</button>
+          <button type="button" className={view === 'list' ? 'active' : ''} aria-pressed={view === 'list'} onClick={() => chooseView('list')}>📋 รายการ</button>
+        </div>
       </div>
 
       {error && <div className="error-message">{error}</div>}
@@ -282,11 +355,37 @@ export default function AppointmentsPage() {
         <div className="loading">กำลังโหลด...</div>
       ) : (
         <>
-          <h2 className="appointments-section-title">📅 มีวันนัดหมาย ({scheduled.length})</h2>
-          {scheduled.length === 0 ? (
-            <div className="empty-message">ไม่มีลูกค้าที่นัดหมายไว้</div>
+          {view === 'calendar' ? (
+            <>
+              <AppointmentCalendar
+                year={calMonth.year}
+                month={calMonth.month}
+                appointments={scheduled}
+                summary={summary}
+                today={today}
+                selectedDate={selectedDate}
+                onSelectDate={selectDay}
+                onMonthChange={changeMonth}
+              />
+              <h2 className="appointments-section-title" id="apc-day-title">
+                📅 {thaiDay(selectedDate)} — นัด {dayRows.length} คัน
+                {selectedDate <= today && ` · มาจริง ${summary[selectedDate]?.arrived || 0} คัน`}
+              </h2>
+              {dayRows.length === 0 ? (
+                <div className="empty-message">ไม่มีลูกค้านัดวันนี้ที่ยังรออยู่</div>
+              ) : (
+                renderTable(dayRows)
+              )}
+            </>
           ) : (
-            renderTable(scheduled)
+            <>
+              <h2 className="appointments-section-title">📅 มีวันนัดหมาย ({scheduled.length})</h2>
+              {scheduled.length === 0 ? (
+                <div className="empty-message">ไม่มีลูกค้าที่นัดหมายไว้</div>
+              ) : (
+                renderTable(scheduled)
+              )}
+            </>
           )}
 
           <h2 className="appointments-section-title">📞 โทรแจ้งแล้ว รอยืนยันวันมา ({calledPartsReady.length})</h2>
@@ -327,7 +426,10 @@ export default function AppointmentsPage() {
 
       {schedulingQuotation && (
         <ScheduleDateDialog
+          title="ตั้ง/เลื่อนวันนัด"
           initialDate={schedulingQuotation.scheduled_date}
+          initialTime={schedulingQuotation.scheduled_time}
+          initialChannel={schedulingQuotation.booking_channel}
           initialDepositAmount={schedulingQuotation.deposit_amount}
           initialDepositDate={schedulingQuotation.deposit_date}
           loading={actioningId === schedulingQuotation.id}

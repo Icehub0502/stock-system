@@ -570,6 +570,8 @@ export default function QuotationListPage() {
       {schedulingQuotation && (
         <ScheduleDateDialog
           initialDate={schedulingQuotation.scheduled_date}
+          initialTime={schedulingQuotation.scheduled_time}
+          initialChannel={schedulingQuotation.booking_channel}
           initialDepositAmount={schedulingQuotation.deposit_amount}
           initialDepositDate={schedulingQuotation.deposit_date}
           loading={actioningId === schedulingQuotation.id}

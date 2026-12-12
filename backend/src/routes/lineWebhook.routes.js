@@ -16,6 +16,7 @@ const pool = require('../db/pool');
 const parseLineQueueMessage = require('../utils/parseLineQueueMessage');
 const { parseItemSectionLines } = require('../utils/parseLineQueueMessage');
 const { emitQuotationEvent, emitReceiptEvent, emitJobEvent } = require('../realtime');
+const { syncAppointmentLog } = require('../utils/appointmentLog');
 const { generateJobNo } = require('../utils/generateJobNo');
 const { syncJobOnQuotationStatusChange, closeWaitingJobs } = require('../utils/jobQuotationSync');
 const { LINE_MESSAGE_DEFAULTS } = require('../utils/lineMessageDefaults');
@@ -794,7 +795,7 @@ async function createQuotationFromQueue(parsed) {
         // หาใบนี้ไม่เจอ กลายเป็นเปิดใบใหม่ซ้อน/รายการที่มัดจำไว้หายไปตามที่เจ้าของร้าน
         // แจ้ง (deposit_date ยังคงเดิมแยกต่างหากอยู่แล้ว จึงยังสืบได้ว่ามัดจำวันไหนจริง)
         await conn.execute(
-          `UPDATE quotations SET vehicle_id = ?, mileage = COALESCE(?, mileage), remark = ?, product_summary = ?, total_amount = ?, symptom = ?, deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date), queue_no = ?, status = ?, scheduled_date = ?, quotation_date = ?
+          `UPDATE quotations SET vehicle_id = ?, mileage = COALESCE(?, mileage), remark = ?, product_summary = ?, total_amount = ?, symptom = ?, deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date), queue_no = ?, status = ?, scheduled_date = ?, scheduled_time = NULL, quotation_date = ?
            WHERE id = ? AND shop_id = ?`,
           [vehicleId, parsed.mileage ?? null, parsed.remark || null, product_summary, total_amount, parsed.symptom || null, parsed.deposit_amount ?? null, parsed.deposit_date || null, actualQueueNo || null, hasAppointment ? 'scheduled' : 'pending', hasAppointment ? parsed.appointment_date : null, quotationDate, quotationId, LINE_SHOP_ID]
         );
@@ -804,7 +805,7 @@ async function createQuotationFromQueue(parsed) {
         const willHaveDeposit = hasDeposit || Number(existing.deposit_amount) > 0;
         const shouldBumpToNoDate = !hasAppointment && willHaveDeposit && existing.status === 'pending';
         await conn.execute(
-          `UPDATE quotations SET vehicle_id = ?, mileage = COALESCE(?, mileage), remark = ?, product_summary = ?, total_amount = ?, symptom = ?, deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date)${hasAppointment ? ", status = 'scheduled', scheduled_date = ?" : (shouldBumpToNoDate ? ", status = 'no_date'" : '')}
+          `UPDATE quotations SET vehicle_id = ?, mileage = COALESCE(?, mileage), remark = ?, product_summary = ?, total_amount = ?, symptom = ?, deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date)${hasAppointment ? ", status = 'scheduled', scheduled_date = ?, scheduled_time = NULL" : (shouldBumpToNoDate ? ", status = 'no_date'" : '')}
            WHERE id = ? AND shop_id = ?`,
           hasAppointment
             ? [vehicleId, parsed.mileage ?? null, parsed.remark || null, product_summary, total_amount, parsed.symptom || null, parsed.deposit_amount ?? null, parsed.deposit_date || null, parsed.appointment_date, quotationId, LINE_SHOP_ID]
@@ -824,6 +825,8 @@ async function createQuotationFromQueue(parsed) {
       );
       quotationId = quotationResult.insertId;
     }
+    // appointment history for statistics (utils/appointmentLog.js) — the bot never knows a time, so none is kept
+    if (hasAppointment) await syncAppointmentLog(conn, { shopId: LINE_SHOP_ID, quotationId });
 
     for (const item of resolvedItems) {
       await conn.execute(

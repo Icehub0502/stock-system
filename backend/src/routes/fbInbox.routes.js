@@ -4,6 +4,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const { authenticate, requireDev } = require('../middleware/auth');
 const { emitQuotationEvent } = require('../realtime');
+const { syncAppointmentLog } = require('../utils/appointmentLog');
 const { generateQuotationNo, generateCustomerCode } = require('./quotations.routes');
 const { sendText, GraphError } = require('../utils/fbGraph');
 const {
@@ -360,10 +361,11 @@ router.post('/drafts/:id/confirm', async (req, res) => {
     const remark = `นัดจาก Facebook${v.time ? ` เวลา ${v.time} น.` : ''}`;
     const [q] = await conn.query(
       `INSERT INTO quotations (shop_id, quotation_no, quotation_date, customer_id, vehicle_id, mileage, remark, product_summary,
-         total_amount, status, scheduled_date)
-       VALUES (?, ?, ?, ?, ?, 0, ?, '', 0, 'scheduled', ?)`,
-      [req.shopId, quotationNo, bkkDate(), customerId, vehicleId, remark, v.date]
+         total_amount, status, scheduled_date, scheduled_time, booking_channel)
+       VALUES (?, ?, ?, ?, ?, 0, ?, '', 0, 'scheduled', ?, ?, 'facebook')`,
+      [req.shopId, quotationNo, bkkDate(), customerId, vehicleId, remark, v.date, v.time]
     );
+    await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: q.insertId, userId: req.user.id });
     const now = utcString();
     await conn.query(
       `UPDATE fb_booking_drafts

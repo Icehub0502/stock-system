@@ -1234,6 +1234,9 @@ async function initDatabase() {
   // Facebook page inbox + appointment drafts read from the chat (Beta, dev only — see fbInboxSchema.js)
   await require('./fbInboxSchema').migrateFbInbox(conn);
 
+  // appointment time + booking channel on scheduled quotations, for the calendar view (see appointmentSchema.js)
+  await require('./appointmentSchema').migrateAppointments(conn);
+
   // Manager page starts from zero on 2026-10-30: only cars / quotations / deposits from that day on are counted
   // (INSERT IGNORE: a cutoff that is already stored is never moved)
   await conn.query("INSERT IGNORE INTO app_settings (shop_id, `key`, value) SELECT id, 'manager_page_since', '2026-10-30' FROM shops");

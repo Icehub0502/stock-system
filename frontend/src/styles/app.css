@@ -7553,3 +7553,69 @@ body:has(.release-notice-backdrop) .pwa-update-banner { z-index: 3001; }
   .fbi-window { margin-left: 0; width: 100%; }
   .fbi { padding-bottom: 80px; } /* keep the reply box clear of the bottom tab bar */
 }
+
+/* ── Appointment calendar (AppointmentsPage → ตาราง, components/AppointmentCalendar.jsx) ── */
+.apc-switch { display: inline-flex; border: 1px solid #d1d5db; border-radius: 12px; overflow: hidden; }
+.apc-switch button { border: 0; background: #fff; padding: 8px 16px; font: inherit; font-weight: 600; color: #374151; cursor: pointer; min-height: 40px; }
+.apc-switch button + button { border-left: 1px solid #d1d5db; }
+.apc-switch button.active { background: #111827; color: #fff; }
+.apc { background: #fff; border-radius: 18px; box-shadow: 0 18px 46px rgba(15, 23, 42, 0.08); padding: 16px; }
+.apc-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.apc-title { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.apc-title strong { font-size: 1.2rem; color: #111827; }
+.apc-total { font-size: 0.9rem; color: #4b5563; }
+.apc-nav { min-width: 44px; min-height: 40px; }
+.apc-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.apc-weekday { text-align: center; font-weight: 700; color: #6b7280; font-size: 0.85rem; padding: 4px 0; }
+.apc-day {
+  display: flex; flex-direction: column; align-items: stretch; gap: 3px; text-align: left;
+  min-height: 108px; padding: 6px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fff;
+  font: inherit; color: inherit; cursor: pointer; overflow: hidden;
+}
+.apc-day:hover { border-color: #9ca3af; }
+.apc-day:focus-visible { outline: 3px solid #2563eb; outline-offset: 1px; }
+.apc-day--blank { border: 0; background: transparent; cursor: default; }
+.apc-day--past { background: #f9fafb; color: #6b7280; }
+.apc-day--busy .apc-num { color: #111827; }
+.apc-day--today { border: 2px solid #f59e0b; background: #fffbeb; }
+.apc-day--selected { box-shadow: 0 0 0 3px #2563eb inset; }
+.apc-num { font-weight: 700; font-size: 0.95rem; }
+.apc-count { align-self: flex-start; background: #2563eb; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 0.78rem; font-weight: 700; }
+.apc-arrived { align-self: flex-start; background: #dcfce7; color: #166534; border-radius: 999px; padding: 1px 8px; font-size: 0.75rem; font-weight: 700; }
+.apc-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.apc-line { display: flex; align-items: center; gap: 3px; font-size: 0.75rem; line-height: 1.3; white-space: nowrap; min-width: 0; }
+.apc-plate { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.apc-line .apc-tag { flex: 0 0 auto; margin-left: 0; padding: 0 4px; }
+.apc-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.apc-more { font-size: 0.72rem; color: #6b7280; }
+.apc-tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 6px; font-size: 0.7rem; font-weight: 700; line-height: 1.5; vertical-align: middle; white-space: nowrap; }
+.apc-tag--deposit { background: #fef3c7; color: #92400e; }
+.apc-tag--facebook { background: #dbeafe; color: #1e40af; }
+.apc-tag--line { background: #dcfce7; color: #166534; }
+.apc-tag--phone { background: #ede9fe; color: #5b21b6; }
+.apc-tag--walk_in { background: #f3f4f6; color: #374151; }
+td .apc-tag--deposit { margin-left: 0; font-size: 0.8rem; }
+.apc-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 0.8rem; color: #4b5563; }
+.apc-legend .apc-tag { margin-left: 0; }
+.apc-muted { color: #9ca3af; }
+.apc-arrived--none { background: #fee2e2; color: #991b1b; }
+.apc-tag--overdue { background: #fee2e2; color: #991b1b; }
+td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
+#apc-day-title { scroll-margin-top: 72px; }
+.apc-date-th { display: block; margin-top: 4px; color: #4b5563; }
+.apc-short { display: none; }
+
+@media (max-width: 768px) {
+  .apc { padding: 10px; }
+  .apc-grid { gap: 3px; }
+  .apc-day { min-height: 64px; padding: 4px; align-items: center; text-align: center; }
+  .apc-lines { display: none; }
+  .apc-count, .apc-arrived { align-self: center; font-size: 0.8rem; padding: 1px 6px; }
+  .apc-num { font-size: 0.9rem; }
+  .apc-total { font-size: 0.82rem; }
+  .apc-count, .apc-arrived { white-space: nowrap; }
+  .apc-long { display: none; }
+  .apc-short { display: inline; }
+  .apc-switch { width: 100%; }
+  .apc-switch button { flex: 1; }
+}

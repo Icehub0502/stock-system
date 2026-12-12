@@ -11,6 +11,15 @@ const { applyReceiptSplits, allowedMethodsForReceipt } = require('../utils/payme
 const { ownsAll } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
 const { undoApproval } = require('../utils/undoApproval');
+const { BOOKING_CHANNELS } = require('../db/appointmentSchema');
+const { syncAppointmentLog } = require('../utils/appointmentLog');
+
+// 'HH:MM' → 'HH:MM', empty/missing → null, anything else → false (caller answers 400)
+function parseAppointmentTime(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const m = typeof value === 'string' ? value.match(/^([01]?\d|2[0-3]):([0-5]\d)$/) : null;
+  return m ? `${m[1].padStart(2, '0')}:${m[2]}` : false;
+}
 
 // An approved quotation turned into an appointment, "no date" or declined afterwards takes its approval back first
 // (see utils/undoApproval.js): its unpaid receipt goes to the trash, a paid one refuses the change (409).
@@ -317,6 +326,7 @@ router.get('/', async (req, res) => {
       `SELECT q.id, q.quotation_no, q.quotation_date, q.customer_id, q.car_brand, q.car_model,
               q.car_color, q.license_plate, q.product_summary, q.total_amount, q.created_at,
               q.updated_at, q.vehicle_id, q.mileage, q.remark, q.status, q.scheduled_date,
+              TIME_FORMAT(q.scheduled_time, '%H:%i') AS scheduled_time, q.booking_channel,
               q.converted_receipt_id, q.queue_no, q.symptom, q.printed_at, q.requested_queue_no,
               q.closed_at, q.deposit_amount, q.deposit_date, q.staff_name, q.decline_reason,
               q.decline_note, (q.customer_signature IS NOT NULL) AS customer_signature,
@@ -346,6 +356,43 @@ router.get('/', async (req, res) => {
     });
   } catch (err) {
     console.error('Error fetching quotations:', err);
+    res.status(500).json({ error: 'เกิดข้อผิดพลาดในการดึงข้อมูล' });
+  }
+});
+
+// GET /calendar/summary?from=YYYY-MM-DD&to=YYYY-MM-DD — per day: cars booked (appointment_log rows still standing for
+// that day: not moved / cancelled / deleted — a car that came keeps its row) and cars that really came in (queue jobs
+// opened that day). Range capped at 62 days (one month view).
+router.get('/calendar/summary', async (req, res) => {
+  const { from, to } = req.query;
+  const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
+  if (!isDate(from) || !isDate(to) || from > to) {
+    return res.status(400).json({ error: 'ช่วงวันที่ไม่ถูกต้อง' });
+  }
+  if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 > 62) {
+    return res.status(400).json({ error: 'ช่วงวันที่ยาวเกินไป' });
+  }
+  try {
+    const [arrived] = await pool.execute(
+      `SELECT DATE_FORMAT(job_date, '%Y-%m-%d') AS day, COUNT(*) AS n
+         FROM jobs
+        WHERE shop_id = ? AND job_date BETWEEN ? AND ?
+        GROUP BY job_date`,
+      [req.shopId, from, to]
+    );
+    const [booked] = await pool.execute(
+      `SELECT DATE_FORMAT(appointment_date, '%Y-%m-%d') AS day, COUNT(DISTINCT quotation_id) AS n
+         FROM appointment_log
+        WHERE shop_id = ? AND appointment_date BETWEEN ? AND ? AND end_reason IS NULL
+        GROUP BY appointment_date`,
+      [req.shopId, from, to]
+    );
+    const days = {};
+    for (const r of booked) days[r.day] = { date: r.day, booked: Number(r.n), arrived: 0 };
+    for (const r of arrived) days[r.day] = { ...(days[r.day] || { date: r.day, booked: 0 }), arrived: Number(r.n) };
+    res.json({ success: true, data: Object.values(days).sort((a, b) => a.date.localeCompare(b.date)) });
+  } catch (err) {
+    console.error('Error fetching calendar summary:', err);
     res.status(500).json({ error: 'เกิดข้อผิดพลาดในการดึงข้อมูล' });
   }
 });
@@ -823,10 +870,20 @@ router.patch('/:id/reopen', requireManager, async (req, res) => {
 // เหมือนเดิมทุกอย่าง (COALESCE เก็บมัดจำเดิมไว้ ไม่ล้างทิ้งถ้าไม่ได้ส่งมาใหม่)
 router.patch('/:id/schedule', async (req, res) => {
   const { id } = req.params;
-  const { scheduled_date, deposit_amount, deposit_date } = req.body || {};
+  const body = req.body || {};
+  const { scheduled_date, deposit_amount, deposit_date } = body;
 
   if (!scheduled_date) {
     return res.status(400).json({ error: 'กรุณาระบุวันที่' });
+  }
+  // Time: a caller without a time field (job page, extra bill) moves the date only, so the old time is cleared
+  // instead of staying on a different day. Channel: kept as it was unless the caller sends it.
+  const time = parseAppointmentTime(body.scheduled_time);
+  if (time === false) return res.status(400).json({ error: 'เวลานัดไม่ถูกต้อง' });
+  const channelSent = Object.prototype.hasOwnProperty.call(body, 'booking_channel');
+  const channel = channelSent ? (body.booking_channel || null) : null;
+  if (channel && !BOOKING_CHANNELS.includes(channel)) {
+    return res.status(400).json({ error: 'ช่องทางนัดหมายไม่ถูกต้อง' });
   }
 
   const depositAmount = deposit_amount !== undefined && deposit_amount !== '' && deposit_amount !== null
@@ -839,15 +896,17 @@ router.patch('/:id/schedule', async (req, res) => {
     await conn.beginTransaction();
     const undone = await undoApprovalFor(conn, req, Number(id));
     const [result] = await conn.execute(
-      `UPDATE quotations SET status = 'scheduled', scheduled_date = ?,
+      `UPDATE quotations SET status = 'scheduled', scheduled_date = ?, scheduled_time = ?,
+              booking_channel = ${channelSent ? '?' : 'booking_channel'},
               deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date)
        WHERE id = ? AND shop_id = ?`,
-      [scheduled_date, depositAmount ?? null, deposit_date || null, id, req.shopId]
+      [scheduled_date, time, ...(channelSent ? [channel] : []), depositAmount ?? null, deposit_date || null, id, req.shopId]
     );
     if (result.affectedRows === 0) {
       await conn.rollback();
       return res.status(404).json({ error: 'ไม่พบใบเสนอราคา' });
     }
+    await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: Number(id), userId: req.user.id });
     await conn.commit();
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: Number(id), status: 'scheduled', actorId: req.user.id });
     emitUndone(req, undone);
@@ -900,7 +959,7 @@ router.patch('/:id/no-date', async (req, res) => {
     await conn.beginTransaction();
     const undone = await undoApprovalFor(conn, req, Number(id));
     const [result] = await conn.execute(
-      `UPDATE quotations SET status = 'no_date', scheduled_date = NULL,
+      `UPDATE quotations SET status = 'no_date', scheduled_date = NULL, scheduled_time = NULL,
               deposit_amount = COALESCE(?, deposit_amount), deposit_date = COALESCE(?, deposit_date)
        WHERE id = ? AND shop_id = ?`,
       [depositAmount ?? null, deposit_date || null, id, req.shopId]
@@ -909,6 +968,7 @@ router.patch('/:id/no-date', async (req, res) => {
       await conn.rollback();
       return res.status(404).json({ error: 'ไม่พบใบเสนอราคา' });
     }
+    await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: Number(id), userId: req.user.id, reason: 'no_date' });
     await conn.commit();
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: Number(id), status: 'no_date', actorId: req.user.id });
     emitUndone(req, undone);
@@ -950,7 +1010,7 @@ router.patch('/:id/decline', async (req, res) => {
 
     const undone = await undoApprovalFor(conn, req, Number(id));
     const [result] = await conn.execute(
-      "UPDATE quotations SET status = 'declined', scheduled_date = NULL, decline_reason = ?, decline_note = ? WHERE id = ? AND shop_id = ?",
+      "UPDATE quotations SET status = 'declined', scheduled_date = NULL, scheduled_time = NULL, decline_reason = ?, decline_note = ? WHERE id = ? AND shop_id = ?",
       [reason, reason === 'other' ? note.trim() : null, id, req.shopId]
     );
     if (result.affectedRows === 0) {
@@ -962,6 +1022,7 @@ router.patch('/:id/decline', async (req, res) => {
     // ตามด้วย ไม่งั้นงานจะค้างสถานะเดิมบนบอร์ดทั้งที่ลูกค้ายกเลิกไปแล้วจริง (บั๊กเดียวกับ
     // ที่เจอตอนอนุมัติ — ดู syncJobOnQuotationStatusChange)
     const linkedJob = await syncJobOnQuotationStatusChange(conn, req.shopId, id, 'rejected', req.user.id);
+    await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: Number(id), userId: req.user.id, reason: 'declined' });
 
     await conn.commit();
 
@@ -1124,6 +1185,8 @@ router.delete('/:id', requireManager, async (req, res) => {
     if (!result.deleted) {
       return res.status(404).json({ error: 'ไม่พบใบเสนอราคา' });
     }
+    // The quotation is gone (to the trash): its open appointment ends as 'deleted', the history row stays
+    await syncAppointmentLog(pool, { shopId: req.shopId, quotationId: Number(id), userId: req.user.id, reason: 'deleted' });
 
     emitQuotationEvent('quotation:deleted', { shopId: req.shopId, quotationId: Number(id), status: null, actorId: req.user.id });
 

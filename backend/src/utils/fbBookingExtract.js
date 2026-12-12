@@ -127,7 +127,9 @@ function hhmm(hour, minute = 0) {
 }
 
 function parseTime(text) {
-  let m = text.match(/(?<![\d/])(\d{1,2})[:.](\d{2})\s*(?:น\.?|นาฬิกา)/) || text.match(/(?<![\d/.])(\d{1,2}):(\d{2})(?![\d/])/);
+  let m = text.match(/(?<![\d/])(\d{1,2})[:.](\d{2})\s*(?:น\.?|นาฬิกา)/) || text.match(/(?<![\d/.])(\d{1,2}):(\d{2})(?![\d/])/)
+    // "ช่วง 10.00", "เวลา 9.30", "ตอน 13.00" — a dotted time only counts after a time word (10.00 alone could be a price)
+    || text.match(/(?:ช่วง|เวลา|ตอน|ประมาณ|ราว\s*ๆ?)\s*(\d{1,2})[.:](\d{2})(?![\d/])/);
   if (m) return hhmm(Number(m[1]), Number(m[2]));
   m = text.match(/บ่าย\s*(\d{1,2}|โมง|สอง|สาม|สี่|ห้า)/);
   if (m) return /\d/.test(m[1]) ? hhmm(Number(m[1]) < 12 ? Number(m[1]) + 12 : Number(m[1])) : hhmm(AFTERNOON_WORDS[m[1]]);
@@ -205,6 +207,9 @@ function cleanWord(s, maxLen) {
 function parseName(text) {
   let m = text.match(/ชื่อ\s*[:：]?\s*(?:คุณ\s*)?([^\s,:：]+)/);
   if (m) return cleanWord(m[1], 40);
+  // "โอ๋ 0953692992" — one short word right before a phone number, answering "ขอชื่อ เบอร์โทร"
+  m = text.trim().match(/^([ก-๙A-Za-z]{1,20})\s+0\d(?:[\s-]?\d){7,8}(?!\d)/);
+  if (m) return cleanWord(m[1], 20);
   // a short message that is only "คุณเอ" (not "ขอบคุณครับ")
   m = text.trim().match(/^คุณ\s*([^\s]+)$/);
   if (m && text.trim().length <= 25) {
