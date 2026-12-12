@@ -35,7 +35,7 @@ describe('layer 1: rules', () => {
   test('4. labelled fields, Buddhist year, next year', () => {
     const r = extractRules(msgs('ชื่อ: นิด รุ่น: ฟอร์จูนเนอร์ ทะเบียน: ขก 1234 ขอนแก่น วันที่: 5 ม.ค. 70'), TODAY);
     expect(r).toEqual({
-      customer_name: 'นิด', vehicle_model: 'ฟอร์จูนเนอร์', plate: 'ขก1234', plate_province: 'ขอนแก่น',
+      customer_name: 'นิด', phone: null, vehicle_model: 'ฟอร์จูนเนอร์', plate: 'ขก1234', plate_province: 'ขอนแก่น',
       appointment_date: '2027-01-05', appointment_time: null,
     });
   });
@@ -47,9 +47,20 @@ describe('layer 1: rules', () => {
 
   test('real-chat shape: "วันจันทร์ที่ 14 ช่วง 10.00", then "name phone" + plate on the next line', () => {
     const r = extractRules(msgs('วันไหนคนน้อย คิวไม่เยอะบ้างค่ะ', 'วันจันทร์ที่ 14 ช่วง 10.00', 'ได้ไหม', 'เอ 0812345678\n7กข1234'), TODAY);
-    expect(r).toMatchObject({ customer_name: 'เอ', plate: '7กข1234', appointment_date: '2026-12-14', appointment_time: '10:00' });
+    expect(r).toMatchObject({ customer_name: 'เอ', phone: '081-234-5678', plate: '7กข1234', appointment_date: '2026-12-14', appointment_time: '10:00' });
     // a dotted number without a time word stays a price, not a time
     expect(extractRules(msgs('ราคา 10.00 บาท'), TODAY).appointment_time).toBeNull();
+  });
+
+  test('phone: mobile / landline with dashes or spaces; prices, short numbers and dates are not phones', () => {
+    const p = (t) => extractRules(msgs(t), TODAY).phone;
+    expect(p('โทร 095-369-2992 ครับ')).toBe('095-369-2992');
+    expect(p('เบอร์ 08 1234 5678')).toBe('081-234-5678');
+    expect(p('ร้าน 02-123-4567')).toBe('02-123-4567');
+    expect(p('ราคา 15000 บาท')).toBeNull();
+    expect(p('โทร 0812')).toBeNull();
+    expect(p('01234567890')).toBeNull();
+    expect(p('นัด 20/12/2569')).toBeNull();
   });
 
   test('6. a phone number is not a plate', () => {
@@ -112,7 +123,7 @@ describe('layer 2: the model answer is checked again', () => {
       appointment_date: '2026-02-30', appointment_time: '25:00', confidence: 'high',
     }, TODAY);
     expect(r).toEqual({
-      customer_name: null, vehicle_brand: 'Honda', vehicle_model: null, plate: null, plate_province: null,
+      customer_name: null, phone: null, vehicle_brand: 'Honda', vehicle_model: null, plate: null, plate_province: null,
       appointment_date: null, appointment_time: null,
     });
   });

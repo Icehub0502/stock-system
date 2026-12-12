@@ -1,5 +1,5 @@
 // Reads appointment details out of a Facebook chat (Beta inbox — see utils/fbInbox.js):
-// customer name, car model, plate (+ province), appointment date (+ time).
+// customer name, phone, car model, plate (+ province), appointment date (+ time).
 //   Layer 1: rules in code — Thai plates, dates, times and a few keywords ("ชื่อ", "รุ่น", "รถ vios"). Exact and free.
 //   Layer 2: Claude (small model) for names / models and whatever the rules missed. Its answer is always checked here
 //            again; a plate or a date the rules found wins over the model's. Without a key, or when the API fails,
@@ -144,6 +144,20 @@ function parseTime(text) {
   return null;
 }
 
+// ---------- phone ----------
+
+// Thai mobile (06/08/09 + 8 digits) or landline (02-07 + 7 digits), dashes/spaces allowed → '095-369-2992' / '02-123-4567'
+// (the same shape customers.phone is stored in). Anything else → null.
+function parsePhone(text) {
+  const re = /(?<![\d/])0(?:[\s-]?\d){8,9}(?![\d/])/g;
+  for (const m of String(text || '').matchAll(re)) {
+    const d = m[0].replace(/\D/g, '');
+    if (d.length === 10 && /^0[689]/.test(d)) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+    if (d.length === 9 && /^0[2-7]/.test(d)) return `${d.slice(0, 2)}-${d.slice(2, 5)}-${d.slice(5)}`;
+  }
+  return null;
+}
+
 // ---------- plates ----------
 
 const PROVINCE_ALIASES = {
@@ -238,6 +252,7 @@ function parseMessageRules(rawText, refDate) {
   const plate = parsePlate(text);
   return {
     customer_name: parseName(text),
+    phone: parsePhone(text),
     vehicle_model: parseModel(text),
     plate: plate ? plate.plate : null,
     plate_province: plate ? plate.province : null,
@@ -253,12 +268,13 @@ function inWindow(dateStr, today) {
 // Layer 1 over a whole conversation: a later message overrides what an earlier one said
 function extractRules(messages, today = bkkDate()) {
   const out = {
-    customer_name: null, vehicle_model: null, plate: null, plate_province: null,
+    customer_name: null, phone: null, vehicle_model: null, plate: null, plate_province: null,
     appointment_date: null, appointment_time: null,
   };
   for (const msg of messages) {
     const r = parseMessageRules(msg.text, bkkDate(msg.sentAtMs ?? Date.now()));
     if (r.customer_name) out.customer_name = r.customer_name;
+    if (r.phone) out.phone = r.phone;
     if (r.vehicle_model) out.vehicle_model = r.vehicle_model;
     if (r.plate) { out.plate = r.plate; out.plate_province = r.plate_province; }
     if (r.appointment_date && inWindow(r.appointment_date, today)) out.appointment_date = r.appointment_date;
@@ -274,6 +290,7 @@ const AI_SCHEMA = {
   type: 'object',
   properties: {
     customer_name: nullable({ type: 'string' }),
+    phone: nullable({ type: 'string' }),
     vehicle_brand: nullable({ type: 'string' }),
     vehicle_model: nullable({ type: 'string' }),
     plate: nullable({ type: 'string' }),
@@ -282,13 +299,14 @@ const AI_SCHEMA = {
     appointment_time: nullable({ type: 'string' }),
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
-  required: ['customer_name', 'vehicle_brand', 'vehicle_model', 'plate', 'plate_province', 'appointment_date', 'appointment_time', 'confidence'],
+  required: ['customer_name', 'phone', 'vehicle_brand', 'vehicle_model', 'plate', 'plate_province', 'appointment_date', 'appointment_time', 'confidence'],
   additionalProperties: false,
 };
 
 const SYSTEM_PROMPT = `You read Facebook Messenger chats sent to a Thai car-suspension repair garage and pull out the details of a booking the customer wants.
 Return only these fields:
 - customer_name: the name the customer gives for themselves (keep "คุณ" if they wrote it). Not the shop's name, not a Facebook display name you were not told.
+- phone: the customer's own Thai phone number as written (e.g. 0953692992), only if they gave it.
 - vehicle_brand: the car maker in English (Toyota, Honda, Isuzu, ...) when the model makes it clear, e.g. "vios" → Toyota, "แจ๊ส" → Honda.
 - vehicle_model: the model as the customer wrote it, plus generation or year if given (e.g. "Jazz ปี 15", "Civic FC").
 - plate: Thai licence plate without spaces, e.g. "1กข2345". Phone numbers are never plates.
@@ -346,11 +364,12 @@ function shortText(value, maxLen) {
 // The model's answer, checked again in code: wrong shapes and anything outside the rules become null
 function validateAi(raw, today = bkkDate()) {
   const out = {
-    customer_name: null, vehicle_brand: null, vehicle_model: null, plate: null, plate_province: null,
+    customer_name: null, phone: null, vehicle_brand: null, vehicle_model: null, plate: null, plate_province: null,
     appointment_date: null, appointment_time: null,
   };
   if (!raw || typeof raw !== 'object') return out;
   out.customer_name = shortText(raw.customer_name, 60);
+  out.phone = typeof raw.phone === 'string' ? parsePhone(normalizeText(raw.phone)) : null;
   out.vehicle_brand = shortText(raw.vehicle_brand, 40);
   out.vehicle_model = shortText(raw.vehicle_model, 60);
   const plate = normalizePlate(normalizeText(raw.plate));
@@ -384,6 +403,7 @@ async function extractBooking(messages, { today = bkkDate(), ai = aiExtract } = 
   const plateFromRules = Boolean(rules.plate);
   const result = {
     customer_name: model.customer_name || rules.customer_name,
+    phone: rules.phone || model.phone,
     vehicle_brand: model.vehicle_brand,
     vehicle_model: model.vehicle_model || rules.vehicle_model,
     plate: plateFromRules ? rules.plate : model.plate,
@@ -397,5 +417,5 @@ async function extractBooking(messages, { today = bkkDate(), ai = aiExtract } = 
 
 module.exports = {
   extractBooking, extractRules, parseMessageRules, validateAi, aiExtract,
-  bkkDate, addDays, normalizePlate, normalizeProvince, PLATE_FULL_RE, FIELDS,
+  bkkDate, addDays, normalizePlate, parsePhone, normalizeProvince, PLATE_FULL_RE, FIELDS,
 };

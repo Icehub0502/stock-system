@@ -83,6 +83,14 @@ async function migrateFbInbox(conn) {
       CONSTRAINT fk_fb_drafts_conversation FOREIGN KEY (conversation_id) REFERENCES fb_conversations(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  // phone read from the chat ("โอ๋ 0953692992") — added after the first deploy, so ALTER only when missing
+  const [phoneCol] = await conn.query(
+    `SELECT 1 FROM information_schema.columns
+      WHERE table_schema = DATABASE() AND table_name = 'fb_booking_drafts' AND column_name = 'phone' LIMIT 1`
+  );
+  if (phoneCol.length === 0) {
+    await conn.query('ALTER TABLE fb_booking_drafts ADD COLUMN phone VARCHAR(20) DEFAULT NULL AFTER customer_name');
+  }
 }
 
 module.exports = { migrateFbInbox };

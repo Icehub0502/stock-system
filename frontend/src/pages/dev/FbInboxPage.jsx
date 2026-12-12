@@ -15,7 +15,7 @@ const FIELD_LABEL = {
 };
 const ATTACHMENT_LABEL = { image: 'รูปภาพ', video: 'วิดีโอ', audio: 'เสียง', file: 'ไฟล์', sticker: 'สติกเกอร์' };
 const EMPTY_FORM = {
-  customer_name: '', vehicle_brand: '', vehicle_model: '', plate: '', plate_province: '', appointment_date: '', appointment_time: '',
+  customer_name: '', phone: '', vehicle_brand: '', vehicle_model: '', plate: '', plate_province: '', appointment_date: '', appointment_time: '',
 };
 
 // fb_* times are stored as UTC 'YYYY-MM-DD HH:MM:SS'
@@ -412,10 +412,24 @@ export default function FbInboxPage() {
                     <p className="fbi-missing">ยังขาด: {missingNow.map((k) => FIELD_LABEL[k]).join(', ')}</p>
                   )}
                   <div className="fbi-form">
-                    <label className={missingSet.has('customer_name') ? 'missing' : ''}>
-                      ชื่อลูกค้า
-                      <input value={form.customer_name} onChange={(e) => setField('customer_name', e.target.value)} maxLength={100} />
-                    </label>
+                    <div className="fbi-row">
+                      <label className={missingSet.has('customer_name') ? 'missing' : ''}>
+                        ชื่อลูกค้า
+                        <input value={form.customer_name} onChange={(e) => setField('customer_name', e.target.value)} maxLength={100} />
+                      </label>
+                      <label>
+                        เบอร์โทร
+                        <input
+                          type="tel"
+                          inputMode="tel"
+                          value={form.phone}
+                          onChange={(e) => setField('phone', e.target.value)}
+                          placeholder="0812345678"
+                          maxLength={14}
+                          title={matched ? 'ลูกค้าเก่า: ใช้เติมเฉพาะตอนที่ในระบบยังไม่มีเบอร์' : undefined}
+                        />
+                      </label>
+                    </div>
                     <div className="fbi-row">
                       <label className={missingSet.has('vehicle_brand') ? 'missing' : ''}>
                         ยี่ห้อ

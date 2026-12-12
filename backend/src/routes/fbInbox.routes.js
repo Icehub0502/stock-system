@@ -10,7 +10,7 @@ const { sendText, GraphError } = require('../utils/fbGraph');
 const {
   isEnabled, setEnabled, refreshDraft, replyWindow, utcString, parseJson, emitInbox,
 } = require('../utils/fbInbox');
-const { bkkDate, addDays, normalizePlate, normalizeProvince, PLATE_FULL_RE } = require('../utils/fbBookingExtract');
+const { bkkDate, addDays, normalizePlate, normalizeProvince, parsePhone, PLATE_FULL_RE } = require('../utils/fbBookingExtract');
 
 const router = express.Router();
 router.use(authenticate, requireDev);
@@ -93,6 +93,7 @@ function draftView(d) {
   return {
     id: d.id,
     customer_name: d.customer_name,
+    phone: d.phone,
     vehicle_brand: d.vehicle_brand,
     vehicle_model: d.vehicle_model,
     plate: d.plate,
@@ -133,7 +134,7 @@ router.get('/conversations/:id', async (req, res) => {
       [req.shopId, id]
     );
     const [drafts] = await pool.query(
-      `SELECT id, customer_name, vehicle_brand, vehicle_model, plate, plate_province, appointment_date, appointment_time,
+      `SELECT id, customer_name, phone, vehicle_brand, vehicle_model, plate, plate_province, appointment_date, appointment_time,
               missing_fields, updated_at
        FROM fb_booking_drafts
        WHERE shop_id = ? AND conversation_id = ? AND status = 'pending'
@@ -286,6 +287,11 @@ function parseConfirm(body) {
     plate = normalizePlate(b.plate);
     if (!PLATE_FULL_RE.test(plate)) return { error: 'ทะเบียนรถไม่ถูกต้อง เช่น 1กข2345 หรือ กข1234' };
   }
+  let phone = null;
+  if (b.phone !== null && b.phone !== undefined && b.phone !== '') {
+    phone = typeof b.phone === 'string' ? parsePhone(b.phone.trim()) : null;
+    if (!phone) return { error: 'เบอร์โทรไม่ถูกต้อง เช่น 0812345678' };
+  }
   let province = null;
   if (b.plate_province) {
     province = normalizeProvince(b.plate_province);
@@ -306,7 +312,7 @@ function parseConfirm(body) {
     if (!t) return { error: 'เวลานัดไม่ถูกต้อง' };
     time = `${t[1].padStart(2, '0')}:${t[2]}`;
   }
-  return { value: { customerName, brand, model, plate, province, date, time } };
+  return { value: { customerName, phone, brand, model, plate, province, date, time } };
 }
 
 router.post('/drafts/:id/confirm', async (req, res) => {
@@ -341,13 +347,20 @@ router.post('/drafts/:id/confirm', async (req, res) => {
     if (existing) {
       customerId = existing.customer_id;
       vehicleId = existing.id;
+      // a known customer keeps their phone; the chat's number only fills an empty one
+      if (v.phone) {
+        await conn.query(
+          "UPDATE customers SET phone = ? WHERE id = ? AND shop_id = ? AND (phone IS NULL OR phone = '')",
+          [v.phone, customerId, req.shopId]
+        );
+      }
     } else {
       if (!v.customerName) { await conn.rollback(); return res.status(400).json({ error: 'กรุณากรอกชื่อลูกค้า' }); }
       if (!v.brand || !v.model) { await conn.rollback(); return res.status(400).json({ error: 'กรุณากรอกยี่ห้อและรุ่นรถ' }); }
       const code = await generateCustomerCode(conn, req.shopId);
       const [c] = await conn.query(
-        "INSERT INTO customers (shop_id, customer_code, customer_name, found_via) VALUES (?, ?, ?, 'facebook')",
-        [req.shopId, code, v.customerName]
+        "INSERT INTO customers (shop_id, customer_code, customer_name, phone, found_via) VALUES (?, ?, ?, ?, 'facebook')",
+        [req.shopId, code, v.customerName, v.phone]
       );
       customerId = c.insertId;
       const [veh] = await conn.query(
@@ -370,10 +383,10 @@ router.post('/drafts/:id/confirm', async (req, res) => {
     await conn.query(
       `UPDATE fb_booking_drafts
          SET status = 'confirmed', quotation_id = ?, confirmed_by = ?, confirmed_at = ?, updated_at = ?,
-             customer_name = ?, vehicle_brand = ?, vehicle_model = ?, plate = ?, plate_province = ?,
+             customer_name = ?, phone = ?, vehicle_brand = ?, vehicle_model = ?, plate = ?, plate_province = ?,
              appointment_date = ?, appointment_time = ?
        WHERE id = ? AND shop_id = ?`,
-      [q.insertId, req.user.id, now, now, existing ? existing.customer_name : v.customerName, existing ? existing.brand : v.brand,
+      [q.insertId, req.user.id, now, now, existing ? existing.customer_name : v.customerName, v.phone, existing ? existing.brand : v.brand,
         existing ? existing.model : v.model, v.plate, existing ? existing.province : v.province, v.date, v.time, id, req.shopId]
     );
     await conn.query(

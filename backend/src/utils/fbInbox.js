@@ -203,7 +203,7 @@ async function refreshDraft(shopId, convId, { ai, now = Date.now(), reuseDismiss
   }
 
   const values = [
-    found.customer_name, found.vehicle_brand, found.vehicle_model, found.plate, found.plate_province,
+    found.customer_name, found.phone, found.vehicle_brand, found.vehicle_model, found.plate, found.plate_province,
     found.appointment_date, found.appointment_time, JSON.stringify(found.missing_fields),
     JSON.stringify(rows.map((r) => Number(r.id))), utcString(now),
   ];
@@ -218,16 +218,16 @@ async function refreshDraft(shopId, convId, { ai, now = Date.now(), reuseDismiss
     if (pending.length > 0) {
       draftId = pending[0].id;
       await conn.query(
-        `UPDATE fb_booking_drafts SET customer_name = ?, vehicle_brand = ?, vehicle_model = ?, plate = ?, plate_province = ?,
+        `UPDATE fb_booking_drafts SET customer_name = ?, phone = ?, vehicle_brand = ?, vehicle_model = ?, plate = ?, plate_province = ?,
            appointment_date = ?, appointment_time = ?, missing_fields = ?, source_message_ids = ?, updated_at = ?
          WHERE id = ? AND shop_id = ?`,
         [...values, draftId, shopId]
       );
     } else {
       const [ins] = await conn.query(
-        `INSERT INTO fb_booking_drafts (customer_name, vehicle_brand, vehicle_model, plate, plate_province, appointment_date,
+        `INSERT INTO fb_booking_drafts (customer_name, phone, vehicle_brand, vehicle_model, plate, plate_province, appointment_date,
            appointment_time, missing_fields, source_message_ids, updated_at, created_at, shop_id, conversation_id, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
         [...values, utcString(now), shopId, convId]
       );
       draftId = ins.insertId;

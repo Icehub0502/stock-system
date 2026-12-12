@@ -312,6 +312,7 @@ describe('confirm / dismiss', () => {
     expect((await request(app).post(url).set(as(dev)).send({ ...base, plate: '0812345678' })).status).toBe(400);
     expect((await request(app).post(url).set(as(dev)).send({ ...base, appointment_time: '25:00' })).status).toBe(400);
     expect((await request(app).post(url).set(as(dev)).send({ ...base, plate_province: 'ไม่มีจังหวัดนี้' })).status).toBe(400);
+    expect((await request(app).post(url).set(as(dev)).send({ ...base, phone: '12345' })).status).toBe(400);
     expect((await request(app).post(url).set(as(office)).send(base)).status).toBe(403);
     expect((await pendingDraft(c.id)).id).toBe(d.id);
   });
@@ -347,17 +348,19 @@ describe('confirm / dismiss', () => {
 
   test('new customer: customer (found via Facebook) + car + appointment in one go', async () => {
     const psid = `psid-new-${TAG}`;
-    await processBody(body(inbound(psid, `ชื่อ: นิด รุ่น: ฟอร์จูนเนอร์ วันที่: ${IN3_SLASH}`)), { scheduleDraft: noDraft });
+    await processBody(body(inbound(psid, `ชื่อ: นิด รุ่น: ฟอร์จูนเนอร์ วันที่: ${IN3_SLASH}`), inbound(psid, 'เบอร์ 081 234 5678')), { scheduleDraft: noDraft });
     const c = await conv(psid);
     const draftId = await refreshDraft(1, c.id, { ai: async () => null });
+    const detail = await request(app).get(`/api/dev/fb-inbox/conversations/${c.id}`).set(as(dev));
+    expect(detail.body.draft.phone).toBe('081-234-5678');
     const res = await request(app).post(`/api/dev/fb-inbox/drafts/${draftId}/confirm`).set(as(dev)).send({
-      customer_name: 'นิด', vehicle_brand: 'Toyota', vehicle_model: 'Fortuner', plate: '', appointment_date: IN3,
+      customer_name: 'นิด', phone: '0812345678', vehicle_brand: 'Toyota', vehicle_model: 'Fortuner', plate: '', appointment_date: IN3,
     });
     expect(res.status).toBe(201);
     customerIds.push(res.body.customer_id);
     expect(res.body.is_existing_customer).toBe(false);
-    const [[cust]] = await pool.query('SELECT customer_name, found_via FROM customers WHERE id = ? AND shop_id = 1', [res.body.customer_id]);
-    expect(cust).toEqual({ customer_name: 'นิด', found_via: 'facebook' });
+    const [[cust]] = await pool.query('SELECT customer_name, phone, found_via FROM customers WHERE id = ? AND shop_id = 1', [res.body.customer_id]);
+    expect(cust).toEqual({ customer_name: 'นิด', phone: '081-234-5678', found_via: 'facebook' });
     const [[veh]] = await pool.query('SELECT brand, model, license_plate FROM vehicles WHERE id = ? AND shop_id = 1', [res.body.vehicle_id]);
     expect(veh).toEqual({ brand: 'Toyota', model: 'Fortuner', license_plate: null });
   });
