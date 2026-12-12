@@ -7475,3 +7475,81 @@ body:has(.release-notice-backdrop) .pwa-update-banner { z-index: 3001; }
 .ajm-valuables-btn { margin-top: 8px; width: 100%; }
 .ajm-valuables-done { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 6px; }
 .ajm-valuables-done .vs-signed { width: 100%; margin-bottom: 0; }
+
+/* ── Facebook inbox (Beta, /dev/fb-inbox) ── */
+.fbi { display: flex; flex-direction: column; gap: 12px; }
+.fbi-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fbi-head h2 { margin: 0; }
+.fbi-beta { background: #f59e0b; color: #111; border-radius: 10px; padding: 1px 8px; font-size: 13px; vertical-align: middle; }
+.fbi-switch { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.fbi-switch input { width: 20px; height: 20px; }
+.fbi-panes { display: grid; grid-template-columns: 280px minmax(0, 1fr) 320px; gap: 12px; height: calc(100vh - 170px); min-height: 480px; }
+.fbi-list, .fbi-chat, .fbi-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; min-height: 0; }
+.fbi-list { overflow-y: auto; }
+.fbi-empty { color: #6b7280; padding: 16px; margin: 0; }
+.fbi-conv { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #f3f4f6; padding: 10px 12px; cursor: pointer; font: inherit; }
+.fbi-conv:hover { background: #f9fafb; }
+.fbi-conv.active { background: #eff6ff; }
+.fbi-conv-top { display: flex; align-items: center; gap: 6px; width: 100%; }
+.fbi-conv-name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbi-conv-time { color: #6b7280; font-size: 12px; flex: none; }
+.fbi-conv-text { color: #4b5563; font-size: 13px; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbi-dot { width: 9px; height: 9px; border-radius: 50%; background: #2563eb; flex: none; }
+.fbi-badge { background: #dcfce7; color: #166534; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+.fbi-badge.booked { background: #e0e7ff; color: #3730a3; }
+.fbi-off { background: #fef2f2; border: 2px solid #dc2626; color: #991b1b; border-radius: 8px; padding: 10px 14px; font-weight: 600; }
+.fbi-jump { display: none; background: #dcfce7; color: #166534; border: 0; border-radius: 12px; padding: 3px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.fbi-booked { display: flex; flex-direction: column; gap: 3px; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.fbi-booked .fbi-hint { margin: 0; }
+.fbi-subhead { margin: 4px 0 8px; font-size: 14px; }
+.fbi-chat { display: flex; flex-direction: column; }
+.fbi-chat-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid #e5e7eb; }
+.fbi-back { display: none; }
+.fbi-window { margin-left: auto; font-size: 13px; color: #166534; }
+.fbi-window.warn { color: #b45309; }
+.fbi-window.closed { color: #b91c1c; }
+.fbi-messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #f9fafb; }
+.fbi-msg { display: flex; flex-direction: column; max-width: 78%; }
+.fbi-msg.in { align-self: flex-start; }
+.fbi-msg.out { align-self: flex-end; align-items: flex-end; }
+.fbi-bubble { padding: 8px 12px; border-radius: 14px; background: #fff; border: 1px solid #e5e7eb; overflow-wrap: anywhere; }
+.fbi-msg.out .fbi-bubble { background: #2563eb; border-color: #2563eb; color: #fff; }
+.fbi-msg.out .fbi-att { color: #fff; }
+.fbi-text { white-space: pre-wrap; }
+.fbi-att { display: block; font-size: 13px; }
+.fbi-meta { font-size: 11px; color: #6b7280; margin-top: 2px; }
+.fbi-reply { border-top: 1px solid #e5e7eb; padding: 8px 12px; }
+.fbi-reply .error-message { margin: 0 0 6px; }
+.fbi-reply textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.fbi-reply-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.fbi-count { font-size: 12px; color: #6b7280; }
+.fbi-card { overflow-y: auto; padding: 12px; }
+.fbi-card h3 { margin: 0 0 10px; }
+.fbi-cust { border-radius: 6px; padding: 8px 10px; font-size: 14px; margin-bottom: 8px; }
+.fbi-cust.old { background: #dbeafe; color: #1e3a8a; }
+.fbi-cust.new { background: #fef3c7; color: #78350f; }
+.fbi-missing { color: #b45309; font-size: 13px; margin: 0 0 8px; }
+.fbi-form { display: flex; flex-direction: column; gap: 8px; }
+.fbi-form label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: #374151; min-width: 0; }
+.fbi-form input { font: inherit; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; min-width: 0; }
+.fbi-form label.missing input { border-color: #f59e0b; background: #fffbeb; }
+.fbi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fbi-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.fbi-hint { font-size: 12px; color: #6b7280; margin: 8px 0 0; }
+@media (max-width: 1100px) {
+  .fbi-jump { display: inline-block; }
+  .fbi-panes { grid-template-columns: 240px minmax(0, 1fr); height: auto; }
+  .fbi-list, .fbi-chat { height: calc(100vh - 170px); min-height: 420px; }
+  .fbi-card { grid-column: 1 / -1; }
+}
+@media (max-width: 768px) {
+  .fbi-panes { grid-template-columns: 1fr; }
+  .fbi-has-selection .fbi-list { display: none; }
+  .fbi:not(.fbi-has-selection) .fbi-chat, .fbi:not(.fbi-has-selection) .fbi-card { display: none; }
+  .fbi-back { display: inline-block; }
+  .fbi-list { height: auto; max-height: none; min-height: 0; }
+  .fbi-chat { height: 70vh; min-height: 360px; }
+  .fbi-msg { max-width: 90%; }
+  .fbi-window { margin-left: 0; width: 100%; }
+  .fbi { padding-bottom: 80px; } /* keep the reply box clear of the bottom tab bar */
+}

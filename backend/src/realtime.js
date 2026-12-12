@@ -57,6 +57,8 @@ function initRealtime(httpServers) {
     // used to miss these events, so a bill the LINE bot closed stayed "not paid" on an open page until a reload.
     // Technician accounts (the job-board screens) stay out.
     if (roleRank(socket.data.user?.role) >= ROLE_RANK.office) socket.join(`office:${shopId}`);
+    // Facebook inbox Beta: chat events reach dev accounts only (see utils/fbInbox.js)
+    if (socket.data.user?.role === 'dev') socket.join(`dev:${shopId}`);
   });
 
   // จอบอร์ดสาธารณะ: เลือกร้านด้วย ?shop=<รหัสร้าน> ตอนเชื่อมต่อ (ไม่ใส่ = ร้านที่ 1)
@@ -122,6 +124,11 @@ function emitProductCostEvent(event, { shopId, productId, actorId }) {
   emitStaffEvent(event, { productId, actorId }, { room: 'office', shopId });
 }
 
+// Facebook inbox Beta (dev only): ids only, the page fetches the rest
+function emitFbInboxEvent(event, shopId, payload) {
+  emitStaffEvent(event, payload, { room: 'dev', shopId });
+}
+
 function emitReceiptSessionEvent(event, { shopId, sessionId, actorId }) {
   emitStaffEvent(event, { sessionId, actorId }, { room: 'office', shopId });
 }
@@ -135,4 +142,5 @@ module.exports = {
   emitStockTxEvent,
   emitProductCostEvent,
   emitReceiptSessionEvent,
+  emitFbInboxEvent,
 };

@@ -49,9 +49,11 @@ describe('realtime rooms are per shop', () => {
       rt.listeners('connection').forEach((listener) => listener(socket));
       return socket.join.mock.calls.map(([room]) => room);
     };
-    for (const role of ['office', 'sales', 'manager', 'accountant', 'owner', 'dev']) {
+    for (const role of ['office', 'sales', 'manager', 'accountant', 'owner']) {
       expect(rooms(role)).toEqual(['shop:2', 'office:2']);
     }
+    // dev accounts also get the Facebook inbox Beta room — nobody else does
+    expect(rooms('dev')).toEqual(['shop:2', 'office:2', 'dev:2']);
     expect(rooms('technician')).toEqual(['shop:2']);
   });
 

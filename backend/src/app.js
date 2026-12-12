@@ -43,6 +43,8 @@ const priceListRoutes = require('./routes/priceList.routes');
 const lineWebhookRoutes = require('./routes/lineWebhook.routes');
 const lineWebhookBot2Routes = require('./routes/lineWebhookBot2.routes');
 const lineWebhookBot3Routes = require('./routes/lineWebhookBot3.routes');
+const fbWebhookRoutes = require('./routes/fbWebhook.routes');
+const fbInboxRoutes = require('./routes/fbInbox.routes');
 const modelPricesRoutes = require('./routes/modelPrices.routes');
 const docSettingsRoutes = require('./routes/docSettings.routes');
 const vehicleModelsRoutes = require('./routes/vehicleModels.routes');
@@ -173,6 +175,8 @@ function createApp() {
   // Secret ของตัวเอง (ดู routes/lineWebhookBot2.routes.js, lineWebhookBot3.routes.js)
   app.use('/api/line/bot2', lineWebhookBot2Routes);
   app.use('/api/line/bot3', lineWebhookBot3Routes);
+  // Facebook page inbox (Beta): Meta's webhook is public (signature-checked), the inbox itself is dev only
+  app.use('/api/webhooks/facebook', fbWebhookRoutes);
   app.use('/api/model-prices', modelPricesRoutes);
   app.use('/api/doc-settings', docSettingsRoutes);
   app.use('/api/vehicle-models', vehicleModelsRoutes);
@@ -189,6 +193,7 @@ function createApp() {
   app.use('/api/track', trackRoutes);
   app.use('/api/settings', settingsRoutes);
   app.use('/api/claims', claimsRoutes);
+  app.use('/api/dev/fb-inbox', fbInboxRoutes);
   app.use('/api/dev/activity', devActivityRoutes);
   app.use('/api/dev', devRoutes);
   app.use('/api/dev', devShopsRoutes);

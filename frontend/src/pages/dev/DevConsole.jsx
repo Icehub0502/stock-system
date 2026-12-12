@@ -6,6 +6,7 @@ import DevCatalog from './DevCatalog';
 import DevOverview, { DevAudit } from './DevOverview';
 import DevShops, { DevUsers } from './DevShops';
 import DevTrash from './DevTrash';
+import FbInboxPage from './FbInboxPage';
 
 const SECTIONS = [
   { to: '/dev', label: 'ภาพรวมระบบ', end: true },
@@ -15,6 +16,7 @@ const SECTIONS = [
   { to: '/dev/trash', label: 'รายการที่ถูกลบ' },
   { to: '/dev/activity', label: 'กิจกรรมผู้ใช้' },
   { to: '/dev/audit', label: 'บันทึกการทำงาน (แอดมิน)' },
+  { to: '/dev/fb-inbox', label: 'แชท Facebook (Beta)' },
 ];
 
 // Platform console: a page of its own (side menu) so it is not mixed with the daily shop menus.
@@ -46,6 +48,7 @@ export default function DevConsole() {
           <Route path="trash" element={<DevTrash />} />
           <Route path="activity" element={<DevActivity />} />
           <Route path="audit" element={<DevAudit />} />
+          <Route path="fb-inbox" element={<FbInboxPage />} />
         </Routes>
       </main>
     </div>
