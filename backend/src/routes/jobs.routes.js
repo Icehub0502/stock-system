@@ -13,6 +13,7 @@ const {
 const { closeWaitingJobs } = require('../utils/jobQuotationSync');
 const { ALIGN_BAY, isValidBay } = require('../utils/workBays');
 const { generateJobNo } = require('../utils/generateJobNo');
+const { lockJobDay, isDeadlock, deadlockBackoff } = require('../utils/jobDayLock');
 const { foundViaProblem } = require('../utils/foundVia');
 const { emitJobEvent, emitQuotationEvent, emitReceiptEvent } = require('../realtime');
 const { saveDataUrlToFile, deleteUploadedFile } = require('../utils/photoStorage');
@@ -272,7 +273,13 @@ router.get('/:id/quotations', async (req, res) => {
 // รับ vehicle_id/customer_id ที่มีอยู่แล้วเป็นหลัก (หน้ารับรถค้นทะเบียนเจอก่อน) — ถ้า
 // เป็นรถใหม่ หน้าเว็บสร้างลูกค้า/รถผ่าน endpoint เดิม (/customers, /vehicles) ก่อน
 // แล้วค่อยส่ง id มาที่นี่ ไม่สร้างซ้ำในนี้เพื่อไม่ให้ตรรกะสร้างลูกค้ากระจายหลายที่
-router.post('/', async (req, res) => {
+// A deadlock rolls the whole transaction back, so the request is simply run again from the start (up to
+// ADD_JOB_ATTEMPTS times). lockJobDay() makes it rare; this covers what is left (e.g. another writer of the
+// same quotation row).
+const ADD_JOB_ATTEMPTS = 3;
+router.post('/', (req, res) => addJobToQueue(req, res, 1));
+
+async function addJobToQueue(req, res, attempt) {
   const {
     vehicle_id = null, customer_id = null, queue_no = null,
     job_date = null, mileage_in = null, symptom = '', note = '',
@@ -294,9 +301,12 @@ router.post('/', async (req, res) => {
   if (bay && !isValidBay(bay)) return res.status(400).json({ error: 'ช่องยกไม่ถูกต้อง' });
 
   let conn;
+  const savedPhotoFiles = []; // written to disk before commit: removed again if the transaction fails
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // first lock of the transaction, before any other row is touched (see utils/jobDayLock.js)
+    await lockJobDay(conn, req.shopId, jobDate);
 
     // รถ/ลูกค้า/ใบเสนอราคาที่ส่งมาต้องเป็นของร้านนี้เท่านั้น
     if (!(await ownsRow(conn, 'vehicles', vehicle_id, req.shopId))
@@ -408,6 +418,9 @@ router.post('/', async (req, res) => {
     // client จะส่งเลขมาหรือไม่) แล้วเช็คว่าเลขที่ขอมาชนกับงานอื่นที่มีอยู่แล้วไหม ถ้าชน
     // เลื่อนไปเลขถัดไปที่ว่างให้อัตโนมัติ (mirror ตรรกะเดียวกับที่ lineWebhook.routes.js
     // ใช้กันคิวจากไลน์ชนกัน)
+    // Deadlock-free since lockJobDay() at the top: only one numbering transaction per shop per day gets here at a
+    // time, and idx_jobs_shop_date_queue keeps this FOR UPDATE on this shop's rows (the old idx_jobs_date_queue
+    // had no shop_id, so it also locked the other branch's cars of the day — db/jobDayLockSchema.js).
     const [todayQueueRows] = await conn.execute(
       `SELECT queue_no FROM jobs WHERE shop_id = ? AND job_date = ? AND queue_no REGEXP '^[0-9]+$' FOR UPDATE`,
       [req.shopId, jobDate]
@@ -449,6 +462,7 @@ router.post('/', async (req, res) => {
         if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) continue;
         const photoUrl = saveDataUrlToFile(dataUrl, 'job-photos');
         const thumbUrl = typeof thumbDataUrl === 'string' ? saveDataUrlToFile(thumbDataUrl, 'job-photos') : null;
+        savedPhotoFiles.push(photoUrl, thumbUrl);
         await conn.execute(
           'INSERT INTO job_photos (job_id, photo_data, photo_thumb_data, sort_order) VALUES (?,?,?,?)',
           [result.insertId, photoUrl, thumbUrl, i]
@@ -464,13 +478,22 @@ router.post('/', async (req, res) => {
     emitJobEvent('job:created', { shopId: req.shopId, jobId: result.insertId, jobDate, status: 'received', actorId: req.user.id });
     res.status(201).json({ success: true, id: result.insertId, job_no: jobNo, queue_no: queueNo });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
+    savedPhotoFiles.forEach((file) => deleteUploadedFile(file));
+    if (isDeadlock(err) && attempt < ADD_JOB_ATTEMPTS) {
+      console.warn(`POST /jobs deadlock (attempt ${attempt}/${ADD_JOB_ATTEMPTS}), retrying`);
+      if (conn) conn.release();
+      conn = null;
+      await deadlockBackoff(attempt);
+      return addJobToQueue(req, res, attempt + 1);
+    }
     console.error(err);
     res.status(500).json({ error: 'รับรถเข้าคิวไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+  return undefined;
+}
 
 // ── แก้ไขงาน (ช่าง / ช่องยก / เวลา / อาการ) ──
 router.patch('/:id', async (req, res) => {

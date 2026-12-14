@@ -3,6 +3,7 @@ const pool = require('../db/pool');
 const { authenticate, requireRole } = require('../middleware/auth');
 const { MAIN_PATH } = require('../utils/jobStatusFlow');
 const { emitJobEvent } = require('../realtime');
+const { lockJobDay } = require('../utils/jobDayLock');
 
 // ย้ายรถค้างส่งไปแฟ้มวันอื่น (ปุ่ม "ย้ายไปวันถัดไป/วันก่อนหน้า" ในหน้ารถที่ยังไม่ได้ส่งรถ) =
 // เปลี่ยน jobs.job_date ของงานที่เลือก ทำเป็น endpoint แยกไฟล์ (ติดตั้งก่อน jobs.routes.js ใน
@@ -43,6 +44,8 @@ router.patch('/move-date', requireRole('office'), async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // queue numbers of the target day are handed out below: same day lock as adding a car (utils/jobDayLock.js)
+    await lockJobDay(conn, req.shopId, targetDate);
 
     const [jobs] = await conn.query(
       'SELECT id, job_no, job_date, queue_no, status FROM jobs WHERE shop_id = ? AND id IN (?) ORDER BY job_date, id FOR UPDATE',

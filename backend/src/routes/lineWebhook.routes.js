@@ -18,6 +18,7 @@ const { parseItemSectionLines } = require('../utils/parseLineQueueMessage');
 const { emitQuotationEvent, emitReceiptEvent, emitJobEvent } = require('../realtime');
 const { syncAppointmentLog } = require('../utils/appointmentLog');
 const { generateJobNo } = require('../utils/generateJobNo');
+const { lockJobDay } = require('../utils/jobDayLock');
 const { syncJobOnQuotationStatusChange, closeWaitingJobs } = require('../utils/jobQuotationSync');
 const { LINE_MESSAGE_DEFAULTS } = require('../utils/lineMessageDefaults');
 const {
@@ -508,6 +509,13 @@ async function createQuotationFromQueue(parsed) {
     conn = await pool.getConnection();
     await conn.beginTransaction();
 
+    // แหล่งความจริงเดียวของวันที่ใบเสนอราคา — ใช้ทั้งเช็คบิลที่ปิดแล้วด้านล่างและ
+    // ค้นหาใบเสนอราคาเดิม (existing) กันสองจุดคำนวณวันที่ไม่ตรงกันเอง
+    const quotationDate = parsed.quotation_date || todayStr();
+    // This message may number a job of that day (generateJobNo below): take the shop's day lock before any other
+    // row, like POST /api/jobs does, so the bot and the add-queue form never deadlock each other (utils/jobDayLock.js)
+    await lockJobDay(conn, LINE_SHOP_ID, quotationDate);
+
     // ลูกค้า: parsed.phone ผ่าน formatPhone มาแล้วเสมอ (รูปแบบ XXX-XXX-XXXX คงที่ —
     // ดู formatPhone ใน parseLineQueueMessage.js) จึงเทียบตรง ๆ กับคอลัมน์ phone ได้
     // เลย ไม่ต้อง REPLACE() ตัดขีด/ช่องว่างออกจากทั้งสองฝั่งเหมือนเดิม (REPLACE() บน
@@ -538,10 +546,6 @@ async function createQuotationFromQueue(parsed) {
       customerId = result.insertId;
       wasNewCustomer = true;
     }
-
-    // แหล่งความจริงเดียวของวันที่ใบเสนอราคา — ใช้ทั้งเช็คบิลที่ปิดแล้วด้านล่างและ
-    // ค้นหาใบเสนอราคาเดิม (existing) กันสองจุดคำนวณวันที่ไม่ตรงกันเอง
-    const quotationDate = parsed.quotation_date || todayStr();
 
     // บิลที่ "ปิดแล้ว" (ลูกค้าชำระเงินครบผ่านเทมเพลตไลน์ — ดูส่วนปิดบิลด้านล่าง) ของ
     // ลูกค้า+คิวเดียวกันนี้ ภายใน 14 วันย้อนหลัง (หน้าต่างเดียวกับ existing lookup
