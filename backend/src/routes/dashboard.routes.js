@@ -12,6 +12,8 @@
 //       set, new vs returning customers, and what each booking channel brought in. Only roles that may see money: sales, manager, accountant, owner, dev — never office.
 //   GET /target            bills today / this month (everyone) and, for roles that see money, this month's sales target,
 //                          sales today / this month, what is still missing, % reached
+//                          and where this month's sales are heading at the current pace (forecast)
+//   GET /cars-ahead        cars to expect on each of the next 7 days: appointments + the usual walk-ins (everyone)
 //   GET /yearly            sales per year and per month, this year against last year (to the same day and whole year)
 //   PUT /target            { month: 'YYYY-MM', amount } set (or clear with amount null) a month's target — manager, owner,
 //                          dev (not sales, not the accountant). Kept per month in app_settings ('sales_target:YYYY-MM').
@@ -21,6 +23,7 @@ const pool = require('../db/pool');
 const { authenticate, requireRole, roleRank } = require('../middleware/auth');
 const { loadCogs } = require('./ownerStats.routes');
 const insights = require('../utils/dashboardInsights');
+const forecast = require('../utils/dashboardForecast');
 
 const router = express.Router();
 router.use(authenticate, requireRole('office'));
@@ -394,6 +397,7 @@ router.get('/target', async (req, res) => {
     if (!withMoney) return res.json({ success: true, data: bills });
     const target = await readTarget(req.shopId, month);
     const monthRevenue = Math.round(Number(sums.month_revenue));
+    const ahead = await forecast.monthSales(req.shopId, today, monthRevenue, Number(sums.today_revenue), target ? target.amount : null);
     const remaining = target ? Math.max(0, Math.round(target.amount - monthRevenue)) : null;
     res.json({
       success: true,
@@ -406,12 +410,24 @@ router.get('/target', async (req, res) => {
         month_revenue: monthRevenue,
         remaining,
         pct: target ? Math.round((monthRevenue / target.amount) * 1000) / 10 : null,
+        forecast: ahead,
         need_per_day: target && remaining > 0 ? Math.ceil(remaining / daysLeft) : (target ? 0 : null),
       },
     });
   } catch (err) {
     console.error('Error loading sales target:', err.message);
     res.status(500).json({ error: 'โหลดเป้ายอดขายไม่สำเร็จ' });
+  }
+});
+
+// ── cars to expect on the next days ─────────────────────────────────────────
+
+router.get('/cars-ahead', async (req, res) => {
+  try {
+    res.json({ success: true, data: await forecast.carsAhead(req.shopId, localToday(), 7) });
+  } catch (err) {
+    console.error('Error loading cars ahead:', err.message);
+    res.status(500).json({ error: 'โหลดคาดการณ์รถเข้าไม่สำเร็จ' });
   }
 });
 

@@ -14,6 +14,7 @@ import DailyBars from "../components/dashboard/DailyBars";
 import RankList from "../components/dashboard/RankList";
 import SalesTarget from "../components/dashboard/SalesTarget";
 import YearlySales from "../components/dashboard/YearlySales";
+import CarsAhead from "../components/dashboard/CarsAhead";
 import { baht, count, shortBaht, thaiRange, todayYmd } from "../components/dashboard/dashFormat";
 
 // Dashboard (GET /api/dashboard/stats — backend/src/routes/dashboard.routes.js), one page cut by role:
@@ -139,6 +140,7 @@ function StaffDashboard({ user }) {
             <DailyBars title="จำนวนบิลรายวัน" series={SERIES_BILLS} rows={stats.daily} format={(v) => `${count(v)} บิล`} />
           )}
           <AppointmentSection stats={stats} todayAppointments={todayAppointments} />
+          <CarsAhead />
           {PARTS_FLOW && <PartsTodoTiles />}
           <CarsSection stats={stats} />
           {stats.top && <TopCarsSection top={stats.top} insights={stats.insights} />}

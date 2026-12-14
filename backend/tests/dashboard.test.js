@@ -244,3 +244,60 @@ describe('monthly sales target', () => {
     expect(cleared).toMatchObject({ target: null, remaining: null, pct: null, can_set: false });
   });
 });
+
+describe('forecasts', () => {
+  const { weekdayAverages, historyWindow } = require('../src/utils/dashboardForecast');
+  const pad = (n) => String(n).padStart(2, '0');
+  const d0 = new Date();
+  const today = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}`;
+  const d1 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1);
+  const tomorrow = `${d1.getFullYear()}-${pad(d1.getMonth() + 1)}-${pad(d1.getDate())}`;
+  let logId;
+
+  afterAll(async () => {
+    if (logId) await pool.query('DELETE FROM appointment_log WHERE shop_id = 1 AND id = ?', [logId]);
+  });
+
+  test('history window: the last 8 weeks, never before the first day with data, none under 14 days', () => {
+    expect(historyWindow('2026-12-14', '2026-01-01')).toEqual({ from: '2026-10-19', to: '2026-12-13' });
+    expect(historyWindow('2026-12-14', '2026-11-20')).toEqual({ from: '2026-11-20', to: '2026-12-13' });
+    expect(historyWindow('2026-12-14', '2026-12-05')).toBeNull();
+    expect(historyWindow('2026-12-14', null)).toBeNull();
+  });
+
+  test('weekday averages count the days with nothing as 0', () => {
+    // 2026-11-30 is a Monday; two Mondays in the window, one with 100
+    const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-11-30', 100]]));
+    expect(avg[1]).toBe(50);
+    expect(avg[2]).toBe(0);
+  });
+
+  test('GET /target carries the month-end forecast for money roles', async () => {
+    const t = (await request(app).get('/api/dashboard/target').set(as(manager))).body.data;
+    expect(t).toHaveProperty('forecast');
+    if (t.forecast) {
+      expect(t.forecast.amount).toBeGreaterThanOrEqual(t.month_revenue);
+      expect(['pace', 'pace_and_last_year']).toContain(t.forecast.method);
+    }
+    const off = (await request(app).get('/api/dashboard/target').set(as(office))).body.data;
+    expect(off.forecast).toBeUndefined();
+  });
+
+  test('GET /cars-ahead: the next 7 days with the cars booked on each', async () => {
+    const [r] = await pool.query(
+      `INSERT INTO appointment_log (shop_id, quotation_id, customer_id, vehicle_id, appointment_date, booking_channel, set_at)
+       VALUES (1, ?, ?, ?, ?, 'phone', NOW())`,
+      [quotationIds[quotationIds.length - 1], customerId, vehicleId, tomorrow]
+    );
+    logId = r.insertId;
+    expect((await request(app).get('/api/dashboard/cars-ahead').set(as(stockman))).status).toBe(403);
+    const res = await request(app).get('/api/dashboard/cars-ahead').set(as(office));
+    expect(res.status).toBe(200);
+    const { days } = res.body.data;
+    expect(days).toHaveLength(7);
+    expect(days[0].date).toBe(today);
+    const tmr = days.find((x) => x.date === tomorrow);
+    expect(tmr.booked).toBeGreaterThanOrEqual(1);
+    expect(tmr.expected_cars).toBe(Math.round(tmr.expected_from_booked + tmr.expected_walk_in));
+  });
+});

@@ -25,6 +25,34 @@ function LastYearLine({ cmp, label }) {
   );
 }
 
+// Where this month's sales are heading at the current pace (backend utils/dashboardForecast.js monthSales)
+function ForecastLine({ data }) {
+  const f = data.forecast;
+  if (!f) {
+    return <div className="dsh-forecast dsh-forecast--none">คาดการณ์สิ้นเดือน: ต้องมีบิลอย่างน้อย 14 วันก่อน ระบบถึงจะคาดการณ์ได้</div>;
+  }
+  const short = f.gap_to_target !== null && f.gap_to_target < 0;
+  return (
+    <div className={`dsh-forecast ${short ? 'dsh-forecast--short' : f.gap_to_target !== null ? 'dsh-forecast--ok' : ''}`}>
+      <div>
+        <span className="dsh-forecast-k">คาดการณ์ยอดสิ้นเดือน</span>{' '}
+        <strong>≈ {baht(f.amount)}</strong>
+        {f.pct_of_target !== null && <> · {f.pct_of_target.toLocaleString('en-US')}% ของเป้า</>}
+        {f.gap_to_target !== null && (
+          <span className="dsh-forecast-gap">
+            {short ? ` — ถ้าขายแบบนี้ต่อ จะขาดเป้าราว ${baht(-f.gap_to_target)}` : ' — ถ้าขายแบบนี้ต่อ น่าจะถึงเป้า'}
+          </span>
+        )}
+      </div>
+      <div className="dsh-forecast-how">
+        {f.method === 'pace_and_last_year'
+          ? 'คิดจากยอดเฉลี่ยของแต่ละวันในสัปดาห์ช่วง 8 สัปดาห์ที่ผ่านมา เฉลี่ยกับจังหวะยอดขายเดือนเดียวกันของปีที่แล้ว'
+          : 'คิดจากยอดเฉลี่ยของแต่ละวันในสัปดาห์ (จันทร์–อาทิตย์) ช่วง 8 สัปดาห์ที่ผ่านมา กับวันที่เหลือของเดือน เป็นการประมาณ ไม่ใช่ตัวเลขจริง'}
+      </div>
+    </div>
+  );
+}
+
 function BillsStrip({ data }) {
   return (
     <div className="dsh-bills">
@@ -142,6 +170,8 @@ export default function SalesTarget({ yearly }) {
           <span className={reached ? 'done' : ''} style={{ width: `${pctWidth}%` }} />
         </div>
       )}
+
+      <ForecastLine data={data} />
 
       <div className="dsh-target-grid">
         <div>

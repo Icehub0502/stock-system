@@ -7761,3 +7761,17 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-bills > div { display: flex; flex-direction: column; min-width: 0; }
 .dsh-bills span { font-size: 0.78rem; color: #6b7280; font-weight: 600; }
 .dsh-bills strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.dsh-forecast { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: #f3f4f6; font-size: 0.92rem; color: #111827; }
+.dsh-forecast--ok { background: #ecfdf5; }
+.dsh-forecast--short { background: #fef2f2; }
+.dsh-forecast--none { color: #6b7280; font-size: 0.85rem; }
+.dsh-forecast-k { font-weight: 600; color: #374151; }
+.dsh-forecast strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.dsh-forecast--short .dsh-forecast-gap { color: #b91c1c; font-weight: 600; }
+.dsh-forecast--ok .dsh-forecast-gap { color: #047857; font-weight: 600; }
+.dsh-forecast-how { font-size: 0.75rem; color: #6b7280; margin-top: 2px; }
+.dsh-ahead-today td { background: #fff7ed; }
+.dsh-ahead-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dsh-ahead-cell strong { white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 64px; }
+.dsh-ahead-bar { flex: 1; height: 8px; background: #f3f4f6; border-radius: 4px; overflow: hidden; min-width: 40px; }
+.dsh-ahead-bar span { display: block; height: 100%; background: #257de0; border-radius: 4px; }
