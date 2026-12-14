@@ -70,9 +70,10 @@ const OWNER_ITEMS = [
 ];
 
 const STOCKMAN_ITEMS = [
+  { to: '/dashboard', label: 'หน้าหลัก', icon: 'home' },
   { to: '/scan', label: 'สแกน', icon: 'scan' },
   { to: '/stock-count', label: 'นับสต๊อก', icon: 'stock' },
-  { to: '/stock-all', label: 'สต๊อก', icon: 'home' },
+  { to: '/stock-all', label: 'สต๊อก', icon: 'stock' },
 ];
 
 const TECHNICIAN_ITEMS = [

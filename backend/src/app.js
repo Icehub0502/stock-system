@@ -61,6 +61,7 @@ const devShopsRoutes = require('./routes/devShops.routes');
 const devCatalogRoutes = require('./routes/devCatalog.routes');
 const ownerRoutes = require('./routes/owner.routes');
 const ownerStatsRoutes = require('./routes/ownerStats.routes');
+const dashboardRoutes = require('./routes/dashboard.routes');
 const devActivityRoutes = require('./routes/devActivity.routes');
 const suppliersRoutes = require('./routes/suppliers.routes');
 const stockCountsRoutes = require('./routes/stockCounts.routes');
@@ -200,6 +201,7 @@ function createApp() {
   app.use('/api/dev', devCatalogRoutes);
   app.use('/api/owner', ownerRoutes);
   app.use('/api/owner-stats', ownerStatsRoutes);
+  app.use('/api/dashboard', dashboardRoutes);
   app.use('/api/suppliers', suppliersRoutes);
   app.use('/api/stock-counts', stockCountsRoutes);
   app.use('/api/job-parts', jobPartsRoutes);

@@ -160,7 +160,7 @@ export default function NavBar() {
         {isOwnerView(user) && (
           <Link to="/owner" className={`navbar-standalone-link ${location.pathname === "/owner" ? "active" : ""}`} onClick={close}>ภาพรวม</Link>
         )}
-        {hasRole(user, "office") && !isOwnerView(user) && !isStockman(user) && (
+        {hasRole(user, "office") && (
           <Link
             to="/dashboard"
             className={`navbar-standalone-link ${location.pathname === "/dashboard" ? "active" : ""}`}

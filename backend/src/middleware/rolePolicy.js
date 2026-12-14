@@ -50,7 +50,7 @@ const STOCKMAN_MAY_WRITE = [
 ];
 
 const STOCKMAN_MAY_NOT_READ = [
-  /^\/api\/(receipts|quotations|quotation-customers|customers|reports|owner|owner-stats|manager|product-costs|model-prices|price-list|claims|warranties|warranty-register|users|vehicle-history|receipt-reissues|dev)(\/|$)/,
+  /^\/api\/(receipts|quotations|quotation-customers|customers|reports|owner|owner-stats|dashboard|manager|product-costs|model-prices|price-list|claims|warranties|warranty-register|users|vehicle-history|receipt-reissues|dev)(\/|$)/,
   /^\/api\/stock-receive\/costs(\/|$)/,
 ];
 

@@ -231,14 +231,9 @@ async function loadCloseRate(shopIds, from, to) {
   };
 }
 
-async function loadCost(shopIds, from, to, revenue) {
-  const [[stock]] = await pool.query(
-    `SELECT COUNT(*) AS items, SUM(avg_cost IS NOT NULL) AS costed,
-            COALESCE(SUM(stock_qty * avg_cost), 0) AS value
-     FROM stock_items WHERE shop_id IN (?) AND is_active = 1 AND stock_qty > 0`,
-    [shopIds]
-  );
-  const [[anyCost]] = await pool.query('SELECT COUNT(*) AS n FROM stock_items WHERE shop_id IN (?) AND avg_cost IS NOT NULL', [shopIds]);
+// Cost of goods of a period: the pieces taken out of stock at the cost they were received at. Also used by the staff
+// dashboard (routes/dashboard.routes.js), so both pages show the same profit.
+async function loadCogs(shopIds, from, to) {
   const [[goods]] = await pool.query(
     `SELECT COALESCE(SUM((m.qty_before - m.qty_after) * COALESCE(i.avg_cost, 0)), 0) AS cogs,
             COALESCE(SUM(m.qty_before - m.qty_after), 0) AS qty,
@@ -248,6 +243,22 @@ async function loadCost(shopIds, from, to, revenue) {
        AND COALESCE(m.moved_at, m.created_at) >= ? AND COALESCE(m.moved_at, m.created_at) < DATE_ADD(?, INTERVAL 1 DAY)`,
     [shopIds, `${from} 00:00:00`, to]
   );
+  const qty = Number(goods.qty);
+  return {
+    cogs: Math.round(Number(goods.cogs)),
+    coverage_pct: qty > 0 ? Math.round((Number(goods.costed_qty) / qty) * 100) : null,
+  };
+}
+
+async function loadCost(shopIds, from, to, revenue) {
+  const [[stock]] = await pool.query(
+    `SELECT COUNT(*) AS items, SUM(avg_cost IS NOT NULL) AS costed,
+            COALESCE(SUM(stock_qty * avg_cost), 0) AS value
+     FROM stock_items WHERE shop_id IN (?) AND is_active = 1 AND stock_qty > 0`,
+    [shopIds]
+  );
+  const [[anyCost]] = await pool.query('SELECT COUNT(*) AS n FROM stock_items WHERE shop_id IN (?) AND avg_cost IS NOT NULL', [shopIds]);
+  const goods = await loadCogs(shopIds, from, to);
   const [[slow]] = await pool.query(
     `SELECT COUNT(*) AS n, COALESCE(SUM(i.stock_qty * i.avg_cost), 0) AS value
      FROM stock_items i
@@ -256,14 +267,13 @@ async function loadCost(shopIds, from, to, revenue) {
                          AND COALESCE(m.moved_at, m.created_at) >= DATE_SUB(CURDATE(), INTERVAL 90 DAY))`,
     [shopIds]
   );
-  const qty = Number(goods.qty);
-  const cogs = Math.round(Number(goods.cogs));
+  const { cogs } = goods;
   return {
     available: Number(anyCost.n) > 0,
     cogs_month: cogs,
     gross_profit_month: Math.round(revenue - cogs),
     margin_pct: revenue > 0 ? Math.round(((revenue - cogs) / revenue) * 1000) / 10 : null,
-    deduct_coverage_pct: qty > 0 ? Math.round((Number(goods.costed_qty) / qty) * 100) : null,
+    deduct_coverage_pct: goods.coverage_pct,
     stock_value: Math.round(Number(stock.value)),
     stock_cost_coverage_pct: Number(stock.items) > 0 ? Math.round((Number(stock.costed) / Number(stock.items)) * 100) : null,
     items_without_cost: Number(stock.items) - Number(stock.costed || 0),
@@ -479,3 +489,4 @@ router.put('/expense-settings', async (req, res) => {
 module.exports = router;
 module.exports.buildForecast = buildForecast; // unit tests
 module.exports.buildExpenses = buildExpenses; // unit tests
+module.exports.loadCogs = loadCogs; // staff dashboard
