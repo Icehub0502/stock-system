@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import client from '../api/client';
 import { formatMoney } from '../utils/format';
+import { vehicleSpecText } from '../utils/vehicleSpec';
 import { formatDateTh } from '../utils/dateGroups';
 import { CASE_STATUS, CASE_TYPE_LABEL, OUTCOME_LABEL, REPORT_RESULT_LABEL } from '../utils/claimCases';
 
@@ -133,7 +134,7 @@ function VehicleDetail({ vehicleId }) {
           <Link to="/vehicle-history" className="vh-back">← ค้นหารถคันอื่น</Link>
           <h1>{vehicle.license_plate || 'ไม่มีทะเบียน'}{vehicle.province ? ` ${vehicle.province}` : ''}</h1>
           <p className="subtitle">
-            {vehicle.brand} {vehicle.model}{vehicle.color ? ` · ${vehicle.color}` : ''} · {vehicle.customer_name}{vehicle.phone ? ` · ${vehicle.phone}` : ''}
+            {vehicle.brand} {vehicle.model}{vehicle.color ? ` · ${vehicle.color}` : ''}{vehicleSpecText(vehicle) ? ` · ${vehicleSpecText(vehicle)}` : ''} · {vehicle.customer_name}{vehicle.phone ? ` · ${vehicle.phone}` : ''}
           </p>
         </div>
         {(visits.some((v) => v.job_id) || openQuotations.length > 0) && (

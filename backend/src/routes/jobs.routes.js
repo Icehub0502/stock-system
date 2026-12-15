@@ -75,7 +75,7 @@ router.get('/', async (req, res) => {
              j.est_minutes, j.mileage_in, j.symptom, j.note, j.received_at, j.closed_at,
              j.customer_id, j.vehicle_id, j.quotation_id, j.repair_notice_printed_at,
              c.customer_name, c.phone,
-             v.license_plate, v.province, v.brand, v.model, v.color,
+             v.license_plate, v.province, v.brand, v.model, v.color, v.engine_size, v.transmission,
              q.quotation_no, q.status AS quotation_status, q.total_amount,
              q.deposit_amount, q.deposit_date,
              cl.id AS case_id, cl.claim_no AS case_no, cl.case_type,
@@ -185,7 +185,7 @@ router.get('/:id', async (req, res) => {
   try {
     const [rows] = await pool.execute(`
       SELECT j.*, c.customer_name, c.phone, c.customer_code,
-             v.license_plate, v.province, v.brand, v.model, v.color, v.year, v.vehicle_model_id,
+             v.license_plate, v.province, v.brand, v.model, v.color, v.year, v.vehicle_model_id, v.engine_size, v.transmission,
              q.quotation_no, q.status AS quotation_status, q.total_amount,
              q.deposit_amount, q.deposit_date,
              (q.customer_signature IS NOT NULL) AS customer_signature,

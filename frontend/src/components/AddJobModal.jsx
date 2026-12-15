@@ -5,6 +5,8 @@ import { formatDateTh } from '../utils/dateGroups';
 import { resizePhotos, describePhotoFailures, IMAGE_ACCEPT } from '../utils/resizeImage';
 import ProvinceSelect from './ProvinceSelect';
 import ComboInput from './ComboInput';
+import TransmissionPicker from './TransmissionPicker';
+import { ENGINE_OPTIONS } from '../utils/vehicleSpec';
 import { FOUND_VIA_CHANNELS, foundViaLabel } from '../utils/foundViaChannels';
 import { ValuablesSignDialog, ValuablesSignedView } from './ValuablesSignoff';
 import { useAuth } from '../context/AuthContext';
@@ -37,7 +39,7 @@ function newCar(overrides = {}) {
   return {
     key: carKeySeq,
     plate: '', province: '', customerName: '', phone: '', brand: '', model: '', color: '',
-    year: '', mileage: '', symptom: '', photos: [], photosBusy: false,
+    engine: '', transmission: '', year: '', mileage: '', symptom: '', photos: [], photosBusy: false,
     // how the customer found the shop: required unless the customer already has one saved
     foundVia: '', foundViaNote: '',
     // ใบเสนอราคาเดิมที่ค้างของรถคันนี้ (ทุกใบ) + id ใบที่พนักงานเลือกดึงเข้าคิว
@@ -101,6 +103,8 @@ function CarForm({
       model: matchedVehicle.model || '',
       color: matchedVehicle.color || '',
       year: matchedVehicle.year ? String(matchedVehicle.year) : '',
+      engine: matchedVehicle.engine_size || '',
+      transmission: matchedVehicle.transmission || '',
       ...(car.province.trim() ? {} : { province: matchedVehicle.province || '' }),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -287,6 +291,20 @@ function CarForm({
           <input type="number" min="1990" max="2100" placeholder="เช่น 2015" value={car.year} onChange={(e) => onChange({ year: e.target.value })} />
         </div>
         <div className="ajm-field">
+          <label>เครื่อง <small>(ไม่บังคับ)</small></label>
+          <ComboInput
+            value={car.engine}
+            options={ENGINE_OPTIONS}
+            placeholder="เช่น 1.5, 1.8, 2.0"
+            maxLength={20}
+            onChange={(engine) => onChange({ engine })}
+          />
+        </div>
+        <div className="ajm-field">
+          <label>เกียร์ <small>(ไม่บังคับ)</small></label>
+          <TransmissionPicker value={car.transmission} onChange={(transmission) => onChange({ transmission })} />
+        </div>
+        <div className="ajm-field">
           <label>เลขไมล์</label>
           <input type="number" min="0" value={car.mileage} onChange={(e) => onChange({ mileage: e.target.value })} />
         </div>
@@ -460,15 +478,21 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
       const vehRes = await client.post('/vehicles', {
         customer_id: customerId, brand, model,
         color: car.color.trim(), license_plate: plateUpper, province, mileage: Number(car.mileage) || 0,
-        year: Number(car.year) || null,
+        year: Number(car.year) || null, engine_size: car.engine.trim(), transmission: car.transmission,
       });
       vehicleId = vehRes.data.data.id;
-    } else if (matchedVehicle && province && !(matchedVehicle.province || '').trim()) {
-      // รถเดิมยังไม่เคยระบุจังหวัด — บันทึกจังหวัดที่กรอกครั้งนี้ลงรถคันเดิมให้ (ใช้ค่าเดิมของรถทุกช่อง)
+    } else if (matchedVehicle && (
+      (province && !(matchedVehicle.province || '').trim())
+      || car.engine.trim() !== (matchedVehicle.engine_size || '')
+      || car.transmission !== (matchedVehicle.transmission || '')
+    )) {
+      // a car already on file: its province (when it had none), engine size and gearbox typed here are saved on it;
+      // every other field keeps the car's own value
       await client.put(`/vehicles/${matchedVehicle.id}`, {
         brand: matchedVehicle.brand, model: matchedVehicle.model, color: matchedVehicle.color,
         license_plate: matchedVehicle.license_plate, mileage: matchedVehicle.mileage, year: matchedVehicle.year,
-        province,
+        province: (matchedVehicle.province || '').trim() || province,
+        engine_size: car.engine.trim(), transmission: car.transmission,
       }).catch(() => {});
     }
     const savedPhone = ((matchedVehicle ? matchedVehicle.phone : prefill?.phone) || '').trim();

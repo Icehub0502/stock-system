@@ -15,6 +15,7 @@ import DeclineReasonModal from '../components/DeclineReasonModal';
 import CarIcon from '../components/CarIcon';
 import StatusTrack from '../components/StatusTrack';
 import RepairTimer from '../components/RepairTimer';
+import { vehicleSpecText } from '../utils/vehicleSpec';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import { useBranchIdentity } from '../hooks/useDocHeader';
 
@@ -442,7 +443,7 @@ export default function JobBoardPage() {
                 <div className="job-card-info">
                   <div className="job-card-customer">{j.customer_name || '-'}</div>
                   {j.symptom && <div className="job-card-symptom">{j.symptom}</div>}
-                  <div className="job-card-model">{j.brand} {j.model} {j.color && `· ${j.color}`}</div>
+                  <div className="job-card-model">{[`${j.brand || ''} ${j.model || ''}`.trim(), j.color, vehicleSpecText(j)].filter(Boolean).join(' · ')}</div>
                 </div>
 
                 <div className="job-card-status-block" onClick={(e) => e.stopPropagation()}>

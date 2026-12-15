@@ -1237,6 +1237,9 @@ async function initDatabase() {
   // appointment time + booking channel on scheduled quotations, for the calendar view (see appointmentSchema.js)
   await require('./appointmentSchema').migrateAppointments(conn);
 
+  // engine size + gearbox of a car (see vehicleSpecSchema.js)
+  await require('./vehicleSpecSchema').migrateVehicleSpec(conn);
+
   // job / queue numbers handed out one transaction per shop per day + per-shop queue index (see jobDayLockSchema.js)
   await require('./jobDayLockSchema').migrateJobDayLocks(conn);
 

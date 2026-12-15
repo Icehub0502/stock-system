@@ -1,6 +1,7 @@
 import React from 'react';
 import { useDocHeader } from '../hooks/useDocHeader';
 import { partImageForItem } from '../utils/partImages';
+import { vehicleSpecText } from '../utils/vehicleSpec';
 
 // ใบแจ้งซ่อมแบบใหม่ — ให้หน้าตาเหมือนใบแจ้งซ่อมกระดาษแบบเดิม (checklist ตัวใหญ่
 // ติ๊ก ✓ ไม่ใช่ตารางใบเสร็จ/ใบเสนอราคา) แต่รายการมาจากใบเสนอราคาที่เลือกไว้แล้ว
@@ -71,6 +72,7 @@ export default function RepairWorksheetPrintTemplate({ data, header: headerOverr
                 <div className="rw-doctitle">ใบแจ้งซ่อม / รายการซ่อม</div>
                 <div className="rw-plate">
                   {[vehicle.brand, vehicle.model, vehicle.color].filter(Boolean).join(' ')}
+                  {vehicleSpecText(vehicle) && ` · ${vehicleSpecText(vehicle)}`}
                   {' '}· ทะเบียน <strong>{vehicle.license_plate || '____________'}</strong>
                 </div>
               </div>

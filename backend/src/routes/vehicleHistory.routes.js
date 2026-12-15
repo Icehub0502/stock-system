@@ -114,7 +114,7 @@ router.get('/:id', async (req, res) => {
     const shopId = req.shopId;
 
     const [[vehicle]] = await pool.query(
-      `SELECT v.id, v.brand, v.model, v.color, v.license_plate, v.province, v.mileage,
+      `SELECT v.id, v.brand, v.model, v.color, v.license_plate, v.province, v.mileage, v.engine_size, v.transmission,
               c.id AS customer_id, c.customer_name, c.customer_code, c.phone
        FROM vehicles v JOIN customers c ON v.customer_id = c.id
        WHERE v.id = ? AND v.shop_id = ?`,

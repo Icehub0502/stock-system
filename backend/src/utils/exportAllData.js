@@ -6,6 +6,7 @@
 // Every query is limited to the branch (shop_id); lines are reached through their bill / quotation of that branch.
 const pool = require('../db/pool');
 const { groupIdOf } = require('./modelPrices');
+const { TRANSMISSION_TEXT } = require('./vehicleSpec');
 
 const INVISIBLE_CHARS = /[​‌‍﻿]/g;
 // the item name as shown, with stray characters and doubled spaces removed (also the grouping key for prices)
@@ -38,7 +39,7 @@ async function loadCustomers(shopId) {
 
 async function loadCars(shopId) {
   const [rows] = await pool.query(
-    `SELECT v.license_plate, v.province, v.brand, v.model, v.year, v.color, v.mileage,
+    `SELECT v.license_plate, v.province, v.brand, v.model, v.year, v.color, v.engine_size, v.transmission, v.mileage,
             vm.brand AS gen_brand, vm.model AS gen_model, vm.year_range AS gen_years,
             c.customer_name, c.phone,
             (SELECT COUNT(*) FROM receipts r WHERE r.vehicle_id = v.id AND r.shop_id = v.shop_id) AS bills,
@@ -53,9 +54,9 @@ async function loadCars(shopId) {
   );
   return {
     name: 'รถ',
-    columns: ['ทะเบียน', 'จังหวัด', 'ยี่ห้อ', 'รุ่น', 'ปีรถ', 'สี', 'เลขไมล์', 'รุ่นตามระบบ', 'ปีของรุ่น', 'ชื่อลูกค้า', 'เบอร์โทร',
+    columns: ['ทะเบียน', 'จังหวัด', 'ยี่ห้อ', 'รุ่น', 'ปีรถ', 'สี', 'เครื่อง', 'เกียร์', 'เลขไมล์', 'รุ่นตามระบบ', 'ปีของรุ่น', 'ชื่อลูกค้า', 'เบอร์โทร',
       'จำนวนบิล', 'ยอดซื้อรวมของคันนี้ (บาท)', 'มาล่าสุด'],
-    rows: rows.map((r) => [r.license_plate, r.province, r.brand, r.model, r.year, r.color, num(r.mileage),
+    rows: rows.map((r) => [r.license_plate, r.province, r.brand, r.model, r.year, r.color, r.engine_size, TRANSMISSION_TEXT[r.transmission] || null, num(r.mileage),
       r.gen_model ? `${r.gen_brand} ${r.gen_model}` : null, r.gen_years, r.customer_name, r.phone,
       Number(r.bills), num(r.total), r.last_bill]),
   };

@@ -86,9 +86,9 @@ describe('GET /api/exports/all', () => {
   test('a customer and a car carry their bills and money', () => {
     const customer = sheetOf(body, 'ลูกค้า').rows.find((r) => r[0] === fxA.customerCode);
     expect(customer.slice(7, 11)).toEqual([1, 2, 6400, '2026-11-20']);
-    const car = sheetOf(body, 'รถ').rows.find((r) => String(r[0]).startsWith('TEST-') && r[9] && r[9].startsWith(`${TAG} A`));
+    const car = sheetOf(body, 'รถ').rows.find((r) => String(r[0]).startsWith('TEST-') && r[11] && r[11].startsWith(`${TAG} A`));
     expect(car.slice(2, 5)).toEqual(['Toyota', 'Vios', 2015]);
-    expect(car.slice(11, 14)).toEqual([2, 6400, '2026-11-20']);
+    expect(car.slice(13, 16)).toEqual([2, 6400, '2026-11-20']);
   });
 
   test('item prices are grouped by name (spaces ignored) and by brand / model; price-0 set lines are not prices', () => {

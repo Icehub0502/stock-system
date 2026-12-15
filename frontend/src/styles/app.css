@@ -7775,3 +7775,7 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-ahead-cell strong { white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 64px; }
 .dsh-ahead-bar { flex: 1; height: 8px; background: #f3f4f6; border-radius: 4px; overflow: hidden; min-width: 40px; }
 .dsh-ahead-bar span { display: block; height: 100%; background: #257de0; border-radius: 4px; }
+.gear-picker { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.gear-picker button { min-height: 44px; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: #374151; font: inherit; font-weight: 600; cursor: pointer; }
+.gear-picker button.is-on { background: #111111; border-color: #111111; color: #fff; }
+.vehicle-spec { display: block; color: #6b7280; }

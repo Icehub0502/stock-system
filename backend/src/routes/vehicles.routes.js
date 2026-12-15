@@ -6,6 +6,7 @@ const { buildVisitHistory } = require('../utils/visitHistory');
 const { CLOSED_STATUSES, QUOTATION_RELEASED_STATUSES } = require('../utils/jobStatusFlow');
 const { THAI_PROVINCES } = require('../utils/thaiProvinces');
 const { ownsRow } = require('../utils/tenant');
+const { cleanEngineSize, cleanTransmission } = require('../utils/vehicleSpec');
 
 const router = express.Router();
 router.use(authenticate);
@@ -18,6 +19,13 @@ function cleanProvince(value) {
   return THAI_PROVINCES.includes(v) ? v : undefined;
 }
 const INVALID_PROVINCE = { error: 'จังหวัดไม่ถูกต้อง กรุณาเลือกจากรายการ' };
+
+// error text when the engine size or the gearbox sent is not valid, else null
+function specError({ engine_size, transmission }) {
+  if (cleanEngineSize(engine_size) === undefined) return 'ขนาดเครื่องยาวเกินไป (ไม่เกิน 20 ตัวอักษร)';
+  if (cleanTransmission(transmission) === undefined) return 'เกียร์ไม่ถูกต้อง กรุณาเลือกออโต้หรือธรรมดา';
+  return null;
+}
 
 router.get('/', requireRole('office'), async (req, res) => {
   try {
@@ -124,19 +132,22 @@ router.get('/:id/open-quotations', requireRole('office'), async (req, res) => {
 });
 
 router.post('/', requireRole('office'), async (req, res) => {
-  const { customer_id, brand, model, color, license_plate, mileage, year, province } = req.body;
+  const { customer_id, brand, model, color, license_plate, mileage, year, province, engine_size, transmission } = req.body;
   if (!customer_id || !brand || !model) {
     return res.status(400).json({ error: 'กรุณากรอกข้อมูลรถให้ครบถ้วน' });
   }
   if (cleanProvince(province) === undefined) return res.status(400).json(INVALID_PROVINCE);
+  const badSpec = specError(req.body);
+  if (badSpec) return res.status(400).json({ error: badSpec });
   try {
     if (!(await ownsRow(pool, 'customers', customer_id, req.shopId))) {
       return res.status(404).json({ error: 'ไม่พบลูกค้า' });
     }
     const [vehicleResult] = await pool.execute(
-      `INSERT INTO vehicles (shop_id, customer_id, brand, model, color, license_plate, province, mileage, year)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [req.shopId, customer_id, brand, model, color || null, license_plate || null, cleanProvince(province), Number(mileage) || 0, Number(year) || null]
+      `INSERT INTO vehicles (shop_id, customer_id, brand, model, color, license_plate, province, mileage, year, engine_size, transmission)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [req.shopId, customer_id, brand, model, color || null, license_plate || null, cleanProvince(province), Number(mileage) || 0, Number(year) || null,
+        cleanEngineSize(engine_size), cleanTransmission(transmission)]
     );
     res.status(201).json({ success: true, data: { id: vehicleResult.insertId } });
   } catch (err) {
@@ -146,21 +157,26 @@ router.post('/', requireRole('office'), async (req, res) => {
 });
 
 router.put('/:id', requireRole('office'), async (req, res) => {
-  const { brand, model, color, license_plate, mileage, year, province } = req.body;
+  const { brand, model, color, license_plate, mileage, year, province, engine_size, transmission } = req.body;
   if (!brand || !model) {
     return res.status(400).json({ error: 'กรุณากรอกข้อมูลรถให้ครบถ้วน' });
   }
   if (cleanProvince(province) === undefined) return res.status(400).json(INVALID_PROVINCE);
+  const badSpec = specError(req.body);
+  if (badSpec) return res.status(400).json({ error: badSpec });
   try {
     const [result] = await pool.execute(
-      // a form that does not send the year or the mileage leaves them as they are on the car
+      // a form that does not send the year, mileage, engine size or gearbox leaves them as they are on the car
       `UPDATE vehicles SET brand = ?, model = ?, color = ?, license_plate = ?, province = ?,
-         mileage = ${mileage === undefined ? 'mileage' : '?'}, year = ${year === undefined ? 'year' : '?'}
+         mileage = ${mileage === undefined ? 'mileage' : '?'}, year = ${year === undefined ? 'year' : '?'},
+         engine_size = ${engine_size === undefined ? 'engine_size' : '?'}, transmission = ${transmission === undefined ? 'transmission' : '?'}
        WHERE id = ? AND shop_id = ?`,
       [
         brand, model, color || null, license_plate || null, cleanProvince(province),
         ...(mileage === undefined ? [] : [Number(mileage) || 0]),
         ...(year === undefined ? [] : [Number(year) || null]),
+        ...(engine_size === undefined ? [] : [cleanEngineSize(engine_size)]),
+        ...(transmission === undefined ? [] : [cleanTransmission(transmission)]),
         req.params.id, req.shopId,
       ]
     );

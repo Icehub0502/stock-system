@@ -5,6 +5,9 @@ import { useAuth } from '../context/AuthContext';
 import { canChange } from '../utils/roles';
 import { plateWithProvince } from '../utils/thaiProvinces';
 import ProvinceSelect from '../components/ProvinceSelect';
+import ComboInput from '../components/ComboInput';
+import TransmissionPicker from '../components/TransmissionPicker';
+import { ENGINE_OPTIONS, vehicleSpecText } from '../utils/vehicleSpec';
 import { getNameInitials } from '../utils/format';
 
 export default function VehicleManagementPage() {
@@ -17,7 +20,7 @@ export default function VehicleManagementPage() {
   const [error, setError] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ customer_id: '', brand: '', model: '', color: '', license_plate: '', province: '', mileage: 0 });
+  const [form, setForm] = useState({ customer_id: '', brand: '', model: '', color: '', license_plate: '', province: '', mileage: 0, engine_size: '', transmission: '' });
   const [saving, setSaving] = useState(false);
 
   const fetchCustomers = async () => {
@@ -49,7 +52,7 @@ export default function VehicleManagementPage() {
 
   const openAdd = () => {
     setEditing(null);
-    setForm({ customer_id: '', brand: '', model: '', color: '', license_plate: '', province: '', mileage: 0 });
+    setForm({ customer_id: '', brand: '', model: '', color: '', license_plate: '', province: '', mileage: 0, engine_size: '', transmission: '' });
     setShowModal(true);
     setError('');
   };
@@ -64,6 +67,8 @@ export default function VehicleManagementPage() {
       license_plate: vehicle.license_plate || '',
       province: vehicle.province || '',
       mileage: vehicle.mileage || 0,
+      engine_size: vehicle.engine_size || '',
+      transmission: vehicle.transmission || '',
     });
     setShowModal(true);
     setError('');
@@ -72,7 +77,7 @@ export default function VehicleManagementPage() {
   const closeModal = () => {
     setShowModal(false);
     setEditing(null);
-    setForm({ customer_id: '', brand: '', model: '', color: '', license_plate: '', province: '', mileage: 0 });
+    setForm({ customer_id: '', brand: '', model: '', color: '', license_plate: '', province: '', mileage: 0, engine_size: '', transmission: '' });
     setError('');
   };
 
@@ -178,7 +183,10 @@ export default function VehicleManagementPage() {
                       {vehicle.customer_name} ({vehicle.customer_code})
                     </span>
                   </td>
-                  <td data-label="ยี่ห้อ/รุ่น">{vehicle.brand} {vehicle.model}</td>
+                  <td data-label="ยี่ห้อ/รุ่น">
+                    {vehicle.brand} {vehicle.model}
+                    {vehicleSpecText(vehicle) && <small className="vehicle-spec">{vehicleSpecText(vehicle)}</small>}
+                  </td>
                   <td data-label="ทะเบียน">{plateWithProvince(vehicle.license_plate, vehicle.province) || '-'}</td>
                   <td data-label="ไมล์">{vehicle.mileage ?? 0}</td>
                   <td className="actions" data-label="จัดการ">
@@ -246,6 +254,20 @@ export default function VehicleManagementPage() {
                   value={form.color}
                   onChange={(e) => setForm({ ...form, color: e.target.value })}
                 />
+              </div>
+              <div className="form-group">
+                <label>เครื่อง</label>
+                <ComboInput
+                  value={form.engine_size}
+                  options={ENGINE_OPTIONS}
+                  placeholder="เช่น 1.5, 1.8, 2.0"
+                  maxLength={20}
+                  onChange={(engine_size) => setForm((f) => ({ ...f, engine_size }))}
+                />
+              </div>
+              <div className="form-group">
+                <label>เกียร์</label>
+                <TransmissionPicker value={form.transmission} onChange={(transmission) => setForm((f) => ({ ...f, transmission }))} />
               </div>
               <div className="form-group">
                 <label>ทะเบียน</label>

@@ -21,6 +21,8 @@ import CatalogPicker from '../components/CatalogPicker';
 import ServiceCategorySelect from '../components/ServiceCategorySelect';
 import { CASE_BADGE_LABEL } from '../utils/claimCases';
 import CarModelPicker from '../components/CarModelPicker';
+import TransmissionPicker from '../components/TransmissionPicker';
+import { ENGINE_OPTIONS, vehicleSpecText } from '../utils/vehicleSpec';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import useVehicleGeneration from '../hooks/useVehicleGeneration';
 import { useAuth } from '../context/AuthContext';
@@ -420,6 +422,8 @@ export default function JobDetailPage() {
       queue_no: job.queue_no || '',
       symptom: job.symptom || '',
       year: '',
+      engine_size: job.engine_size || '',
+      transmission: job.transmission || '',
     });
     if (brands.length === 0) client.get('/vehicle-models/brands').then((res) => setBrands(res.data.data || []));
     setEditing(true);
@@ -445,6 +449,7 @@ export default function JobDetailPage() {
       await client.put(`/vehicles/${job.vehicle_id}`, {
         brand: form.brand.trim(), model: form.model.trim(), color: form.color.trim(),
         license_plate: form.license_plate.trim().toUpperCase(), province: form.province.trim(),
+        engine_size: form.engine_size.trim(), transmission: form.transmission,
         // an empty mileage on this job says nothing about the car, so the car keeps its last reading
         ...(Number(form.mileage_in) > 0 ? { mileage: Number(form.mileage_in) } : {}),
         ...(typedNewModel ? { year: Number(form.year) } : {}),
@@ -1062,6 +1067,18 @@ export default function JobDetailPage() {
             <label>สีรถ</label>
             <input type="text" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })} />
 
+            <label>เครื่อง</label>
+            <ComboInput
+              value={form.engine_size}
+              options={ENGINE_OPTIONS}
+              placeholder="เช่น 1.5, 1.8, 2.0"
+              maxLength={20}
+              onChange={(engine_size) => setForm((f) => ({ ...f, engine_size }))}
+            />
+
+            <label>เกียร์</label>
+            <TransmissionPicker value={form.transmission} onChange={(transmission) => setForm((f) => ({ ...f, transmission }))} />
+
             <label>เลขไมล์</label>
             <input type="number" min="0" value={form.mileage_in} onChange={(e) => setForm({ ...form, mileage_in: e.target.value })} />
 
@@ -1080,6 +1097,7 @@ export default function JobDetailPage() {
             <p><strong>ชื่อลูกค้า:</strong> {job.customer_name || '-'} {job.phone && `(${job.phone})`}</p>
             <p><strong>ยี่ห้อรถ:</strong> {job.brand || '-'}</p>
             <p><strong>รุ่นรถ:</strong> {job.model || '-'} {job.color && `· ${job.color}`}</p>
+            <p><strong>เครื่อง / เกียร์:</strong> {vehicleSpecText(job) || '-'}</p>
             <p><strong>ทะเบียนรถ:</strong> {plateWithProvince(job.license_plate, job.province) || '-'}</p>
             <p><strong>เลขไมล์:</strong> {job.mileage_in ?? '-'}</p>
             <p><strong>อาการที่แจ้ง:</strong> {job.symptom || '-'}</p>
@@ -1565,7 +1583,10 @@ export default function JobDetailPage() {
             symptom: job.symptom,
             customer_name: job.customer_name,
             phone: job.phone,
-            vehicle: { brand: job.brand, model: job.model, color: job.color, license_plate: job.license_plate, mileage: job.mileage_in },
+            vehicle: {
+              brand: job.brand, model: job.model, color: job.color, license_plate: job.license_plate, mileage: job.mileage_in,
+              engine_size: job.engine_size, transmission: job.transmission,
+            },
             items: worksheetPartsList.map((p) => ({
               product_name: p.part_name, quantity: p.quantity, part_type: catalogPartTypeByName[partNameKey(p.part_name)] || null,
             })),
