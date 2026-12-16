@@ -132,7 +132,7 @@ function StaffDashboard({ user }) {
       ) : (
         <div className={`dsh-sections ${loadingStats ? "dsh-stale" : ""}`} aria-busy={loadingStats}>
           <p className="dsh-range-note">
-            {thaiRange(stats.range.from, stats.range.to)} ({stats.range.days} วัน) · เทียบกับ {thaiRange(stats.range.prev_from, stats.range.prev_to)}
+            {thaiRange(stats.range.from, stats.range.to)} ({stats.range.open_days < stats.range.days ? `ร้านเปิด ${stats.range.open_days} วัน ไม่นับวันอาทิตย์` : `${stats.range.days} วัน`}) · เทียบกับ {thaiRange(stats.range.prev_from, stats.range.prev_to)}
           </p>
           {stats.money && <SalesSection stats={stats} />}
           {stats.money && yearly && <YearlySales yearly={yearly} />}
@@ -228,7 +228,7 @@ function SalesSection({ stats }) {
       </div>
       {range.days > 1 && (
         <DailyBars title="จำนวนบิลรายวัน" series={SERIES_BILLS} rows={daily} format={(v) => `${count(v)} บิล`}
-          note={`รวม ${count(money.bills)} บิล · เฉลี่ย ${(Math.round((money.bills / range.days) * 10) / 10).toLocaleString("en-US")} บิล/วัน`} />
+          note={`รวม ${count(money.bills)} บิล · เฉลี่ย ${(Math.round((money.bills / Math.max(1, range.open_days)) * 10) / 10).toLocaleString("en-US")} บิล/วัน (ไม่นับวันอาทิตย์)`} />
       )}
       <p className="dsh-footnote">สินค้าขายดีนับจากจำนวนบิล ชุดโปรนับเป็น 1 สินค้า (ไม่นับรายการย่อยในชุด) ไม่นับค่าแรงและส่วนลด</p>
       {stats.insights && (
@@ -284,7 +284,7 @@ function CarsSection({ stats }) {
       <div className="dsh-tiles">
         <StatTile label="รถเข้าร้าน" value={`${count(cars.arrived)} คัน`} changePct={cars.arrived_change_pct}
           prevText={`${prevOf(range)}: ${count(cars.prev.arrived)}`}
-          note={range.days > 1 ? `เฉลี่ย ${cars.arrived_per_day.toLocaleString("en-US")} คัน/วัน` : undefined} />
+          note={range.days > 1 ? `เฉลี่ย ${cars.arrived_per_day.toLocaleString("en-US")} คัน/วัน (ไม่นับวันอาทิตย์)` : undefined} />
         <StatTile label="ทำจริง" value={`${count(cars.worked)} คัน`} changePct={cars.worked_change_pct}
           prevText={`${prevOf(range)}: ${count(cars.prev.worked)}`}
           note={cars.arrived > 0 ? `${Math.round((cars.worked / cars.arrived) * 100)}% ของรถที่เข้า` : undefined} />
@@ -498,7 +498,7 @@ function PromoPlanningSection({ insights, range }) {
         <RankList
           title="ยอดขายเฉลี่ยตามวันในสัปดาห์"
           ranked={false}
-          note={`เฉลี่ยต่อวันใน ${thaiRange(range.from, range.to)} (วันที่ไม่มีบิลนับเป็น 0) · วันที่เงียบเหมาะจัดโปรเฉพาะวัน`}
+          note={`เฉลี่ยต่อวันใน ${thaiRange(range.from, range.to)} (วันที่ไม่มีบิลนับเป็น 0 ไม่รวมวันอาทิตย์เพราะร้านปิด) · วันที่เงียบเหมาะจัดโปรเฉพาะวัน`}
           items={days.map((d) => ({
             key: d.weekday, primary: d.weekday, value: d.avg_revenue,
             valueText: d.days > 0 ? baht(d.avg_revenue) : "-",

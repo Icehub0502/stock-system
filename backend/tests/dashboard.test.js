@@ -158,7 +158,8 @@ describe('GET /api/dashboard/stats', () => {
     // 10 Mar 2001 is a Saturday; March 2001 has 5 Saturdays
     const sat = ins.weekdays.find((w) => w.weekday === 'เสาร์');
     expect(sat).toEqual({ weekday: 'เสาร์', days: 5, avg_revenue: 200, avg_bills: 0.2, avg_cars: 0.6 });
-    expect(ins.weekdays.map((w) => w.weekday)[0]).toBe('จันทร์');
+    // Monday first; no Sunday: the shop is closed
+    expect(ins.weekdays.map((w) => w.weekday)).toEqual(['จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์']);
     expect(ins.models_without_promo).toEqual([]); // the only car bought a promo set
     expect(ins.customers).toMatchObject({ customers: 1, new_customers: 1, returning_customers: 0, new_revenue: 1000 });
     expect(ins.channels).toEqual(expect.arrayContaining([
@@ -236,7 +237,11 @@ describe('monthly sales target', () => {
     expect(t).toMatchObject({ month, target: 1000000, can_set: true });
     expect(t.remaining).toBe(Math.max(0, 1000000 - t.month_revenue));
     expect(t.pct).toBe(Math.round((t.month_revenue / 1000000) * 1000) / 10);
-    expect(t.need_per_day).toBe(t.remaining > 0 ? Math.ceil(t.remaining / t.days_left) : 0);
+    const { countOpenDays } = require('../src/utils/shopDays');
+    expect(t.days_left).toBe(countOpenDays(t.today, `${month}-${pad(t.days_in_month)}`));
+    expect(t.avg_bills_per_day).toBe(Math.round((t.month_bills / Math.max(1, countOpenDays(`${month}-01`, t.today))) * 10) / 10);
+    if (t.remaining > 0) expect(t.need_per_day).toBe(t.days_left > 0 ? Math.ceil(t.remaining / t.days_left) : null);
+    else expect(t.need_per_day).toBe(0);
     expect(t.today_revenue).toBeLessThanOrEqual(t.month_revenue);
 
     expect((await put(manager, { month, amount: null })).status).toBe(200);
@@ -270,6 +275,30 @@ describe('forecasts', () => {
     const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-11-30', 100]]));
     expect(avg[1]).toBe(50);
     expect(avg[2]).toBe(0);
+  });
+
+  test('Sundays are not days to sell on: not counted, and nothing is expected on them', () => {
+    const { countOpenDays, isOpenDay } = require('../src/utils/shopDays');
+    // 16–31 Dec 2026 is 16 days with two Sundays (20 and 27)
+    expect(countOpenDays('2026-12-16', '2026-12-31')).toBe(14);
+    expect(countOpenDays('2026-12-20', '2026-12-20')).toBe(0);
+    expect(isOpenDay('2026-12-20')).toBe(false);
+    expect(isOpenDay('2026-12-21')).toBe(true);
+    // a bill dated on Sunday 6 Dec does not make the next Sundays sell
+    const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-12-06', 70000], ['2026-12-07', 200]]));
+    expect(avg[0]).toBe(0);
+    expect(avg[1]).toBe(100);
+  });
+
+  test('the period compared with has the same number of open days', () => {
+    const { countOpenDays, previousPeriod } = require('../src/utils/shopDays');
+    // 1–16 Dec 2026: 14 open days; 15–30 Nov has only 13, so it starts on 14 Nov
+    expect(previousPeriod('2026-12-01', '2026-12-16')).toEqual({ from: '2026-11-14', to: '2026-11-30' });
+    expect(countOpenDays('2026-11-14', '2026-11-30')).toBe(14);
+    expect(previousPeriod('2026-12-10', '2026-12-16')).toEqual({ from: '2026-12-03', to: '2026-12-09' });
+    expect(previousPeriod('2026-12-16', '2026-12-16')).toEqual({ from: '2026-12-15', to: '2026-12-15' });
+    expect(previousPeriod('2026-12-14', '2026-12-14')).toEqual({ from: '2026-12-12', to: '2026-12-13' }); // Monday → Saturday
+    expect(previousPeriod('2026-12-13', '2026-12-13')).toEqual({ from: '2026-12-12', to: '2026-12-12' }); // a Sunday
   });
 
   test('GET /target carries the month-end forecast for money roles', async () => {

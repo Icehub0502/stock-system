@@ -2,6 +2,7 @@
 // All of them are read from what the shop already records: bills (receipts / receipt_items), quotations, queue jobs and
 // the appointment history. Nothing here writes.
 const pool = require('../db/pool');
+const { isOpenWeekday } = require('./shopDays');
 const { FALLBACK_SERVICE_CATEGORY, cleanCategoryText } = require('./serviceCategories');
 
 const PROMO_CATEGORY = 'ชุดโปรช่วงล่าง';
@@ -116,7 +117,8 @@ async function closeRate(shopId, from, to) {
   };
 }
 
-// 3. revenue per day of the week: the average of each weekday over the period (days with no sale count as 0)
+// 3. revenue per day of the week the shop is open: the average of each weekday over the period (days with no sale
+//    count as 0)
 async function salesByWeekday(shopId, from, to) {
   const [rows] = await pool.execute(
     `SELECT DAYOFWEEK(receipt_date) AS dow, COALESCE(SUM(total_amount), 0) AS revenue, COUNT(*) AS bills
@@ -135,7 +137,7 @@ async function salesByWeekday(shopId, from, to) {
   const byDow = new Map(rows.map((r) => [Number(r.dow), r]));
   const carsByDow = new Map(jobs.map((r) => [Number(r.dow), Number(r.cars)]));
   // Monday first, like a shop week
-  return [2, 3, 4, 5, 6, 7, 1].map((dow) => {
+  return [2, 3, 4, 5, 6, 7, 1].filter((dow) => isOpenWeekday(dow - 1)).map((dow) => {
     const r = byDow.get(dow);
     const n = occurs[dow - 1];
     const revenue = r ? Number(r.revenue) : 0;

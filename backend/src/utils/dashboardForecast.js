@@ -3,6 +3,7 @@
 //   monthSales: where this month's sales are heading at the current pace
 //   carsAhead:  how many cars to expect on each of the next days (appointments + walk-ins)
 const pool = require('../db/pool');
+const { isOpenWeekday, isOpenDay } = require('./shopDays');
 
 const HISTORY_DAYS = 56; // 8 weeks: 8 of each weekday
 const MIN_HISTORY_DAYS = 14; // less than this and a forecast is a guess
@@ -35,7 +36,8 @@ function historyWindow(today, firstDay) {
   return { from, to };
 }
 
-// average per weekday over the window: values Map(day → number); days with nothing count as 0
+// average per weekday over the window: values Map(day → number); days with nothing count as 0.
+// A weekday the shop is closed is always 0: nothing is expected on it, whatever was dated there.
 function weekdayAverages(win, values) {
   const sum = Array(7).fill(0);
   const n = Array(7).fill(0);
@@ -44,7 +46,7 @@ function weekdayAverages(win, values) {
     sum[w] += values.get(d) || 0;
     n[w] += 1;
   }
-  return sum.map((s, w) => (n[w] ? s / n[w] : 0));
+  return sum.map((s, w) => (n[w] && isOpenWeekday(w) ? s / n[w] : 0));
 }
 
 // This month's sales at the current pace: what is sold so far, plus each day left at the average of its weekday over
@@ -149,6 +151,7 @@ async function carsAhead(shopId, today, days = 7) {
     out.push({
       date: day,
       weekday: THAI_WEEKDAYS[weekdayOf(day)],
+      closed: !isOpenDay(day),
       booked: b.n,
       expected_from_booked: Math.round(expectedBooked * 10) / 10,
       expected_walk_in: Math.round(w * 10) / 10,

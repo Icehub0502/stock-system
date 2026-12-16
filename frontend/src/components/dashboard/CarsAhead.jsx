@@ -41,14 +41,18 @@ export default function CarsAhead() {
                 <tr key={d.date} className={i === 0 ? 'dsh-ahead-today' : undefined}>
                   <td>{i === 0 ? 'วันนี้' : d.weekday} <span className="dsh-muted">{thaiDay(d.date)}</span></td>
                   <td className="num">{d.booked} คัน</td>
-                  <td className="num">≈ {d.expected_walk_in.toLocaleString('en-US')}</td>
+                  <td className="num">{d.closed ? '-' : `≈ ${d.expected_walk_in.toLocaleString('en-US')}`}</td>
                   <td>
-                    <div className="dsh-ahead-cell">
-                      <strong>≈ {d.expected_cars} คัน</strong>
-                      <span className="dsh-ahead-bar" aria-hidden="true">
-                        <span style={{ width: `${(d.expected_cars / max) * 100}%` }} />
-                      </span>
-                    </div>
+                    {d.closed ? (
+                      <span className="dsh-muted">ร้านปิด{d.booked > 0 ? ' · มีนัดไว้ ควรเลื่อนวัน' : ''}</span>
+                    ) : (
+                      <div className="dsh-ahead-cell">
+                        <strong>≈ {d.expected_cars} คัน</strong>
+                        <span className="dsh-ahead-bar" aria-hidden="true">
+                          <span style={{ width: `${(d.expected_cars / max) * 100}%` }} />
+                        </span>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

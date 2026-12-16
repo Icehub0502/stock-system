@@ -46,8 +46,8 @@ function ForecastLine({ data }) {
       </div>
       <div className="dsh-forecast-how">
         {f.method === 'pace_and_last_year'
-          ? 'คิดจากยอดเฉลี่ยของแต่ละวันในสัปดาห์ช่วง 8 สัปดาห์ที่ผ่านมา เฉลี่ยกับจังหวะยอดขายเดือนเดียวกันของปีที่แล้ว'
-          : 'คิดจากยอดเฉลี่ยของแต่ละวันในสัปดาห์ (จันทร์–อาทิตย์) ช่วง 8 สัปดาห์ที่ผ่านมา กับวันที่เหลือของเดือน เป็นการประมาณ ไม่ใช่ตัวเลขจริง'}
+          ? 'คิดจากยอดเฉลี่ยของแต่ละวันที่ร้านเปิด (จันทร์–เสาร์) ช่วง 8 สัปดาห์ที่ผ่านมา เฉลี่ยกับจังหวะยอดขายเดือนเดียวกันของปีที่แล้ว'
+          : 'คิดจากยอดเฉลี่ยของแต่ละวันที่ร้านเปิด (จันทร์–เสาร์) ช่วง 8 สัปดาห์ที่ผ่านมา กับวันที่เหลือของเดือน ไม่นับวันอาทิตย์ เป็นการประมาณ ไม่ใช่ตัวเลขจริง'}
       </div>
     </div>
   );
@@ -58,7 +58,7 @@ function BillsStrip({ data }) {
     <div className="dsh-bills">
       <div><span>บิลวันนี้</span><strong>{count(data.today_bills)}</strong></div>
       <div><span>บิลเดือนนี้</span><strong>{count(data.month_bills)}</strong></div>
-      <div><span>เฉลี่ยต่อวัน</span><strong>{data.avg_bills_per_day.toLocaleString('en-US')}</strong></div>
+      <div><span>เฉลี่ยต่อวัน (ไม่นับวันอาทิตย์)</span><strong>{data.avg_bills_per_day.toLocaleString('en-US')}</strong></div>
     </div>
   );
 }
@@ -195,8 +195,8 @@ export default function SalesTarget({ yearly }) {
         </div>
         <div>
           <div className="dsh-target-k">ต้องขายวันละ</div>
-          <div className="dsh-target-v">{hasTarget && !reached ? baht(data.need_per_day) : '-'}</div>
-          <div className="dsh-target-s">เหลือ {count(data.days_left)} วัน (รวมวันนี้)</div>
+          <div className="dsh-target-v">{hasTarget && !reached && data.need_per_day !== null ? baht(data.need_per_day) : '-'}</div>
+          <div className="dsh-target-s">เหลือ {count(data.days_left)} วัน ({data.open_today ? 'รวมวันนี้ ' : ''}ไม่นับวันอาทิตย์)</div>
         </div>
       </div>
       <BillsStrip data={data} />

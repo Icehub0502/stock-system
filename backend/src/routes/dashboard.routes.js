@@ -1,6 +1,8 @@
 // Staff dashboard numbers, mounted at /api/dashboard:
 //   GET /stats?from=YYYY-MM-DD&to=YYYY-MM-DD
-// Every period is compared with the period of the same length just before it.
+// Every period is compared with the period just before it that has the same number of open days.
+// Numbers per day (averages, days left, needed per day, forecasts) count the days the shop is open: no Sundays
+// (utils/shopDays.js).
 // cars: queue jobs opened (cars that came in), how many were really worked on (approved onward: not just checked /
 //       declined / told to come back), how many of those were left in the shop overnight (not delivered the day they
 //       came), appointments booked for the period (appointment_log rows still standing), how many came, did not come,
@@ -24,6 +26,7 @@ const { authenticate, requireRole, roleRank } = require('../middleware/auth');
 const { loadCogs } = require('./ownerStats.routes');
 const insights = require('../utils/dashboardInsights');
 const forecast = require('../utils/dashboardForecast');
+const { isOpenDay, countOpenDays, previousPeriod } = require('../utils/shopDays');
 
 const router = express.Router();
 router.use(authenticate, requireRole('office'));
@@ -94,7 +97,7 @@ async function carCounts(shopId, from, to, today) {
   const came = Number(booked.came);
   const noShow = Number(booked.no_show);
   const due = came + noShow; // appointments whose day has passed, or that already came
-  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1;
+  const days = Math.max(1, countOpenDays(from, to));
   return {
     arrived: Number(arrived.n),
     arrived_per_day: Math.round((Number(arrived.n) / days) * 10) / 10,
@@ -252,8 +255,7 @@ router.get('/stats', async (req, res) => {
   if (days > MAX_DAYS) {
     return res.status(400).json({ error: `เลือกได้ไม่เกิน ${MAX_DAYS} วัน` });
   }
-  const prevTo = addDays(from, -1);
-  const prevFrom = addDays(from, -days);
+  const { from: prevFrom, to: prevTo } = previousPeriod(from, to);
   const today = localToday();
   const withMoney = canSeeMoney(req.user.role);
   try {
@@ -265,7 +267,7 @@ router.get('/stats', async (req, res) => {
       billsDaily(req.shopId, from, to),
     ]);
     const data = {
-      range: { from, to, prev_from: prevFrom, prev_to: prevTo, days },
+      range: { from, to, prev_from: prevFrom, prev_to: prevTo, days, open_days: countOpenDays(from, to) },
       can_see_money: withMoney,
       cars: {
         ...cars,
@@ -374,7 +376,8 @@ router.get('/target', async (req, res) => {
   const monthFrom = `${month}-01`;
   const [y, m] = month.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const daysLeft = daysInMonth - Number(today.slice(8, 10)) + 1; // today counts: it can still sell
+  // open days only; today counts: it can still sell. 0 when only a closed day is left in the month
+  const daysLeft = countOpenDays(today, `${month}-${pad(daysInMonth)}`);
   try {
     const [[sums]] = await pool.execute(
       `SELECT COALESCE(SUM(total_amount), 0) AS month_revenue,
@@ -383,12 +386,13 @@ router.get('/target', async (req, res) => {
          FROM receipts WHERE shop_id = ? AND receipt_date BETWEEN ? AND ?`,
       [today, today, req.shopId, monthFrom, today]
     );
-    const daysElapsed = Number(today.slice(8, 10));
+    const daysElapsed = Math.max(1, countOpenDays(monthFrom, today));
     const bills = {
       month,
       today,
       days_in_month: daysInMonth,
       days_left: daysLeft,
+      open_today: isOpenDay(today),
       can_see_money: withMoney,
       today_bills: Number(sums.today_bills),
       month_bills: Number(sums.month_bills),
@@ -411,7 +415,8 @@ router.get('/target', async (req, res) => {
         remaining,
         pct: target ? Math.round((monthRevenue / target.amount) * 1000) / 10 : null,
         forecast: ahead,
-        need_per_day: target && remaining > 0 ? Math.ceil(remaining / daysLeft) : (target ? 0 : null),
+        // what is missing when no open day is left cannot be sold per day any more
+        need_per_day: target && remaining > 0 ? (daysLeft > 0 ? Math.ceil(remaining / daysLeft) : null) : (target ? 0 : null),
       },
     });
   } catch (err) {
