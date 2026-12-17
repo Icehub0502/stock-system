@@ -15,6 +15,7 @@
 //   short     what the stock cannot cover: to order (ต้องสั่ง), or ordered and waiting (สั่งแล้ว)
 // The feature is switched on per branch in app_settings ('parts_tracking' = '1').
 const { positionsFor, positionLabel } = require('./stockPositions');
+const { isPairItem } = require('./stockUnit');
 
 const OPEN_JOB_STATUSES = ['received', 'inspecting', 'quoted', 'approved', 'repairing', 'aligning', 'ready'];
 // a car still "open" after this many days has been forgotten on the board; it no longer holds stock
@@ -23,8 +24,6 @@ const LABOUR_RE = /^(ค่าแรง|ค่าบริการ|ค่าต
 const COUNT_RE = /(\d{1,2})\s*(ต้น|ตัว|ชิ้น|เส้น|ลูก|หัว|อัน)/;
 // a bill line naming both sides: "L+R", "ซ้าย+ขวา", "ซ้าย-ขวา", "ซ้ายขวา" ("คู่" is left alone: brake pads come in pairs)
 const PAIR_RE = /L\s*[+&/]\s*R|ซ้าย\s*[+&/-]\s*ขวา|ซ้ายขวา/i;
-// a stock item whose name says it is both sides ("… L/R", "LH/RH", "ซ้าย-ขวา"): one piece in the stock is a pair
-const PAIR_ITEM_RE = /(^|[^a-z])LH?\s*[+&/]\s*RH?(?![a-z])|ซ้าย\s*[+&/-]?\s*ขวา/i;
 // a wing arm on a bill ("ปีกนกล่าง L+R" is the whole arm), and the lines naming what comes with it
 const ARM_RE = /^ปีกนก/;
 const ARM_PART_RE = /^(ลูกหมาก|(ยาง)?บู[๊็่]?[ชซสท])ปีกนก/;
@@ -270,7 +269,7 @@ function sideOk(item, h) {
 async function loadCategoryItems(db, shopId, categoryIds) {
   if (categoryIds.length === 0) return [];
   const [items] = await db.query(
-    `SELECT id, category_id, oem_code, description, stock_qty, has_sides, has_axles, has_levels
+    `SELECT id, category_id, oem_code, description, stock_qty, has_sides, has_axles, has_levels, count_unit
      FROM stock_items WHERE shop_id = ? AND is_active = 1 AND category_id IN (?)`,
     [shopId, categoryIds]
   );
@@ -330,11 +329,6 @@ function choicesOf(row, match) {
         pick: take ? (take[0][0] ? { positions: Object.fromEntries(take) } : { qty: take[0][1] }) : null,
       };
     });
-}
-
-// A pair item: one code with no left / right stock of its own whose name says "L/R" — one piece is the left and the right
-function isPairItem(item) {
-  return Boolean(item) && !Number(item.has_sides) && PAIR_ITEM_RE.test(String(item.description || ''));
 }
 
 // The source_key of the other side's bill line ("…ซ้าย#1" ↔ "…ขวา#1"); null when the row names no single side
@@ -405,7 +399,7 @@ async function pickRow(conn, shopId, row, item, take, { auto = false } = {}) {
 async function pairUp(conn, shopId, jobIds) {
   const [rows] = await conn.query(
     `SELECT jp.id, jp.job_id, jp.source_key, jp.line_name, jp.item_id, jp.qty, jp.order_status, jp.order_without_code,
-            jp.auto_picked, jp.checked_at, jp.covers_key, i.has_sides, i.description
+            jp.auto_picked, jp.checked_at, jp.covers_key, i.has_sides, i.count_unit, i.description
      FROM job_parts jp LEFT JOIN stock_items i ON i.id = jp.item_id AND i.shop_id = jp.shop_id
      WHERE jp.shop_id = ? AND jp.job_id IN (?) AND jp.off_bill = 0`,
     [shopId, jobIds]
@@ -495,12 +489,12 @@ async function autoFill(conn, shopId, jobs) {
 async function adoptPaidOut(conn, shopId, jobIds) {
   const [moves] = await conn.query(
     `SELECT m.job_id, m.item_id, m.position, SUM(m.qty_before - m.qty_after) AS qty,
-            i.category_id, i.description, i.has_sides, c.name AS category_name
+            i.category_id, i.description, i.has_sides, i.count_unit, c.name AS category_name
      FROM stock_item_movements m
      JOIN stock_items i ON i.id = m.item_id AND i.shop_id = ?
      LEFT JOIN stock_categories c ON c.id = i.category_id
      WHERE m.reason = 'deduct' AND m.voided_at IS NULL AND m.job_id IN (?)
-     GROUP BY m.job_id, m.item_id, m.position, i.category_id, i.description, i.has_sides, c.name
+     GROUP BY m.job_id, m.item_id, m.position, i.category_id, i.description, i.has_sides, i.count_unit, c.name
      ORDER BY MIN(m.id)`,
     [shopId, jobIds]
   );
@@ -770,7 +764,7 @@ async function loadPartStates(db, shopId, { jobIds = null } = {}) {
             jp.auto_picked, jp.checked_at, jp.covers_key, jp.with_arm,
             s.name AS supplier_name, uo.full_name AS ordered_by_name,
             j.queue_no, j.job_date, j.status AS job_status, v.license_plate, v.province, v.brand, v.model, v.year,
-            i.description AS item_description, i.location AS shelf, i.has_sides, i.has_axles, i.has_levels,
+            i.description AS item_description, i.location AS shelf, i.count_unit, i.has_sides, i.has_axles, i.has_levels,
             COALESCE(p.oem_code, i.oem_code) AS code, c.name AS category_name
      FROM job_parts jp
      JOIN jobs j ON j.id = jp.job_id AND j.shop_id = jp.shop_id

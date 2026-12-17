@@ -27,8 +27,10 @@ function isValidDate(value) {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
 }
 
-// body: { ids: [jobId...], job_date: 'YYYY-MM-DD' } — เลขคิวเดิมยังใช้ต่อถ้าไม่ซ้ำกับคันอื่นในวันปลายทาง
-// ถ้าซ้ำ (หรือไม่มีเลขคิว) ได้เลขถัดไปของวันนั้น
+// body: { ids: [jobId...], job_date: 'YYYY-MM-DD' }
+// Every moved car takes the next numbers of the target day, the longest waiting first, so the day's queue runs on
+// without gaps. (Keeping a free old number left 9, 16, 17, 37 on the board: owner 2026-12-17.) Cars already on that
+// day keep their numbers. The LINE bots find a bill by the number on the board card of the day, so they follow.
 router.patch('/move-date', requireRole('office'), async (req, res) => {
   const rawIds = req.body?.ids;
   const targetDate = req.body?.job_date;
@@ -48,7 +50,7 @@ router.patch('/move-date', requireRole('office'), async (req, res) => {
     await lockJobDay(conn, req.shopId, targetDate);
 
     const [jobs] = await conn.query(
-      'SELECT id, job_no, job_date, queue_no, status FROM jobs WHERE shop_id = ? AND id IN (?) ORDER BY job_date, id FOR UPDATE',
+      'SELECT id, job_no, job_date, queue_no, status FROM jobs WHERE shop_id = ? AND id IN (?) ORDER BY job_date, queue_no IS NULL, CAST(queue_no AS UNSIGNED), id FOR UPDATE',
       [req.shopId, ids]
     );
     if (jobs.length !== ids.length) {
@@ -66,11 +68,7 @@ router.patch('/move-date', requireRole('office'), async (req, res) => {
       'SELECT id, queue_no FROM jobs WHERE shop_id = ? AND job_date = ? FOR UPDATE',
       [req.shopId, targetDate]
     );
-    const usedQueues = new Set(targetRows.map((r) => r.queue_no).filter((q) => q !== null && q !== ''));
-    let maxNumeric = 0;
-    usedQueues.forEach((q) => {
-      if (/^\d+$/.test(q)) maxNumeric = Math.max(maxNumeric, Number(q));
-    });
+    let lastQueue = targetRows.reduce((max, r) => (/^\d+$/.test(r.queue_no || '') ? Math.max(max, Number(r.queue_no)) : max), 0);
 
     const moved = [];
     for (const job of jobs) {
@@ -79,13 +77,8 @@ router.patch('/move-date', requireRole('office'), async (req, res) => {
         : String(job.job_date).slice(0, 10);
       if (currentDate === targetDate) continue; // อยู่วันนั้นอยู่แล้ว
 
-      let queueNo = job.queue_no;
-      if (!queueNo || usedQueues.has(queueNo)) {
-        maxNumeric += 1;
-        queueNo = String(maxNumeric);
-      }
-      usedQueues.add(queueNo);
-      if (/^\d+$/.test(queueNo)) maxNumeric = Math.max(maxNumeric, Number(queueNo));
+      lastQueue += 1;
+      const queueNo = String(lastQueue);
 
       await conn.execute('UPDATE jobs SET job_date = ?, queue_no = ? WHERE id = ? AND shop_id = ?', [targetDate, queueNo, job.id, req.shopId]);
       moved.push({ id: job.id, fromDate: currentDate, status: job.status, queue_no: queueNo });

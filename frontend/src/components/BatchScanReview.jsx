@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import client from '../api/client';
+import { unitOf, UNIT_KEY, UNIT_LABEL } from '../utils/stockUnit';
+import StockUnitPicker from './StockUnitPicker';
 import { ScanPositionChip as PositionChip } from './PositionChip';
 import { applyReviewDecisions, basketQty, sideBalanceNote } from '../utils/scanBatch';
 
@@ -21,8 +23,11 @@ function RemoveButton({ code, onRemove }) {
   );
 }
 
+// what one unit of a new item is: chosen with the buttons, until then read from the name
+const unitOfDetail = (detail) => (detail.count_unit ? UNIT_LABEL[detail.count_unit] : unitOf(detail.description));
+
 // the fields a new item needs, once per item (a confirmed pair shares them)
-function NewItemFields({ id, detail, categories, onChange, children }) {
+function NewItemFields({ id, detail, categories, onChange, sided = false, children }) {
   const missing = !detail.category_id;
   return (
     <div className="scan-review-fields">
@@ -38,9 +43,10 @@ function NewItemFields({ id, detail, categories, onChange, children }) {
         <label className="scan-label" htmlFor={`${id}-desc`}>รายละเอียดสินค้า</label>
         <input id={`${id}-desc`} className="scan-input" maxLength={500} value={detail.description || ''}
           placeholder="เช่น โช้คหน้า TOYOTA VIGO" onChange={(e) => onChange({ description: e.target.value })} />
+        <StockUnitPicker description={detail.description} split={sided} value={detail.count_unit || ''} onChange={(unit) => onChange({ count_unit: unit })} />
       </div>
       <div>
-        <label className="scan-label" htmlFor={`${id}-cost`}>ต้นทุนต่อชิ้น (บาท)</label>
+        <label className="scan-label" htmlFor={`${id}-cost`}>ต้นทุนต่อ{sided ? 'ชิ้น' : unitOfDetail(detail)} (บาท)</label>
         <input id={`${id}-cost`} className="scan-input" type="number" inputMode="decimal" min="0" step="0.01"
           value={detail.unit_cost ?? ''} placeholder="ใส่ทีหลังได้" onChange={(e) => onChange({ unit_cost: e.target.value })} />
       </div>
@@ -192,7 +198,7 @@ export default function BatchScanReview({ sessionId, basket, details, onDetailsC
           };
           return detail.split && single.side
             ? { ...shared, has_sides: true, codes: { [single.side]: single.code }, qtys: { [single.side]: qtyOf(single.code) } }
-            : { ...shared, oem_code: single.code, qty: qtyOf(single.code) };
+            : { ...shared, count_unit: UNIT_KEY[unitOfDetail(detail)], oem_code: single.code, qty: qtyOf(single.code) };
         }),
       ],
     };
@@ -242,7 +248,7 @@ export default function BatchScanReview({ sessionId, basket, details, onDetailsC
                     <div className="scan-row-code">
                       <PositionChip position={row.match.position} />
                       <span className="scan-code">{row.code}</span>
-                      <small className="scan-review-stock">คงเหลือ {row.match.qty}</small>
+                      <small className="scan-review-stock">คงเหลือ {row.match.qty} {row.match.unit}</small>
                     </div>
                     <QtyStepper code={row.code} qty={qtyOf(row.code)} onChange={basket.setQty} />
                     <RemoveButton code={row.code} onRemove={removeCode} />
@@ -357,7 +363,7 @@ export default function BatchScanReview({ sessionId, basket, details, onDetailsC
                   <button type="button" className="scan-btn scan-btn--ghost scan-btn--sm" onClick={() => swapPair(pair)}>สลับซ้าย/ขวา</button>
                 </div>
                 {pair.confirmed && (
-                  <NewItemFields id={`pair-${pair.left}`} detail={detailOf(pair.left)} categories={categories} onChange={(change) => setDetail(pair.left, change)} />
+                  <NewItemFields sided id={`pair-${pair.left}`} detail={detailOf(pair.left)} categories={categories} onChange={(change) => setDetail(pair.left, change)} />
                 )}
               </div>
             );
@@ -391,7 +397,7 @@ export default function BatchScanReview({ sessionId, basket, details, onDetailsC
                     </select>
                   </div>
                 )}
-                <NewItemFields id={`single-${single.code}`} detail={detail} categories={categories} onChange={(change) => setDetail(single.code, change)}>
+                <NewItemFields sided={Boolean(detail.split)} id={`single-${single.code}`} detail={detail} categories={categories} onChange={(change) => setDetail(single.code, change)}>
                   {single.side && !single.partner && (
                     <label className="scan-review-split">
                       <input type="checkbox" checked={Boolean(detail.split)} onChange={(e) => setDetail(single.code, { split: e.target.checked })} />

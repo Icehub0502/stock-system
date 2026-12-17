@@ -1,7 +1,7 @@
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const pool = require('../src/db/pool');
-const { getManagerToken, getTechnicianToken } = require('./helpers');
+const { getManagerToken, getOfficeToken, getTechnicianToken } = require('./helpers');
 
 const app = createApp();
 
@@ -70,6 +70,26 @@ describe('/api/stock-items — สต๊อกรวม', () => {
     const moves = await auth(request(app).get(`/api/stock-items/${res.body.id}/movements`));
     expect(moves.body).toHaveLength(1);
     expect(moves.body[0]).toMatchObject({ qty_before: 0, qty_after: 5, reason: 'create' });
+  });
+
+  test('piece or pair: chosen when added, changed later by a manager only, read from the name when not chosen', async () => {
+    const unitOf = async (id) => (await auth(request(app).get('/api/stock-items')).query({ category_id: categoryId })).body.find((i) => i.id === id).unit;
+    const chosen = (await createItem({ count_unit: 'pair' })).body.id;
+    const named = (await createItem({ description: 'บูชคานหลัง คู่' })).body.id;
+    const split = (await createItem({ description: 'ลูกหมาก', has_sides: true, codes: { left: `UL-${suffix}` }, count_unit: 'pair' })).body.id;
+    expect(await unitOf(chosen)).toBe('คู่');
+    expect(await unitOf(named)).toBe('คู่');
+    expect(await unitOf(split)).toBe('ชิ้น');
+
+    const office = await getOfficeToken();
+    const save = (bearer, count_unit) => request(app).put(`/api/stock-items/${chosen}`).set('Authorization', `Bearer ${bearer}`)
+      .send({ category_id: categoryId, oem_code: `UNIT-${suffix}`, description: 'ทดสอบ', min_stock: 1, count_unit });
+    expect((await save(office, 'piece')).status).toBe(403);
+    expect((await save(office, 'pair')).status).toBe(200); // the same unit: nothing changes
+    expect((await save(office, undefined)).status).toBe(200);
+    expect(await unitOf(chosen)).toBe('คู่');
+    expect((await save(token, 'piece')).status).toBe(200);
+    expect(await unitOf(chosen)).toBe('ชิ้น');
   });
 
   test('รหัส OEM ซ้ำในหมวดเดียวกันคืน 409', async () => {

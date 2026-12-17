@@ -261,7 +261,7 @@ router.get('/rows/:id/candidates', requireEnabled, async (req, res) => {
     if (!row.category_id && q.length < 2) return res.json({ success: true, data: [] });
     const like = `%${q}%`;
     const [items] = await pool.execute(
-      `SELECT i.id, i.oem_code, i.description, i.stock_qty, i.has_sides, i.has_axles, i.has_levels, c.name AS category_name
+      `SELECT i.id, i.oem_code, i.description, i.stock_qty, i.has_sides, i.has_axles, i.has_levels, i.count_unit, c.name AS category_name
        FROM stock_items i JOIN stock_categories c ON c.id = i.category_id
        WHERE i.shop_id = ? AND i.is_active = 1
          AND ${q.length >= 2
@@ -326,7 +326,7 @@ router.post('/rows/:id/pick', requireRole('office'), requireEnabled, async (req,
       return res.status(409).json({ error: 'รายการนี้เลือกรหัสหรือสั่งไปแล้ว' });
     }
     const [[item]] = await conn.execute(
-      'SELECT id, category_id, description, has_sides, has_axles, has_levels FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1',
+      'SELECT id, category_id, description, has_sides, has_axles, has_levels, count_unit FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1',
       [itemId, req.shopId]
     );
     if (!item) {

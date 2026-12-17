@@ -263,10 +263,10 @@ export default function StockDeductionPage() {
                   </td>
                   <td data-label="รายละเอียด">{it.description || '—'}</td>
                   <td data-label="คงเหลือ">
-                    {it.positions.length === 0 ? <strong>{it.stock_qty}</strong> : it.positions.map((p) => (
+                    {it.positions.length === 0 ? <><strong>{it.stock_qty}</strong> {it.unit}</> : it.positions.map((p) => (
                       <div key={p.position} className="stock-all-pos-row">
                         <PositionChip position={p.position} />
-                        <strong>{p.qty}</strong>
+                        <strong>{p.qty}</strong> {it.unit}
                       </div>
                     ))}
                   </td>
@@ -295,8 +295,8 @@ export default function StockDeductionPage() {
             <form onSubmit={handleSubmit} className="modal-form" noValidate>
               {selected.positions.length === 0 ? (
                 <>
-                  <p style={{ margin: 0 }}><strong>รหัส:</strong> {selected.oem_code} · <strong>คงเหลือ:</strong> {selected.stock_qty}</p>
-                  <label>จำนวนที่ตัดออก</label>
+                  <p style={{ margin: 0 }}><strong>รหัส:</strong> {selected.oem_code} · <strong>คงเหลือ:</strong> {selected.stock_qty} {selected.unit}</p>
+                  <label>จำนวนที่ตัดออก ({selected.unit})</label>
                   <input type="number" min="1" step="1" max={selected.stock_qty} value={lines._?.qty ?? ''}
                     onChange={(e) => updateLine('_', { qty: e.target.value })} required autoFocus />
                 </>
@@ -314,7 +314,7 @@ export default function StockDeductionPage() {
                             <PositionChip position={p.position} />
                             <span className="stock-all-code">{p.oem_code || '—'}</span>
                           </label>
-                          <span className="ded-pos-stock">คงเหลือ {p.qty}</span>
+                          <span className="ded-pos-stock">คงเหลือ {p.qty} {selected.unit}</span>
                           <input type="number" min="1" step="1" max={p.qty} value={line.qty}
                             disabled={!line.checked}
                             onChange={(e) => updateLine(p.position, { qty: e.target.value })}

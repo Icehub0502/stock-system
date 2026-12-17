@@ -8,6 +8,7 @@ const { recomputeItemCost, parseUnitCost } = require('../utils/stockCost');
 const { parseQty, cleanText, parseNewStockItem, insertStockItem, hideUnusedScanItem } = require('../utils/stockItemCreate');
 const { sideMarkers, likelySide, findPairs, oppositePosition, compactCode } = require('../utils/scanPairs');
 const { extractScanCode } = require('../utils/scanCode');
+const { unitLabel } = require('../utils/stockUnit');
 const { getPartsSettings, markArrived } = require('../utils/jobParts');
 
 // รับเข้าสต๊อกรวมตามบิล (หน้าสแกน /scan โหมดรับเข้า) + พิมพ์ QR ของสต๊อกรวม
@@ -34,7 +35,7 @@ function parseId(value) {
 // tenant-ok: every caller appends "WHERE i.shop_id = ? ..."
 const MATCH_SELECT = `
   SELECT i.id AS item_id, c.name AS category_name, i.description, i.min_stock,
-         i.has_sides, i.has_axles, i.has_levels,
+         i.has_sides, i.has_axles, i.has_levels, i.count_unit,
          p.position, p.oem_code AS position_code, i.oem_code AS item_code,
          COALESCE(p.qty, i.stock_qty) AS qty
   FROM stock_items i
@@ -52,6 +53,7 @@ function shapeMatch(row) {
     category_name: row.category_name,
     description: row.description,
     qty: Number(row.qty),
+    unit: unitLabel(row),
     min_stock: row.min_stock,
   };
 }
@@ -135,7 +137,7 @@ async function loadOwnedSession(conn, sessionId, user, shopId, { lock = false } 
 
 function lineSelect(where) {
   return `SELECT l.id, l.receipt_session_id, l.item_id, l.position, l.qty, l.unit_cost, l.created_at,
-                 i.description, i.stock_qty, c.name AS category_name,
+                 i.description, i.has_sides, i.count_unit, i.stock_qty, c.name AS category_name,
                  COALESCE(p.oem_code, i.oem_code) AS code,
                  COALESCE(p.qty, i.stock_qty) AS current_qty
           FROM stock_receive_lines l
@@ -156,6 +158,7 @@ function shapeLine(row) {
     code: row.code,
     description: row.description,
     category_name: row.category_name,
+    unit: unitLabel(row),
     current_qty: Number(row.current_qty),
     created_at: row.created_at,
   };

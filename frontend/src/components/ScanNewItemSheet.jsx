@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import client from '../api/client';
 import { positionsFor, positionLabel } from '../utils/stockPositions';
+import { unitOf, UNIT_KEY, UNIT_LABEL } from '../utils/stockUnit';
+import StockUnitPicker from './StockUnitPicker';
 import { ScanPositionChip as PositionChip } from './PositionChip';
 
 // รหัสที่ยังไม่มีในสต๊อกรวม (หน้าสแกน โหมดรับเข้า) — กรอกรายละเอียดตรงนี้แล้วระบบสร้างรายการในสต๊อกรวม
@@ -26,6 +28,7 @@ export default function ScanNewItemSheet({ code, sessionId, onCreated, onPickExi
   const [codes, setCodes] = useState({});
   const [qtys, setQtys] = useState({});
   const [description, setDescription] = useState('');
+  const [countUnit, setCountUnit] = useState('');
   const [unitCost, setUnitCost] = useState('');
   const [minStock, setMinStock] = useState('1');
   const [fitments, setFitments] = useState([]);
@@ -42,6 +45,8 @@ export default function ScanNewItemSheet({ code, sessionId, onCreated, onPickExi
       .catch(() => setError('โหลดหมวดหมู่ไม่สำเร็จ'));
   }, []);
 
+  // what one unit is: chosen with the buttons, until then read from the name
+  const unit = split.has_sides ? 'ชิ้น' : countUnit ? UNIT_LABEL[countUnit] : unitOf(description);
   const positions = positionsFor(split.has_sides, split.has_axles, split.has_levels);
 
   // ติ๊กแยกตำแหน่งครั้งแรก: ย้ายรหัสที่สแกนได้ไปไว้ตำแหน่งแรก (แก้/ย้ายเองได้)
@@ -70,7 +75,7 @@ export default function ScanNewItemSheet({ code, sessionId, onCreated, onPickExi
       return;
     }
     if (receiveTotal < 1) {
-      setError('กรุณาใส่จำนวนที่รับเข้าอย่างน้อย 1 ชิ้น');
+      setError(`กรุณาใส่จำนวนที่รับเข้าอย่างน้อย 1 ${unit}`);
       return;
     }
     if (categoryId === NEW_CATEGORY && !newCategory.trim()) {
@@ -98,6 +103,7 @@ export default function ScanNewItemSheet({ code, sessionId, onCreated, onPickExi
         codes: positions.length > 0 ? Object.fromEntries(positions.map((p) => [p, (codes[p] || '').trim()])) : undefined,
         qtys: positions.length > 0 ? Object.fromEntries(positions.map((p) => [p, Number(qtys[p]) || 0])) : undefined,
         description: description.trim(),
+        count_unit: split.has_sides ? undefined : UNIT_KEY[unit],
         unit_cost: unitCost === '' ? undefined : unitCost,
         min_stock: Number(minStock) || 0,
         fitments: fitments.filter((f) => f.brand.trim() || f.model.trim()),
@@ -155,14 +161,14 @@ export default function ScanNewItemSheet({ code, sessionId, onCreated, onPickExi
                 onChange={(e) => setOemCode(e.target.value)} placeholder="เช่น 45510-0K010" />
             </div>
             <div>
-              <label className="scan-label" htmlFor="new-item-qty">จำนวนรับเข้า</label>
+              <label className="scan-label" htmlFor="new-item-qty">จำนวนรับเข้า ({unit})</label>
               <input id="new-item-qty" className="scan-input" type="number" inputMode="numeric" min="1" value={qty}
                 onChange={(e) => setQty(qtyText(e.target.value))} />
             </div>
           </div>
         ) : (
           <div className="scan-new-item-positions">
-            <div className="scan-new-item-pos-head"><span /><span>รหัสอะไหล่ ตำแหน่งนี้</span><span>รับเข้า</span></div>
+            <div className="scan-new-item-pos-head"><span /><span>รหัสอะไหล่ ตำแหน่งนี้</span><span>รับเข้า ({unit})</span></div>
             {positions.map((p) => (
               <div key={p} className="scan-new-item-pos-row">
                 <PositionChip position={p} />
@@ -178,10 +184,11 @@ export default function ScanNewItemSheet({ code, sessionId, onCreated, onPickExi
         <label className="scan-label" htmlFor="new-item-desc">รายละเอียดสินค้า</label>
         <input id="new-item-desc" className="scan-input" value={description} maxLength={500}
           onChange={(e) => setDescription(e.target.value)} placeholder="เช่น แร็คพวงมาลัย TOYOTA VIGO 2WD" />
+        <StockUnitPicker description={description} split={split.has_sides} value={countUnit} onChange={setCountUnit} />
 
         <div className="scan-new-item-row2">
           <div>
-            <label className="scan-label" htmlFor="new-item-cost">ต้นทุนต่อชิ้น (บาท)</label>
+            <label className="scan-label" htmlFor="new-item-cost">ต้นทุนต่อ{unit} (บาท)</label>
             <input id="new-item-cost" className="scan-input" type="number" inputMode="decimal" min="0" step="0.01"
               value={unitCost} onChange={(e) => setUnitCost(e.target.value)} placeholder="ใส่ทีหลังได้" />
           </div>

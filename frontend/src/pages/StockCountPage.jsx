@@ -120,10 +120,11 @@ function CountItemCard({ item, onSave, onClose, busy }) {
       </div>
       {counted && <p className="sc-note">นับรหัสนี้ไว้แล้ว — ถ้าเจอที่อื่นอีก ให้แก้เป็นยอดรวมทั้งหมด</p>}
       {positioned && <p className="sc-note">กรอกแยกตามตำแหน่งให้ตรงกับของจริง (ดู L/R บนกล่อง)</p>}
+      {!positioned && item.unit === 'คู่' && <p className="sc-note">รายการนี้นับเป็นคู่ · ซ้าย + ขวา = 1 คู่</p>}
       <div className="sc-qty-grid">
         {item.positions.map((p) => (
           <label key={p.position || 'all'} className="sc-qty">
-            <span>{p.position_label || 'จำนวนที่นับได้'}{p.code && p.position ? <small> {p.code}</small> : null}</span>
+            <span>{p.position_label || 'จำนวนที่นับได้'} ({item.unit}){p.code && p.position ? <small> {p.code}</small> : null}</span>
             <input
               type="number"
               inputMode="numeric"

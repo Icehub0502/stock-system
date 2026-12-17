@@ -330,7 +330,7 @@ export default function JobPartsSection({ jobId }) {
                         {r.item_description}{r.shelf && <> · ชั้น <strong>{r.shelf}</strong></>}
                         {r.used > 0 && <> · ตัดแล้ว {r.used}/{r.qty}</>}
                       </div>
-                      {r.pair && <span className="jp-pair">1 ชิ้น = 1 คู่ ใช้ทั้งซ้ายและขวา</span>}
+                      {r.pair && <span className="jp-pair">นับเป็นคู่ · 1 คู่ใช้ทั้งซ้ายและขวา</span>}
                       {offBill(r)}
                     </div>
                     {editable && <div className="jp-actions">{codeBtn(r)}{notNeededBtn(r)}</div>}

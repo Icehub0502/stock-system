@@ -7893,3 +7893,18 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .gear-picker button { min-height: 44px; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: #374151; font: inherit; font-weight: 600; cursor: pointer; }
 .gear-picker button.is-on { background: #111111; border-color: #111111; color: #fff; }
 .vehicle-spec { display: block; color: #6b7280; }
+
+/* what a stock number counts: pieces (ชิ้น) or pairs (คู่) */
+.stock-unit { font-size: 13px; color: #4b5563; }
+.stock-unit--pair { padding: 1px 8px; border-radius: 999px; background: #ede9fe; color: #5b21b6; font-weight: 700; }
+.scan-unit-note { margin: 6px 0 0; font-size: 0.85rem; color: #4b5563; }
+.scan-confirm-item ~ .scan-unit-note { text-align: center; }
+.scan-unit-note--pair { color: #5b21b6; font-weight: 700; }
+.unit-picker { margin: 4px 0 12px; }
+.unit-picker-label { display: block; margin-bottom: 6px; font-size: 0.9rem; font-weight: 600; color: #374151; }
+.unit-picker-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.unit-picker-buttons button { min-height: 48px; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: #374151; font: inherit; cursor: pointer; }
+.unit-picker-buttons button b { display: block; }
+.unit-picker-buttons button.is-on { background: #111111; border-color: #111111; color: #fff; }
+.unit-picker-buttons button:disabled { cursor: not-allowed; opacity: 0.6; }
+.unit-picker-note { margin: 6px 0 12px; font-size: 0.85rem; color: #4b5563; }

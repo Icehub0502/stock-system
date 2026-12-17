@@ -114,6 +114,13 @@ function qtyFromInput(value) {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, 100000) : '';
 }
 
+// What to count by, said where the quantity is typed: a pair is one unit, never two
+function UnitNote({ unit }) {
+  return unit === 'คู่'
+    ? <p className="scan-unit-note scan-unit-note--pair">นับเป็นคู่ · ซ้าย + ขวา = 1 คู่</p>
+    : <p className="scan-unit-note">นับเป็นชิ้น</p>;
+}
+
 // target: pay-out only, the car the part goes into (shown so a part is not paid out to the car picked before)
 function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = false, target = '' }) {
   const [qty, setQty] = useState(1);
@@ -127,6 +134,7 @@ function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = fal
   if (!item) return null;
 
   const stock = item.stock_qty ?? item.stock ?? 0;
+  const unit = item.unit || 'ชิ้น';
   const stockAfter = isIN ? stock + qtyNum : Math.max(0, stock - qtyNum);
   const label = item.name || item.model_name || '—';
   const code = item.sku || item.model_code || '—';
@@ -149,7 +157,7 @@ function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = fal
 
         <div className="scan-confirm-stock">
           <span>สต๊อกปัจจุบัน{item.position ? ` (${positionLabel(item.position)})` : ''}</span>
-          <strong className={stockClass}>{stock === 0 ? 'หมด' : `${stock} ชิ้น`}</strong>
+          <strong className={stockClass}>{stock === 0 ? 'หมด' : `${stock} ${unit}`}</strong>
         </div>
 
         <div className="scan-stepper">
@@ -168,20 +176,21 @@ function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = fal
 
 {isIN && deferred && (
         <div className="scan-cost">
-          <label className="scan-label" htmlFor="scan-cost">ต้นทุนต่อชิ้น (บาท) — ยังไม่ทราบ ใส่ทีหลังได้</label>
+          <label className="scan-label" htmlFor="scan-cost">ต้นทุนต่อ{unit} (บาท) — ยังไม่ทราบ ใส่ทีหลังได้</label>
           <input id="scan-cost" className="scan-input" type="number" inputMode="decimal" min="0" step="0.01" placeholder="เช่น 850" value={cost} onChange={(e) => setCost(e.target.value)} />
         </div>
 
 )}
-        {!qtyValid && <p className="scan-error">กรุณาใส่จำนวนตั้งแต่ 1 ชิ้นขึ้นไป</p>}
+        <UnitNote unit={unit} />
+        {!qtyValid && <p className="scan-error">กรุณาใส่จำนวนตั้งแต่ 1 {unit}ขึ้นไป</p>}
         {qtyValid && !notEnough && (
           <p className="scan-confirm-result">
             {deferred
-              ? <>รับเข้า <b>{qtyNum}</b> ชิ้น → จะเป็น <b>{stockAfter}</b> ชิ้น หลังกดบันทึก</>
-              : <>{isIN ? 'รับเข้า' : 'จ่ายออก'} <b>{qtyNum}</b> ชิ้น → คงเหลือ <b>{stockAfter}</b> ชิ้น</>}
+              ? <>รับเข้า <b>{qtyNum}</b> {unit} → จะเป็น <b>{stockAfter}</b> {unit} หลังกดบันทึก</>
+              : <>{isIN ? 'รับเข้า' : 'จ่ายออก'} <b>{qtyNum}</b> {unit} → คงเหลือ <b>{stockAfter}</b> {unit}</>}
           </p>
         )}
-        {notEnough && <p className="scan-error">สต๊อกเหลือไม่พอ (คงเหลือ {stock} ชิ้น)</p>}
+        {notEnough && <p className="scan-error">สต๊อกเหลือไม่พอ (คงเหลือ {stock} {unit})</p>}
 
         <button
           type="button"
@@ -202,6 +211,7 @@ function ConfirmSheet({ item, mode, onConfirm, onCancel, loading, deferred = fal
 // ─────────────────────────────────────────
 function EditQtySheet({ order, onSave, onDelete, onCancel, loading }) {
   const [qty, setQty] = useState(order.qty);
+  const unit = order.unit || 'ชิ้น';
   const startCost = order.unitCost === null || order.unitCost === undefined ? '' : String(order.unitCost);
   const [cost, setCost] = useState(startCost);
 
@@ -237,14 +247,15 @@ function EditQtySheet({ order, onSave, onDelete, onCancel, loading }) {
           />
           <button type="button" className="scan-stepper-btn" onClick={() => setQty((q) => Math.min(100000, (Number(q) || 0) + 1))} aria-label="เพิ่มจำนวน">+</button>
         </div>
-        {!qtyValid && <p className="scan-error">กรุณาใส่จำนวนตั้งแต่ 1 ชิ้นขึ้นไป</p>}
+        <UnitNote unit={unit} />
+        {!qtyValid && <p className="scan-error">กรุณาใส่จำนวนตั้งแต่ 1 {unit}ขึ้นไป</p>}
 
         <div className="scan-cost">
-          <label className="scan-label" htmlFor="scan-edit-cost">ต้นทุนต่อชิ้น (บาท) — ยังไม่ทราบ ใส่ทีหลังได้</label>
+          <label className="scan-label" htmlFor="scan-edit-cost">ต้นทุนต่อ{unit} (บาท) — ยังไม่ทราบ ใส่ทีหลังได้</label>
           <input id="scan-edit-cost" className="scan-input" type="number" inputMode="decimal" min="0" step="0.01" placeholder="เช่น 850" value={cost} onChange={(e) => setCost(e.target.value)} />
         </div>
 
-        <p className="scan-confirm-result">จำนวนที่จะรับเข้า <b>{qtyNum}</b> ชิ้น (ยังไม่บวกสต๊อกจนกว่าจะกดบันทึก)</p>
+        <p className="scan-confirm-result">จำนวนที่จะรับเข้า <b>{qtyNum}</b> {unit} (ยังไม่บวกสต๊อกจนกว่าจะกดบันทึก)</p>
 
         <button
           type="button"
@@ -309,11 +320,11 @@ function OrderRow({ item, index, mode, onEdit, onDelete, busy }) {
         <p className="scan-row-name">{item.name || item.model_name}</p>
         {item.carText && <p className="scan-row-car">🚗 {item.carText}</p>}
         {item.pending && isIN && (
-          <p className="scan-cost-note">{item.unitCost !== null && item.unitCost !== undefined ? `ต้นทุน ฿${item.unitCost}/ชิ้น` : 'ยังไม่ใส่ต้นทุน'}</p>
+          <p className="scan-cost-note">{item.unitCost !== null && item.unitCost !== undefined ? `ต้นทุน ฿${item.unitCost}/${item.unit || 'ชิ้น'}` : 'ยังไม่ใส่ต้นทุน'}</p>
         )}
       </div>
       <span className={`scan-qty ${item.pending ? 'is-pending' : isIN ? 'is-in' : 'is-out'}`}>
-        {isIN ? '+' : '−'}{item.qty}
+        {isIN ? '+' : '−'}{item.qty}<small> {item.unit || 'ชิ้น'}</small>
       </span>
       {(onEdit || onDelete) && (
         <div className="scan-row-actions">
@@ -374,6 +385,7 @@ function lineToOrder(line) {
     pending: true,
     type: 'stock_item',
     position: line.position,
+    unit: line.unit,
   };
 }
 
@@ -387,6 +399,7 @@ function matchToItem(m) {
     model_code: m.code,
     stock_qty: m.qty,
     min_stock: m.min_stock,
+    unit: m.unit,
   };
 }
 
@@ -403,7 +416,7 @@ function MatchRow({ match, onPick }) {
       </div>
       <span className="scan-match-qty">
         <b>{match.qty}</b>
-        <small>คงเหลือ</small>
+        <small>{match.unit} คงเหลือ</small>
       </span>
     </button>
   );
@@ -605,7 +618,7 @@ export default function TechnicianScanPage() {
     if (m === 'OUT') {
       client.get('/stock-deductions/mine/recent')
         .then((res) => setOrders((prev) => (prev.length > 0 ? prev : (res.data.data || []).map((d) => ({
-          key: `deduct-${d.id}`, sku: d.code, name: d.name, qty: d.qty, txId: d.id, type: 'stock_item', position: d.position, carText: d.car_text,
+          key: `deduct-${d.id}`, sku: d.code, name: d.name, qty: d.qty, txId: d.id, type: 'stock_item', position: d.position, unit: d.unit, carText: d.car_text,
         })))))
         .catch(() => {});
     }
@@ -663,7 +676,7 @@ export default function TechnicianScanPage() {
   // backend คืนสต๊อกให้เองในทรานแซกชันเดียว (ติดลบไม่ได้)
   const handleDeleteOrder = async (order) => {
     if (!order.pending && !window.confirm(mode === 'OUT'
-      ? `คืน "${order.name}" ${order.qty} ชิ้น กลับเข้าสต๊อก?`
+      ? `คืน "${order.name}" ${order.qty} ${order.unit || 'ชิ้น'} กลับเข้าสต๊อก?`
       : `ลบ "${order.name}" ออกจากบิลนี้ และหักสต๊อกคืน?`)) return;
     const ref = order.pending ? order.lineId : order.txId;
     if (!ref) {
@@ -696,7 +709,7 @@ export default function TechnicianScanPage() {
       const unitCost = cost === '' || cost === undefined ? null : Number(cost);
       await client.patch(`/stock-receive/lines/${editingOrder.lineId}`, { qty, unit_cost: unitCost });
       setOrders((prev) => prev.map((o) => (o.key === editingOrder.key ? { ...o, qty, unitCost } : o)));
-      setToast({ ok: true, title: 'แก้จำนวนแล้ว', body: `${editingOrder.name} → ${qty} ชิ้น` });
+      setToast({ ok: true, title: 'แก้จำนวนแล้ว', body: `${editingOrder.name} → ${qty} ${editingOrder.unit || 'ชิ้น'}` });
       setEditingOrder(null);
     } catch (err) {
       setToast({ ok: false, title: 'แก้จำนวนไม่สำเร็จ', body: err?.response?.data?.error || '' });
@@ -863,8 +876,8 @@ export default function TechnicianScanPage() {
           ok: true,
           title: `เพิ่มเข้ารายการแล้ว — ${pendingOrder.name.slice(0, 22)}`,
           body: res.data.merged
-            ? `รวมเป็น ${line.qty} ชิ้น · ยังไม่บวกสต๊อก (กด “บันทึก” เพื่อบวก)`
-            : `จำนวน ${line.qty} ชิ้น · ยังไม่บวกสต๊อก (กด “บันทึก” เพื่อบวก)`,
+            ? `รวมเป็น ${line.qty} ${pendingOrder.unit} · ยังไม่บวกสต๊อก (กด “บันทึก” เพื่อบวก)`
+            : `จำนวน ${line.qty} ${pendingOrder.unit} · ยังไม่บวกสต๊อก (กด “บันทึก” เพื่อบวก)`,
         });
       } else {
         // จ่ายออก: ตัดสต๊อกรวมทันที (ติดลบ/เกินยอดไม่ได้) ยกเลิกได้จากหน้าสรุป
@@ -883,13 +896,14 @@ export default function TechnicianScanPage() {
           txId: movementId,
           type: 'stock_item',
           position: scannedItem.position || null,
+          unit: scannedItem.unit,
           carText: carLabel(car),
         }, ...prev]);
         const remaining = res.data.items?.[0]?.qty_after;
         setToast({
           ok: true,
           title: `จ่ายออกสำเร็จ — ${label.slice(0, 22)}`,
-          body: `จำนวน ${qty} ชิ้น · คงเหลือ ${remaining} ชิ้น · ${carLabel(car)}`,
+          body: `จำนวน ${qty} ${scannedItem.unit} · คงเหลือ ${remaining} ${scannedItem.unit} · ${carLabel(car)}`,
         });
       }
       setScannedItem(null);

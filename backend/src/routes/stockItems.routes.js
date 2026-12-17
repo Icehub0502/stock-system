@@ -7,6 +7,7 @@ const {
   MAX_QTY, parseQty, cleanText, parseCodes, primaryCode, parseFitments, replaceFitments,
   parseNewStockItem, insertStockItem,
 } = require('../utils/stockItemCreate');
+const { isPairItem, unitLabel, parseCountUnit } = require('../utils/stockUnit');
 const { suggestPairs, pairItems, unpairItem } = require('../utils/stockPair');
 const { MAX_ROWS, loadItems, exportRows, parseRows, buildPlan, describePlan, applyPlan } = require('../utils/stockImport');
 
@@ -22,7 +23,7 @@ function parseId(value) {
 // paired_from_id: the hidden item this one was joined with, which is what lets the join be undone
 // tenant-ok: r is reached through i, and every query using this filters i by shop
 const ITEM_COLUMNS = `i.id, i.category_id, c.name AS category_name, i.oem_code,
-  i.description, i.has_sides, i.has_axles, i.has_levels, i.stock_qty, i.min_stock, i.location, i.updated_at,
+  i.description, i.has_sides, i.has_axles, i.has_levels, i.count_unit, i.stock_qty, i.min_stock, i.location, i.updated_at,
   (SELECT MAX(r.id) FROM stock_items r WHERE r.merged_into_id = i.id) AS paired_from_id`;
 
 // ---------- หมวดหมู่ ----------
@@ -143,6 +144,7 @@ router.get('/', async (req, res) => {
     }
     res.json(rows.map((r) => ({
       ...r,
+      unit: unitLabel(r),
       // เรียงตามลำดับมาตรฐาน (หน้าซ้าย หน้าขวา หลังซ้าย หลังขวา) ตำแหน่งที่ยังไม่มีแถว = 0
       positions: positionsFor(r.has_sides, r.has_axles, r.has_levels).map((position) => {
         const row = (positionsByItem[r.id] || {})[position];
@@ -201,6 +203,7 @@ router.put('/:id', async (req, res) => {
   if (!id || !categoryId || minStock === null) {
     return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
   }
+  const countUnit = parseCountUnit(body.count_unit); // left as it is when not sent
   const replaceFit = body.fitments !== undefined;
   const parsedFit = parseFitments(body.fitments);
   if (parsedFit.error) return res.status(400).json({ error: parsedFit.error });
@@ -218,12 +221,18 @@ router.put('/:id', async (req, res) => {
       return res.status(404).json({ error: 'ไม่พบหมวดหมู่' });
     }
     const [[item]] = await conn.execute(
-      'SELECT id, has_sides, has_axles, has_levels FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1 FOR UPDATE',
+      'SELECT id, has_sides, has_axles, has_levels, count_unit, description FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1 FOR UPDATE',
       [id, req.shopId]
     );
     if (!item) {
       await conn.rollback();
       return res.status(404).json({ error: 'ไม่พบรายการ' });
+    }
+    // counting in another unit changes what the quantity on the shelf means, like changing the quantity itself
+    const changesUnit = countUnit !== null && !item.has_sides && (countUnit === 'pair') !== isPairItem(item);
+    if (changesUnit && roleRank(req.user.role) < roleRank('manager')) {
+      await conn.rollback();
+      return res.status(403).json({ error: 'เปลี่ยนหน่วยชิ้น/คู่ได้เฉพาะผู้จัดการขึ้นไป' });
     }
     // ของแยกตำแหน่ง: รหัสอยู่ที่ตำแหน่งละรหัส (รหัสหลักคำนวณจากรหัสแรกที่มีค่า)
     // ของธรรมดา: ใช้ oem_code ตรง ๆ
@@ -239,6 +248,9 @@ router.put('/:id', async (req, res) => {
        WHERE id = ? AND shop_id = ?`,
       [categoryId, oemCode, description, minStock, id, req.shopId]
     );
+    if (countUnit !== null && !item.has_sides) {
+      await conn.execute('UPDATE stock_items SET count_unit = ? WHERE id = ? AND shop_id = ?', [countUnit, id, req.shopId]);
+    }
     if (location !== undefined) await conn.execute('UPDATE stock_items SET location = ? WHERE id = ? AND shop_id = ?', [location, id, req.shopId]);
     for (const position of itemPositions) {
       await conn.execute(

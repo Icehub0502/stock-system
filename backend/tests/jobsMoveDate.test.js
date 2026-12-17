@@ -41,26 +41,24 @@ describe('PATCH /api/jobs/move-date — ย้ายรถค้างส่ง�
     request(app).patch('/api/jobs/move-date').set('Authorization', `Bearer ${token}`).send(body);
   const getJob = async (id) => (await pool.execute('SELECT job_date, queue_no FROM jobs WHERE id = ?', [id]))[0][0];
 
-  test('ย้ายหลายคัน: เปลี่ยนวัน เลขคิวที่ไม่ซ้ำคงเดิม ที่ซ้ำ/ไม่มีได้เลขถัดไปของวันปลายทาง', async () => {
+  test('moved cars take the next numbers of the day in a row, oldest day first, then by their old number', async () => {
     const existing = await insertJob({ date: toDate, queue: '1' });
-    const a = await insertJob({ date: fromDate, queue: '1' }); // ซ้ำกับของเดิม → ได้ 2
-    const b = await insertJob({ date: fromDate, queue: '7' }); // ไม่ซ้ำ → คงเลข 7
-    const c = await insertJob({ date: fromDate, queue: null }); // ไม่มีเลข → ถัดจาก 7 = 8
-    const res = await move({ ids: [a, b, c], job_date: toDate });
+    const c = await insertJob({ date: fromDate, queue: null }); // no number: last
+    const b = await insertJob({ date: fromDate, queue: '37' });
+    const a = await insertJob({ date: fromDate, queue: '9' }); // 9 before 37, although added later
+    const older = await insertJob({ date: '2099-03-09', queue: '41' });
+    const res = await move({ ids: [c, b, a, older], job_date: toDate });
     expect(res.status).toBe(200);
     expect((await getJob(existing)).queue_no).toBe('1');
-    const rows = await Promise.all([a, b, c].map(getJob));
-    expect(rows.map((r) => r.job_date)).toEqual([toDate, toDate, toDate]);
-    const queues = rows.map((r) => r.queue_no);
-    expect(new Set(queues).size).toBe(3);
-    expect(queues).toContain('7');
-    expect(queues).not.toContain('1');
+    const rows = await Promise.all([older, a, b, c].map(getJob));
+    expect(rows.map((r) => r.job_date)).toEqual([toDate, toDate, toDate, toDate]);
+    expect(rows.map((r) => r.queue_no)).toEqual(['2', '3', '4', '5']);
   });
 
   test('ย้ายกลับวันก่อนหน้าได้ และย้ายไปวันเดิม (no-op) ไม่เปลี่ยนอะไร', async () => {
     const id = await insertJob({ date: toDate, queue: '50' });
     expect((await move({ ids: [id], job_date: fromDate })).status).toBe(200);
-    expect(await getJob(id)).toMatchObject({ job_date: fromDate, queue_no: '50' });
+    expect(await getJob(id)).toMatchObject({ job_date: fromDate, queue_no: '1' }); // the day had no cars left
     const again = await move({ ids: [id], job_date: fromDate });
     expect(again.status).toBe(200);
     expect(again.body.moved).toEqual([]);

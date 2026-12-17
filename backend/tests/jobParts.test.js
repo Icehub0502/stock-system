@@ -423,6 +423,7 @@ describe('one code for both sides ("L/R"), and the ball joint / bushing that com
     expect(isPairItem({ has_sides: 0, description: 'ปีกนกล่าง LH/RH' })).toBe(true);
     expect(isPairItem({ has_sides: 0, description: 'ลูกหมากกันโคลง ซ้าย-ขวา' })).toBe(true);
     expect(isPairItem({ has_sides: 1, description: 'ปีกนกล่าง L/R' })).toBe(false);
+    expect(isPairItem({ has_sides: 0, description: 'บูชคานหลัง TOYOTA VIOS 03 คู่' })).toBe(true);
     expect(isPairItem({ has_sides: 0, description: 'ซีลข้อเหวี่ยง OIL/RING' })).toBe(false);
     expect(isPairItem({ has_sides: 0, description: 'ลูกหมากคันชักนอก ซ้าย' })).toBe(false);
   });
@@ -448,6 +449,18 @@ describe('one code for both sides ("L/R"), and the ball joint / bushing that com
     expect(slip.status).toBe(201);
     const [lines] = await pool.query('SELECT item_id, qty FROM pick_slip_lines WHERE slip_id = ?', [slip.body.id]);
     expect(lines).toEqual([{ item_id: pairItem, qty: 1 }]);
+  });
+
+  test('a stock item sold as "คู่" is one pair for the "L+R" of a bill, not two', async () => {
+    const cat = (await pool.query("INSERT INTO stock_categories (shop_id, name, sort_order) VALUES (?, 'บูชคานหลัง', 9)", [shop.shopId]))[0].insertId;
+    const bush = await addItem(cat, `RB${unique}`, 'บูชคานหลัง HONDA BRIO 2014 คู่', { qty: 2 });
+    await pool.query("INSERT INTO stock_item_fitments (item_id, brand, model, year_from, year_to) VALUES (?, 'HONDA', 'BRIO', 2012, 2020)", [bush]);
+    const job = await addJob(await addCar('Brio', 'Honda'), [['บูชคานหลัง L+R', 1, 1500]], '34');
+    const rows = (await partsOf(job.jobId)).rows;
+    expect(rows.map((r) => [r.line_name, r.code, r.qty, r.pair])).toEqual([['บูชคานหลัง ซ้าย+ขวา', `RB${unique}`, 1, true]]);
+    const slip = await request(app).post('/api/pick-slips').set(as(shop.token)).send({ job_id: job.jobId });
+    const [lines] = await pool.query('SELECT item_id, qty FROM pick_slip_lines WHERE slip_id = ?', [slip.body.id]);
+    expect(lines).toEqual([{ item_id: bush, qty: 1 }]);
   });
 
   test('a side picked before pair items were known: the other side joins it', async () => {

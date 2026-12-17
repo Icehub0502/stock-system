@@ -161,14 +161,14 @@ function SlipDetail({ id }) {
                 <td className="sc-code" data-label="รหัส">{l.code}</td>
                 <td>{l.description}<div className="sc-muted">{l.category_name}</div></td>
                 <td data-label="ตำแหน่ง">{l.position_label || '-'}</td>
-                <td data-label="จำนวน">{l.qty}</td>
+                <td data-label="จำนวน">{l.qty} {l.unit}</td>
                 <td data-label="หยิบแล้ว">{l.left === 0 ? '✅ ตัดแล้ว' : '☐'} {l.picked_qty}/{l.qty}</td>
                 {pickable && mayPick && (
                   <td className="ps-noprint">
                     {l.left > 0 && (
                       <button type="button" className="btn btn-secondary" disabled={busy}
-                        onClick={() => window.confirm(`ป้ายสแกนไม่ได้? ยืนยันตัดสต๊อก ${l.code}${l.position_label ? ` (${l.position_label})` : ''} 1 ชิ้นให้รถคันนี้`) && pick(l)}>
-                        ตัด 1 ชิ้น
+                        onClick={() => window.confirm(`ป้ายสแกนไม่ได้? ยืนยันตัดสต๊อก ${l.code}${l.position_label ? ` (${l.position_label})` : ''} 1 ${l.unit}ให้รถคันนี้`) && pick(l)}>
+                        ตัด 1 {l.unit}
                       </button>
                     )}
                   </td>
@@ -180,7 +180,7 @@ function SlipDetail({ id }) {
         {slip.waiting?.length > 0 && (
           <div className="ps-waiting">
             <b>ของที่ยังไม่พร้อม — ยังไม่ต้องหยิบ:</b>
-            <ul>{slip.waiting.map((w, i) => <li key={i}>{w.name}{w.code ? ` · ${w.code}` : ''} · {w.qty} ชิ้น · {w.state_label}</li>)}</ul>
+            <ul>{slip.waiting.map((w, i) => <li key={i}>{w.name}{w.code ? ` · ${w.code}` : ''} · {w.qty} {w.unit} · {w.state_label}</li>)}</ul>
           </div>
         )}
         <div className="ps-signs">

@@ -2,6 +2,7 @@
 // where a code that is not in stock yet can be added straight into a receipt bill
 // (POST /stock-receive/new-item). Both must apply the same rules, so they live here.
 const { positionsFor } = require('./stockPositions');
+const { parseCountUnit } = require('./stockUnit');
 
 const MAX_QTY = 1000000;
 const MIN_YEAR = 1950;
@@ -117,6 +118,8 @@ function parseNewStockItem(body) {
       hasSides,
       hasAxles,
       hasLevels,
+      // an item split left / right always counts in pieces
+      countUnit: hasSides ? null : parseCountUnit(body.count_unit),
       minStock,
       positions,
       stocks: parsedStocks.stocks || {},
@@ -151,16 +154,16 @@ async function insertStockItem(conn, { shopId, userId, item, createdInSessionId 
     itemId = hidden.id;
     await conn.execute(
       `UPDATE stock_items SET description = ?, has_sides = ?, has_axles = ?, has_levels = ?, oem_code_right = NULL,
-              stock_qty = ?, min_stock = ?, is_active = 1, created_in_session_id = ? WHERE id = ? AND shop_id = ?`,
-      [item.description, ...flags, item.stockQty, item.minStock, createdInSessionId, itemId, shopId]
+              stock_qty = ?, min_stock = ?, count_unit = ?, is_active = 1, created_in_session_id = ? WHERE id = ? AND shop_id = ?`,
+      [item.description, ...flags, item.stockQty, item.minStock, item.countUnit ?? null, createdInSessionId, itemId, shopId]
     );
     await conn.execute('DELETE FROM stock_item_positions WHERE item_id = ?', [itemId]);
   } else {
     const [result] = await conn.execute(
       `INSERT INTO stock_items (shop_id, category_id, oem_code, description, has_sides, has_axles, has_levels,
-                                stock_qty, min_stock, created_in_session_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [shopId, item.categoryId, item.oemCode, item.description, ...flags, item.stockQty, item.minStock, createdInSessionId]
+                                stock_qty, min_stock, count_unit, created_in_session_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [shopId, item.categoryId, item.oemCode, item.description, ...flags, item.stockQty, item.minStock, item.countUnit ?? null, createdInSessionId]
     );
     itemId = result.insertId;
   }

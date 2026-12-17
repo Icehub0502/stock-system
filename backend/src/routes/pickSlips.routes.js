@@ -18,6 +18,7 @@ const { authenticate, requireRole } = require('../middleware/auth');
 const { emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { positionLabel } = require('../utils/stockPositions');
 const { deductStock } = require('../utils/stockDeduct');
+const { unitLabel } = require('../utils/stockUnit');
 const { getPartsSettings, loadPartStates, slipReadyLines } = require('../utils/jobParts');
 
 const router = express.Router();
@@ -57,7 +58,7 @@ async function loadSlip(db, id, shopId, { lock = false } = {}) {
 // tenant-ok: the slip was loaded for the shop first; items are joined back through i.shop_id
 async function loadLines(db, slipId, shopId) {
   const [rows] = await db.execute(
-    `SELECT l.id, l.item_id, l.position, l.qty, l.picked_qty, i.description, i.oem_code, i.location,
+    `SELECT l.id, l.item_id, l.position, l.qty, l.picked_qty, i.description, i.has_sides, i.count_unit, i.oem_code, i.location,
             COALESCE(p.oem_code, i.oem_code) AS code, c.name AS category_name
      FROM pick_slip_lines l
      JOIN stock_items i ON i.id = l.item_id AND i.shop_id = ?
@@ -90,6 +91,7 @@ async function loadLines(db, slipId, shopId) {
       // codes a scan may read for this line: the position's own code and the item's
       codes: [...new Set([r.code, r.oem_code].filter(Boolean))],
       description: r.description,
+      unit: unitLabel(r),
       category_name: r.category_name,
       location: r.location,
     });
@@ -212,7 +214,7 @@ router.get('/:id', async (req, res) => {
     // the car's parts not on the shelf yet, printed at the foot of the slip so the stockman knows they come later
     const waiting = (await loadPartStates(pool, req.shopId, { jobIds: [slip.job_id] }))
       .filter((r) => ['pick_code', 'to_order', 'ordered'].includes(r.state))
-      .map((r) => ({ name: r.line_name, code: r.code || null, qty: r.short || r.qty, state_label: WAITING_LABEL[r.state] }));
+      .map((r) => ({ name: r.line_name, code: r.code || null, qty: r.short || r.qty, unit: unitLabel({ ...r, description: r.item_description }), state_label: WAITING_LABEL[r.state] }));
     res.json({ success: true, data: { ...shapeSlip(slip), lines, qr, url, waiting } });
   } catch (err) {
     console.error('Error loading a pick slip:', err);

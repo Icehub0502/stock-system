@@ -7,12 +7,14 @@ import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import StockPairModal, { StockPairButton } from '../components/StockPairModal';
 import StockExcelButtons from '../components/StockExcelButtons';
 import { positionsFor, positionLabel, POSITION_COLOR, NEUTRAL_POSITION_COLOR } from '../utils/stockPositions';
+import { unitOf, UNIT_KEY, UNIT_LABEL } from '../utils/stockUnit';
+import StockUnitPicker from '../components/StockUnitPicker';
 
 const ALL_TAB = 'all';
 const emptyFitment = { brand: '', model: '', year_from: '', year_to: '' };
 const emptyForm = {
   category_id: '', oem_code: '', description: '', has_sides: false, has_axles: false, has_levels: false,
-  stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, fitments: [], qty_reason: '', qty_note: '', location: '',
+  stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, count_unit: '', fitments: [], qty_reason: '', qty_note: '', location: '',
 };
 // why a manager changes a quantity by hand (backend QTY_REASONS); staff change stock through bills, deductions and counts
 const QTY_REASONS = [
@@ -69,10 +71,11 @@ function StockAlertIcon({ qty, minStock }) {
   return null;
 }
 
-function QtyBadge({ qty, minStock }) {
+function QtyBadge({ qty, minStock, unit }) {
   return (
     <span className="stock-all-qty-wrap">
       <span className="stock-all-qty">{qty}</span>
+      <span className={`stock-unit${unit === 'คู่' ? ' stock-unit--pair' : ''}`}>{unit}</span>
       <StockAlertIcon qty={qty} minStock={minStock} />
     </span>
   );
@@ -189,6 +192,8 @@ export default function StockAllPage() {
   );
 
   const formPositions = positionsFor(form.has_sides, form.has_axles, form.has_levels);
+  // what the quantities in the form count
+  const formUnit = form.has_sides ? 'ชิ้น' : (form.count_unit ? UNIT_LABEL[form.count_unit] : unitOf(form.description));
 
   const showCategoryColumn = activeTab === ALL_TAB;
   const activeCategory = categories.find((c) => c.id === activeTab) || null;
@@ -258,6 +263,7 @@ export default function StockAllPage() {
       stocks: Object.fromEntries(item.positions.map((p) => [p.position, p.qty])),
       codes: Object.fromEntries(item.positions.map((p) => [p.position, p.oem_code || ''])),
       min_stock: item.min_stock,
+      count_unit: UNIT_KEY[item.unit],
       location: item.location || '',
       fitments: item.fitments.map((f) => ({
         brand: f.brand, model: f.model, year_from: f.year_from ?? '', year_to: f.year_to ?? '',
@@ -298,6 +304,7 @@ export default function StockAllPage() {
         description: form.description,
         min_stock: Number(form.min_stock),
         location: form.location,
+        count_unit: form.has_sides ? undefined : form.count_unit || UNIT_KEY[unitOf(form.description)],
         // แถวที่ยังไม่กรอกยี่ห้อ/รุ่นเลย (กด "เพิ่มรุ่นรถ" ค้างไว้) ไม่ส่งไป
         fitments: form.fitments.filter((f) => f.brand.trim() || f.model.trim()),
       };
@@ -550,11 +557,11 @@ export default function StockAllPage() {
                 </td>
                 <td data-label="จำนวน">
                   {item.positions.length === 0 ? (
-                    <QtyBadge qty={item.stock_qty} minStock={item.min_stock} />
+                    <QtyBadge qty={item.stock_qty} minStock={item.min_stock} unit={item.unit} />
                   ) : item.positions.map(({ position, qty }) => (
                     <div key={position} className="stock-all-pos-row">
                       <PositionChip position={position} />
-                      <QtyBadge qty={qty} minStock={item.min_stock} />
+                      <QtyBadge qty={qty} minStock={item.min_stock} unit={item.unit} />
                     </div>
                   ))}
                 </td>
@@ -694,7 +701,7 @@ export default function StockAllPage() {
                   <div className="stock-all-pos-form-head">
                     <span />
                     <span>รหัสอะไหล่ ของตำแหน่งนี้</span>
-                    <span>จำนวน</span>
+                    <span>จำนวน ({formUnit})</span>
                   </div>
                   {formPositions.map((position) => (
                     <div key={position} className="stock-all-pos-form-row">
@@ -712,10 +719,15 @@ export default function StockAllPage() {
                 </div>
               ) : (
                 <>
-                  <label>จำนวนคงเหลือ</label>
+                  <label>จำนวนคงเหลือ ({formUnit})</label>
                   <input type="number" min="0" step="1" value={form.stock_qty} disabled={!mayEditQty}
                     onChange={(e) => setForm({ ...form, stock_qty: e.target.value })} required />
                 </>
+              )}
+              <StockUnitPicker description={form.description} split={form.has_sides} value={form.count_unit} disabled={Boolean(editingItem) && !mayEditQty}
+                onChange={(count_unit) => setForm((f) => ({ ...f, count_unit }))} />
+              {editingItem && !form.has_sides && form.count_unit !== UNIT_KEY[editingItem.unit] && (
+                <p className="stock-all-qty-hint">เปลี่ยนหน่วยแล้วจำนวนไม่เปลี่ยนตาม — นับของบนชั้นใหม่ แล้วแก้จำนวนให้ตรง</p>
               )}
               {!mayEditQty && (
                 <p className="stock-all-qty-hint">

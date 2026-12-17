@@ -154,6 +154,11 @@ async function migrateStockControl(conn) {
     await conn.query('ALTER TABLE stock_item_movements ADD COLUMN pick_slip_id INT DEFAULT NULL');
   }
 
+  // what one unit of an item is, chosen by staff; NULL = read from its name (utils/stockUnit.js)
+  if (!(await hasColumn(conn, 'stock_items', 'count_unit'))) {
+    await conn.query("ALTER TABLE stock_items ADD COLUMN count_unit ENUM('piece','pair') DEFAULT NULL");
+  }
+
   // why a car was delivered with parts of its bill never paid out of the stock (asked on delivery)
   if (!(await hasColumn(conn, 'job_status_history', 'note'))) {
     await conn.query('ALTER TABLE job_status_history ADD COLUMN note VARCHAR(255) DEFAULT NULL');

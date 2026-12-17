@@ -3,6 +3,7 @@ const pool = require('../db/pool');
 const { authenticate, roleRank } = require('../middleware/auth');
 const { emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { positionLabel } = require('../utils/stockPositions');
+const { unitLabel } = require('../utils/stockUnit');
 const { deductStock } = require('../utils/stockDeduct');
 const { resolveTransactionDate } = require('../utils/resolveTransactionDate');
 const { getPartsSettings, reservationConflict } = require('../utils/jobParts');
@@ -129,7 +130,7 @@ router.get('/mine/recent', async (req, res) => {
   try {
     const [rows] = await pool.execute(
       `SELECT m.id, m.position, (m.qty_before - m.qty_after) AS qty, COALESCE(p.oem_code, i.oem_code) AS code,
-              i.description, c.name AS category_name, m.vehicle_plate, m.no_vehicle, j.queue_no
+              i.description, i.has_sides, i.count_unit, c.name AS category_name, m.vehicle_plate, m.no_vehicle, j.queue_no
        FROM stock_item_movements m
        JOIN stock_items i ON i.id = m.item_id
        JOIN stock_categories c ON c.id = i.category_id
@@ -147,6 +148,7 @@ router.get('/mine/recent', async (req, res) => {
         position: r.position,
         position_label: positionLabel(r.position),
         qty: Number(r.qty),
+        unit: unitLabel(r),
         code: r.code,
         name: `${r.category_name} · ${r.description || r.code}${r.position ? ` (${positionLabel(r.position)})` : ''}`,
         // the car it went into, as the scan page shows it (utils/deductionCar.js carLabel)
