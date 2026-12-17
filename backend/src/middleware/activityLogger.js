@@ -35,7 +35,7 @@ const SUB_ACTION_LABEL = {
   'found-via': 'ช่องทางลูกค้า', 'change-password': 'เปลี่ยนรหัสผ่าน', move: 'ย้ายวัน', 'attach-vehicle': 'ผูกรุ่นรถ',
   signature: 'ลายเซ็น', valuables: 'เซ็นนำของออกจากรถ', quotation: 'ใบเสนอราคา', print: 'พิมพ์', purge: 'ล้าง',
   'receipt-session': 'เปิดบิล', 'receipt-sessions': 'บิล', lines: 'รายการในบิล', sessions: 'บิล', commit: 'บันทึกบิล',
-  movements: 'ยกเลิกรายการ', qty: 'ปรับจำนวน', costs: 'ต้นทุน', categories: 'หมวดหมู่', 'expense-settings': 'ตั้งค่าค่าใช้จ่าย',
+  movements: 'ยกเลิกรายการ', import: 'นำเข้า Excel', qty: 'ปรับจำนวน', costs: 'ต้นทุน', categories: 'หมวดหมู่', 'expense-settings': 'ตั้งค่าค่าใช้จ่าย',
 };
 
 // routes that are written all the time: no body / snapshot, and at most one entry a minute per user and path

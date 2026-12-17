@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { canMoveStock, hasRole } from '../utils/roles';
 import useRealtimeEvent from '../hooks/useRealtimeEvent';
 import StockPairModal, { StockPairButton } from '../components/StockPairModal';
+import StockExcelButtons from '../components/StockExcelButtons';
 import { positionsFor, positionLabel, POSITION_COLOR, NEUTRAL_POSITION_COLOR } from '../utils/stockPositions';
 
 const ALL_TAB = 'all';
@@ -432,6 +433,7 @@ export default function StockAllPage() {
             <>
               <button type="button" onClick={toggleSelectMode}>🖨️ พิมพ์ป้าย QR หลายชิ้น</button>
               <StockPairButton onClick={() => setShowPair(true)} />
+              <StockExcelButtons canImport={mayEditQty} onImported={load} onError={setErrorMsg} />
               {mayEditStock && <button className="btn-primary" onClick={openAdd} disabled={categories.length === 0}>+ เพิ่มอะไหล่เข้าสต๊อก</button>}
             </>
           ) : (

@@ -71,9 +71,14 @@ export async function resizeImageToDataUrl(file, maxDimension = 640, quality = 0
   }
 }
 
-// รูปเต็ม (ดู/พิมพ์/ลูกค้าเซฟจากหน้า /track — 1280px คุณภาพสูงกันรูปแตก) + รูปย่อเล็กจริง ๆ
-// (200px ให้การ์ดรายการงานวันนี้โหลดเบา) จากการถอดรหัสครั้งเดียว
-async function resizePhotoPair(file) {
+const canvasToJpeg = (canvas, quality) => new Promise((resolve, reject) => {
+  canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('encode failed'))), 'image/jpeg', quality);
+});
+
+// A car photo ready to send (utils/photoUploads.js): 1280px at high quality, since the customer opens and saves it from
+// /track, plus a small preview for the form — decoded once, and as files instead of base64 (a third smaller to send).
+// The thumbnail of the queue cards is made by the server.
+export async function prepareCarPhoto(file) {
   let source;
   try {
     source = await decodeImage(file);
@@ -82,11 +87,11 @@ async function resizePhotoPair(file) {
   }
   try {
     const fullCanvas = drawScaled(source, source.width, source.height, 1280);
-    const thumbCanvas = drawScaled(fullCanvas, fullCanvas.width, fullCanvas.height, 200);
-    return {
-      full: fullCanvas.toDataURL('image/jpeg', 0.85),
-      thumb: thumbCanvas.toDataURL('image/jpeg', 0.5),
-    };
+    const previewCanvas = drawScaled(fullCanvas, fullCanvas.width, fullCanvas.height, 252);
+    const [photo, preview] = await Promise.all([canvasToJpeg(fullCanvas, 0.85), canvasToJpeg(previewCanvas, 0.7)]);
+    return { photo, preview };
+  } catch {
+    throw new Error(describeError(file));
   } finally {
     if (typeof source.close === 'function') source.close();
   }
@@ -113,10 +118,6 @@ async function processAll(files, worker) {
     photos: results.filter((r) => r.ok !== undefined).map((r) => r.ok),
     failed: results.filter((r) => r.error).map((r) => ({ name: r.file.name, message: r.error.message })),
   };
-}
-
-export function resizePhotos(files) {
-  return processAll(files, resizePhotoPair);
 }
 
 export function resizeFullPhotos(files) {

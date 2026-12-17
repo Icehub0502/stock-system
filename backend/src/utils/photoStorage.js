@@ -41,6 +41,13 @@ function saveDataUrlToFile(value, subfolder) {
   return `/uploads/${subfolder}/${filename}`;
 }
 
+// Same folder and naming as saveDataUrlToFile, for a photo that arrived as raw bytes. Does not block the event loop.
+async function saveBufferToFile(buffer, ext, subfolder) {
+  const filename = `${crypto.randomUUID()}.${ext}`;
+  await fs.promises.writeFile(path.join(ensureSubdir(subfolder), filename), buffer);
+  return `/uploads/${subfolder}/${filename}`;
+}
+
 // ลบไฟล์ที่เคยเซฟไว้ (ตอนลบรูป/ลบงาน) — best-effort เท่านั้น ไม่โยน error ต่อถ้าลบ
 // ไม่ได้ (ไฟล์หายไปแล้ว/สิทธิ์ไม่พอ ฯลฯ) เพราะแค่พื้นที่ดิสก์ค้าง ไม่ใช่ข้อมูลจริงหาย
 // กัน path traversal ตรง ๆ — รับแค่ path ที่ขึ้นต้นด้วย /uploads/ เท่านั้น
@@ -51,4 +58,4 @@ function deleteUploadedFile(urlPath) {
   fs.unlink(resolved, () => {}); // เงียบไว้ทั้ง success/error
 }
 
-module.exports = { UPLOADS_DIR, saveDataUrlToFile, deleteUploadedFile };
+module.exports = { UPLOADS_DIR, saveDataUrlToFile, saveBufferToFile, deleteUploadedFile };

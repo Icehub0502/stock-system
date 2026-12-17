@@ -7,7 +7,9 @@ import ProvinceSelect from '../components/ProvinceSelect';
 import ComboInput from '../components/ComboInput';
 import { jobStatusDef, MAIN_PATH } from '../utils/jobStatus';
 import { formatDbDateTime, formatMoney, todayStr } from '../utils/format';
-import { resizePhotos, resizeFullPhotos, describePhotoFailures, IMAGE_ACCEPT } from '../utils/resizeImage';
+import { resizeFullPhotos, describePhotoFailures, IMAGE_ACCEPT } from '../utils/resizeImage';
+import { addPhotos, discardPhotos, retryPhotos, usePhotoUploads } from '../utils/photoUploads';
+import CarPhotoUploadTile from '../components/CarPhotoUploadTile';
 import DeclineReasonModal from '../components/DeclineReasonModal';
 import ExtraBillModal from '../components/ExtraBillModal';
 import PhotoLightbox from '../components/PhotoLightbox';
@@ -119,6 +121,8 @@ export default function JobDetailPage() {
   const [depositDate, setDepositDate] = useState(todayStr());
   const [partPhotosBusy, setPartPhotosBusy] = useState(false);
   const [partPhotosError, setPartPhotosError] = useState('');
+  // intake photos on their way to this job
+  const sendingPhotos = usePhotoUploads().filter((item) => String(item.jobId) === String(id));
   const [intakePhotosBusy, setIntakePhotosBusy] = useState(false);
   const [intakePhotosError, setIntakePhotosError] = useState('');
   const [showWorksheetModal, setShowWorksheetModal] = useState(false);
@@ -325,6 +329,15 @@ export default function JobDetailPage() {
       load({ silent: true });
     }
   );
+
+  // a sent photo left the waiting list because it is in the job now: show it, also when the realtime channel is down
+  const sendingCount = useRef(0);
+  useEffect(() => {
+    const before = sendingCount.current;
+    sendingCount.current = sendingPhotos.length;
+    if (sendingPhotos.length < before && !editing && !saving && !busy) load({ silent: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sendingPhotos.length]);
 
   useEffect(() => {
     if (!form?.brand?.trim()) { setModels([]); return; }
@@ -851,28 +864,17 @@ export default function JobDetailPage() {
   // ทางเพิ่ม/ลบทีหลังเลย พังกับงานที่สร้างจากไลน์ (ยังไม่มีรูปตอนสร้าง ตั้งใจให้มา
   // แนบทีหลังตอนรถถึงร้านจริง) เพิ่ม/ลบ/จัดลำดับได้ทุกสถานะงาน (mirror รูปอะไหล่ด้านล่าง
   // ทุกอย่างยกเว้นไม่ต้องเช็คสถานะอนุมัติ)
-  async function handleAddIntakePhotos(e) {
+  // Each photo is sent on its own and added to the job as it arrives (utils/photoUploads.js), keeping the picked order
+  function handleAddIntakePhotos(e) {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
-    setIntakePhotosBusy(true);
     setIntakePhotosError('');
-    try {
-      // ลูกค้าเปิดดูและเซฟรูปเองได้จากหน้าประวัติ (/track) — ใช้ขนาด/คุณภาพสูงกว่า
-      // ค่าเริ่มต้นของฟังก์ชัน (ตั้งไว้สำหรับรูปการ์ดอะไหล่เล็ก ๆ) กันรูปแตกตอนเซฟ —
-      // เก็บรูปย่อเล็กจริง ๆ คู่กันไปด้วย (thumb) ให้ GET /jobs ใช้โชว์บนการ์ดรายการ
-      // งานวันนี้แทนรูปเต็ม (เดิมโหลดหนักทั้งวัน)
-      const { photos: resized, failed } = await resizePhotos(files);
-      if (resized.length > 0) {
-        await client.post(`/jobs/${id}/photos`, { photos: resized });
-        await load({ silent: true });
-      }
-      if (failed.length > 0) setIntakePhotosError(describePhotoFailures(failed));
-    } catch (err) {
-      setIntakePhotosError(err.response?.data?.error || 'เพิ่มรูปรถไม่สำเร็จ');
-    } finally {
-      setIntakePhotosBusy(false);
-    }
+    const taken = [
+      ...(job.photos || []).filter((p) => p.photo_type !== 'part').map((p) => p.sort_order),
+      ...sendingPhotos.map((item) => item.sortOrder),
+    ];
+    addPhotos(files, { jobId: job.id, startOrder: Math.max(-1, ...taken) + 1 });
   }
 
   async function handleDeleteIntakePhoto(photoId) {
@@ -1394,7 +1396,7 @@ export default function JobDetailPage() {
           เพิ่มรูปรถได้ทุกเมื่อ — เช่นงานที่รับคิวมาจากไลน์ยังไม่มีรูปตอนสร้าง หรือถ่ายตอนรับรถไม่ครบ
         </p>
         {intakePhotosError && <p className="error-text">{intakePhotosError}</p>}
-        {intakePhotos.length > 0 && (
+        {(intakePhotos.length > 0 || sendingPhotos.length > 0) && (
           <div className="job-photo-picker">
             {intakePhotos.map((p, idx) => (
               <div className="job-photo-thumb" key={p.id}>
@@ -1407,16 +1409,22 @@ export default function JobDetailPage() {
                 </div>
               </div>
             ))}
+            {sendingPhotos.map((item) => (
+              <CarPhotoUploadTile key={item.id} item={item}>
+                {item.status === 'failed' && <button type="button" onClick={() => retryPhotos([item.id])}>ส่งใหม่</button>}
+                <button type="button" aria-label="ไม่ส่งรูปนี้" onClick={() => discardPhotos([item.id])}>✕</button>
+              </CarPhotoUploadTile>
+            ))}
           </div>
         )}
         <div className="job-photo-add-row">
           <label className="btn job-photo-add-btn">
             📷 ถ่ายรูป
-            <input type="file" accept={IMAGE_ACCEPT} capture="environment" multiple hidden disabled={intakePhotosBusy} onChange={handleAddIntakePhotos} />
+            <input type="file" accept={IMAGE_ACCEPT} capture="environment" multiple hidden onChange={handleAddIntakePhotos} />
           </label>
           <label className="btn job-photo-add-btn">
             🖼️ เลือกรูป
-            <input type="file" accept={IMAGE_ACCEPT} multiple hidden disabled={intakePhotosBusy} onChange={handleAddIntakePhotos} />
+            <input type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={handleAddIntakePhotos} />
           </label>
           {intakePhotosBusy && <span style={{ fontSize: 13, color: '#6b7280' }}>กำลังบันทึก...</span>}
         </div>

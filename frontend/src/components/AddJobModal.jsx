@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import client from '../api/client';
 import { todayStr } from '../utils/format';
 import { formatDateTh } from '../utils/dateGroups';
-import { resizePhotos, describePhotoFailures, IMAGE_ACCEPT } from '../utils/resizeImage';
+import { IMAGE_ACCEPT } from '../utils/resizeImage';
+import {
+  addPhotos, assignPhotosToJob, discardPhotos, readyPhotos, retryPhotos, usePhotoUploads,
+} from '../utils/photoUploads';
+import CarPhotoUploadTile from './CarPhotoUploadTile';
 import ProvinceSelect from './ProvinceSelect';
 import ComboInput from './ComboInput';
 import TransmissionPicker from './TransmissionPicker';
@@ -39,7 +43,9 @@ function newCar(overrides = {}) {
   return {
     key: carKeySeq,
     plate: '', province: '', customerName: '', phone: '', brand: '', model: '', color: '',
-    engine: '', transmission: '', year: '', mileage: '', symptom: '', photos: [], photosBusy: false,
+    engine: '', transmission: '', year: '', mileage: '', symptom: '',
+    // ids of the photos in utils/photoUploads.js, in the order shown (the first one is the cover)
+    photos: [],
     // how the customer found the shop: required unless the customer already has one saved
     foundVia: '', foundViaNote: '',
     // ใบเสนอราคาเดิมที่ค้างของรถคันนี้ (ทุกใบ) + id ใบที่พนักงานเลือกดึงเข้าคิว
@@ -123,41 +129,38 @@ function CarForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchedVehicle?.id]);
 
-  // อัปโหลดกี่รูปก็ได้ — ทั้งถ่ายจากกล้อง (input capture="environment") และเลือก
-  // จากคลังรูปมือถือ (input ธรรมดา) มาต่อท้ายรายการเดียวกัน ย่อขนาดก่อนเก็บใน
-  // state เสมอ (utils/resizeImage.js) กันการ์ดหน่วงตอน preview รูปเยอะ ๆ
-  async function handleFilesSelected(e) {
+  // ถ่ายจากกล้อง (input capture="environment") หรือเลือกจากคลังรูปทีละหลายรูป ต่อท้ายรายการเดียวกัน
+  // Each photo starts uploading right away, while the rest of the form is filled in (utils/photoUploads.js)
+  const uploads = usePhotoUploads();
+  const photos = car.photos.map((id) => uploads.find((item) => item.id === id)).filter(Boolean);
+  const photosSent = photos.filter((item) => item.status === 'ready').length;
+  const photosToSend = photos.filter((item) => item.status !== 'broken').length;
+  const photoProblems = [...new Set(photos.map((item) => item.message).filter(Boolean))];
+
+  function handleFilesSelected(e) {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
     if (files.length === 0) return;
-    onChange({ photosBusy: true });
-    try {
-      // รูปรถตอนรับเข้า — ลูกค้าเปิดดูและเซฟรูปเองได้จากหน้าประวัติ (/track) ใช้ขนาด/
-      // คุณภาพสูงกว่าค่าเริ่มต้นของฟังก์ชัน (ซึ่งตั้งไว้สำหรับรูปการ์ดอะไหล่เล็ก ๆ)
-      // กันรูปแตกตอนลูกค้าเซฟไปดูจริง — เก็บรูปย่อเล็กจริง ๆ คู่กันไปด้วย (thumb) ให้
-      // GET /jobs ใช้โชว์บนการ์ดรายการงานวันนี้แทนรูปเต็ม 1280px (เดิมโหลดหนักทั้งวัน)
-      const { photos: resized, failed } = await resizePhotos(files);
-      if (resized.length > 0) onChange({ photos: [...car.photos, ...resized] });
-      if (failed.length > 0) setError(describePhotoFailures(failed));
-    } catch {
-      setError('เพิ่มรูปไม่สำเร็จ ลองใหม่อีกครั้ง');
-    } finally {
-      onChange({ photosBusy: false });
-    }
+    const ids = addPhotos(files);
+    onChange((prev) => ({ photos: [...prev.photos, ...ids] }));
   }
 
-  function removePhoto(idx) {
-    onChange({ photos: car.photos.filter((_, i) => i !== idx) });
+  function removePhoto(id) {
+    discardPhotos([id]);
+    onChange((prev) => ({ photos: prev.photos.filter((photoId) => photoId !== id) }));
   }
 
   // สลับตำแหน่งรูป — เลขที่โชว์บนรูปคือลำดับ (รูปที่ 1 คือรูปปกที่จะโชว์บนการ์ด
   // หน้ารายการงานวันนี้ ดู photo_thumb ที่ GET /jobs)
-  function movePhoto(idx, dir) {
-    const target = idx + dir;
-    if (target < 0 || target >= car.photos.length) return;
-    const next = [...car.photos];
-    [next[idx], next[target]] = [next[target], next[idx]];
-    onChange({ photos: next });
+  function movePhoto(id, dir) {
+    onChange((prev) => {
+      const next = [...prev.photos];
+      const from = next.indexOf(id);
+      const to = from + dir;
+      if (from < 0 || to < 0 || to >= next.length) return {};
+      [next[from], next[to]] = [next[to], next[from]];
+      return { photos: next };
+    });
   }
 
   const idp = `ajm-${car.key}`;
@@ -210,6 +213,41 @@ function CarForm({
           </label>
         </div>
       )}
+
+      {/* photos come first: they are sent while the rest of the form is filled in */}
+      <h4 className="ajm-section">รูปรถ</h4>
+      {photos.length > 0 && (
+        <div className="job-photo-picker">
+          {photos.map((item, idx) => (
+            <CarPhotoUploadTile key={item.id} item={item} number={idx + 1}>
+              <button type="button" aria-label="เลื่อนไปก่อนหน้า" onClick={() => movePhoto(item.id, -1)} disabled={idx === 0}>◀</button>
+              <button type="button" aria-label="เอารูปออก" onClick={() => removePhoto(item.id)}>✕</button>
+              <button type="button" aria-label="เลื่อนไปถัดไป" onClick={() => movePhoto(item.id, 1)} disabled={idx === photos.length - 1}>▶</button>
+            </CarPhotoUploadTile>
+          ))}
+        </div>
+      )}
+      <div className="job-photo-add-row">
+        <label className="btn job-photo-add-btn">
+          📷 ถ่ายรูป
+          <input type="file" accept={IMAGE_ACCEPT} capture="environment" multiple hidden onChange={handleFilesSelected} />
+        </label>
+        <label className="btn job-photo-add-btn">
+          🖼️ เลือกรูป
+          <input type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={handleFilesSelected} />
+        </label>
+        {photos.some((item) => item.status === 'failed') && (
+          <button type="button" onClick={() => retryPhotos(car.photos)}>ส่งรูปที่ไม่ผ่านใหม่</button>
+        )}
+      </div>
+      {photosToSend > 0 && (
+        <p className="ajm-hint" role="status">
+          {photosSent === photosToSend
+            ? `ส่งรูปครบแล้ว ${photosSent} รูป`
+            : `ส่งรูปแล้ว ${photosSent}/${photosToSend} — กรอกข้อมูลต่อได้เลย ไม่ต้องรอ`}
+        </p>
+      )}
+      {photoProblems.map((message) => <p key={message} className="error-text">{message}</p>)}
 
       <h4 className="ajm-section">ทะเบียนรถ</h4>
       <div className="ajm-field">
@@ -322,36 +360,10 @@ function CarForm({
       </div>
       <p className="ajm-hint">ปีรถช่วยให้ระบบจับคู่อะไหล่ตามรุ่นได้แม่นขึ้น</p>
 
-      <h4 className="ajm-section">อาการและรูป</h4>
+      <h4 className="ajm-section">อาการ</h4>
       <div className="ajm-field">
         <label>อาการ</label>
         <textarea rows={3} value={car.symptom} onChange={(e) => onChange({ symptom: e.target.value })} />
-      </div>
-
-      <div className="ajm-field"><label>รูปรถ</label></div>
-      <div className="job-photo-picker">
-        {car.photos.map((photo, idx) => (
-          <div className="job-photo-thumb" key={idx}>
-            <span className="job-photo-num">{idx + 1}</span>
-            <img src={photo.full} alt="" />
-            <div className="job-photo-thumb-actions">
-              <button type="button" onClick={() => movePhoto(idx, -1)} disabled={idx === 0}>◀</button>
-              <button type="button" onClick={() => removePhoto(idx)}>✕</button>
-              <button type="button" onClick={() => movePhoto(idx, 1)} disabled={idx === car.photos.length - 1}>▶</button>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="job-photo-add-row">
-        <label className="btn job-photo-add-btn">
-          📷 ถ่ายรูป
-          <input type="file" accept={IMAGE_ACCEPT} capture="environment" multiple hidden onChange={handleFilesSelected} />
-        </label>
-        <label className="btn job-photo-add-btn">
-          🖼️ เลือกรูป
-          <input type="file" accept={IMAGE_ACCEPT} multiple hidden onChange={handleFilesSelected} />
-        </label>
-        {car.photosBusy && <span style={{ fontSize: 13, color: '#6b7280' }}>กำลังย่อรูป...</span>}
       </div>
 
       {/* required for every car: saved with the new job (POST /jobs valuables) */}
@@ -417,9 +429,18 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
     client.get('/jobs/next-queue-no').then((res) => setQueueNo(res.data.queue_no || ''));
   }, []);
 
+  // patch: the changed fields, or a function of the car that returns them
   const updateCar = (key, patch) => {
-    setCars((prev) => prev.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+    setCars((prev) => prev.map((c) => (c.key === key ? { ...c, ...(typeof patch === 'function' ? patch(c) : patch) } : c)));
   };
+
+  // form closed: photos of the cars not added are dropped (the ones of an added car keep going)
+  const carsRef = useRef(cars);
+  carsRef.current = cars;
+  const savedCarKeys = useRef(new Set());
+  useEffect(() => () => {
+    discardPhotos(carsRef.current.filter((c) => !savedCarKeys.current.has(c.key)).flatMap((c) => c.photos));
+  }, []);
 
   // คันถัดไปเติมชื่อ/เบอร์ลูกค้าจากคันก่อนหน้าให้ (เจ้าของมักพามาหลายคัน) แก้ได้ทุกช่อง
   const addCar = () => {
@@ -429,7 +450,10 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
     });
   };
 
-  const removeCar = (key) => setCars((prev) => prev.filter((c) => c.key !== key));
+  const removeCar = (key) => {
+    discardPhotos(cars.find((c) => c.key === key)?.photos || []);
+    setCars((prev) => prev.filter((c) => c.key !== key));
+  };
 
   const isSavedCar = (car, isFirst) => Boolean(findVehicle(vehicles, car.plate, car.province))
     || Boolean(isFirst && prefill && car.plate.trim().toUpperCase() === (prefill.license_plate || '').trim().toUpperCase());
@@ -502,6 +526,8 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
       await client.put(`/customers/${customerId}`, { customer_name: name, phone }).catch(() => {});
     }
 
+    // photos already sent go with the job; the ones still on their way follow by themselves
+    const sentPhotos = readyPhotos(car.photos);
     const res = await client.post('/jobs', {
       vehicle_id: vehicleId,
       customer_id: customerId,
@@ -509,11 +535,13 @@ export default function AddJobModal({ onClose, onCreated, prefill = null }) {
       queue_no: isFirst ? queueNo : undefined,
       mileage_in: Number(car.mileage) || null,
       symptom: car.symptom.trim(),
-      photos: car.photos,
+      photos: sentPhotos,
       quotation_id: car.pullInId || (isFirst ? prefill?.quotation_id || null : null),
       valuables: car.valuables,
       ...(knownChannel(matchedVehicle, prefill) ? {} : { found_via: car.foundVia, found_via_note: car.foundViaNote.trim() }),
     });
+    savedCarKeys.current.add(car.key);
+    assignPhotosToJob(res.data.id, car.photos, sentPhotos, res.data.missing_photos);
     return res.data.id;
   }
 

@@ -17,6 +17,7 @@ const { lockJobDay, isDeadlock, deadlockBackoff } = require('../utils/jobDayLock
 const { foundViaProblem } = require('../utils/foundVia');
 const { emitJobEvent, emitQuotationEvent, emitReceiptEvent } = require('../realtime');
 const { saveDataUrlToFile, deleteUploadedFile } = require('../utils/photoStorage');
+const { storeUpload, addIntakePhotos, purgeOldUploadsNowAndThen } = require('../utils/jobPhotoUploads');
 const { ownsRow } = require('../utils/tenant');
 const { recordQuotationPrices } = require('../utils/modelPrices');
 const { undoApproval } = require('../utils/undoApproval');
@@ -451,23 +452,13 @@ async function addJobToQueue(req, res, attempt) {
       [result.insertId, 'received', req.user.id]
     );
 
-    // รูปรถ (ถ้ามี) — เรียงตามลำดับที่ส่งมา รูปแรก (index 0) คือรูปปกที่จะโชว์บน
-    // การ์ดรายการงานวันนี้ (ดู photo_thumb ใน GET /) จำกัดที่ตัวรูป ไม่ใช่จำนวน —
-    // หน้าเว็บย่อรูปก่อนส่งมาแล้ว (utils/resizeImage.js) จึงไม่ต้อง validate ขนาดซ้ำ
+    // รูปรถ (ถ้ามี) — เรียงตามลำดับที่ส่งมา รูปแรกคือรูปปกที่จะโชว์บนการ์ดรายการงานวันนี้ (ดู photo_thumb ใน GET /)
+    // Usually only the ids of photos sent beforehand (POST /photos); the ones still on their way follow with POST /:id/photos
+    let missingPhotos = [];
     if (Array.isArray(photos) && photos.length > 0) {
-      for (let i = 0; i < photos.length; i += 1) {
-        const photo = photos[i];
-        const dataUrl = typeof photo === 'string' ? photo : photo?.full;
-        const thumbDataUrl = typeof photo === 'string' ? null : photo?.thumb;
-        if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) continue;
-        const photoUrl = saveDataUrlToFile(dataUrl, 'job-photos');
-        const thumbUrl = typeof thumbDataUrl === 'string' ? saveDataUrlToFile(thumbDataUrl, 'job-photos') : null;
-        savedPhotoFiles.push(photoUrl, thumbUrl);
-        await conn.execute(
-          'INSERT INTO job_photos (job_id, photo_data, photo_thumb_data, sort_order) VALUES (?,?,?,?)',
-          [result.insertId, photoUrl, thumbUrl, i]
-        );
-      }
+      ({ missing: missingPhotos } = await addIntakePhotos(conn, {
+        shopId: req.shopId, jobId: result.insertId, photos, savedFiles: savedPhotoFiles,
+      }));
     }
 
     if (valuablesSignoff) {
@@ -476,7 +467,7 @@ async function addJobToQueue(req, res, attempt) {
 
     await conn.commit();
     emitJobEvent('job:created', { shopId: req.shopId, jobId: result.insertId, jobDate, status: 'received', actorId: req.user.id });
-    res.status(201).json({ success: true, id: result.insertId, job_no: jobNo, queue_no: queueNo });
+    res.status(201).json({ success: true, id: result.insertId, job_no: jobNo, queue_no: queueNo, missing_photos: missingPhotos });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
     savedPhotoFiles.forEach((file) => deleteUploadedFile(file));
@@ -772,6 +763,32 @@ router.delete('/:id', requireManager, async (req, res) => {
   }
 });
 
+// One car photo, sent as raw bytes as soon as it is picked in the add-queue form or on the job page. It belongs to no job
+// yet: the returned id goes into POST / or POST /:id/photos.
+const readPhotoBody = express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '10mb' });
+function photoBody(req, res, next) {
+  readPhotoBody(req, res, (err) => {
+    if (!err) return next();
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'ไฟล์รูปใหญ่เกิน 10 MB' });
+    return res.status(400).json({ error: 'รูปส่งมาไม่ครบ ลองส่งใหม่อีกครั้ง' }); // the phone lost its connection half-way
+  });
+}
+
+router.post('/photos', photoBody, async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+    return res.status(400).json({ error: 'ไม่พบไฟล์รูป' });
+  }
+  try {
+    const stored = await storeUpload({ shopId: req.shopId, userId: req.user.id, buffer: req.body });
+    if (stored.error) return res.status(400).json({ error: stored.error });
+    purgeOldUploadsNowAndThen();
+    return res.status(201).json({ success: true, upload_id: stored.id });
+  } catch (err) {
+    console.error('Error saving car photo:', err);
+    return res.status(500).json({ error: 'ส่งรูปไม่สำเร็จ' });
+  }
+});
+
 // ── รูปรถตอนรับเข้า (photo_type='intake') — เดิมตั้งได้ครั้งเดียวตอนสร้างงานที่
 // หน้า "เพิ่มคิว" เท่านั้น ไม่มีทางเพิ่ม/ลบทีหลังเลย พังกับงานที่สร้างจากไลน์ (ยังไม่
 // มีรูปตอนสร้าง ตั้งใจให้มาแนบทีหลังตอนรถถึงร้านจริง — ดู lineWebhook.routes.js) และ
@@ -782,6 +799,7 @@ router.post('/:id/photos', async (req, res) => {
   if (!Array.isArray(photos) || photos.length === 0) {
     return res.status(400).json({ error: 'กรุณาแนบรูปอย่างน้อย 1 รูป' });
   }
+  const savedFiles = []; // written to disk before commit: removed again if the transaction fails
   let conn;
   try {
     conn = await pool.getConnection();
@@ -790,32 +808,14 @@ router.post('/:id/photos', async (req, res) => {
     const [[job]] = await conn.query('SELECT id, job_date, status FROM jobs WHERE id = ? AND shop_id = ? FOR UPDATE', [req.params.id, req.shopId]);
     if (!job) { await conn.rollback(); return res.status(404).json({ error: 'ไม่พบงานนี้' }); }
 
-    const [[maxRow]] = await conn.query(
-      "SELECT MAX(sort_order) AS maxOrder FROM job_photos WHERE job_id = ? AND photo_type = 'intake'",
-      [job.id]
-    );
-    let nextOrder = (maxRow?.maxOrder ?? -1) + 1;
-
-    const insertedIds = [];
-    for (const photo of photos) {
-      const dataUrl = typeof photo === 'string' ? photo : photo?.full;
-      const thumbDataUrl = typeof photo === 'string' ? null : photo?.thumb;
-      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) continue;
-      const photoUrl = saveDataUrlToFile(dataUrl, 'job-photos');
-      const thumbUrl = typeof thumbDataUrl === 'string' ? saveDataUrlToFile(thumbDataUrl, 'job-photos') : null;
-      const [result] = await conn.execute(
-        "INSERT INTO job_photos (job_id, photo_data, photo_thumb_data, sort_order, photo_type) VALUES (?,?,?,?,'intake')",
-        [job.id, photoUrl, thumbUrl, nextOrder]
-      );
-      insertedIds.push(result.insertId);
-      nextOrder += 1;
-    }
+    const { ids, missing } = await addIntakePhotos(conn, { shopId: req.shopId, jobId: job.id, photos, savedFiles });
 
     await conn.commit();
     emitJobEvent('job:updated', { shopId: req.shopId, jobId: job.id, jobDate: job.job_date, status: job.status, actorId: req.user.id });
-    res.status(201).json({ success: true, ids: insertedIds });
+    res.status(201).json({ success: true, ids, missing });
   } catch (err) {
-    if (conn) await conn.rollback();
+    if (conn) await conn.rollback().catch(() => {});
+    savedFiles.forEach(deleteUploadedFile);
     console.error(err);
     res.status(500).json({ error: 'เพิ่มรูปรถไม่สำเร็จ' });
   } finally {

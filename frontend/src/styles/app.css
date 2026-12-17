@@ -5774,6 +5774,106 @@ body:has(.modal-backdrop) .page-fade-in {
   padding: 3px 0;
   min-height: unset;
 }
+/* Excel export / import of the stock page (StockExcelButtons.jsx) */
+.stock-excel-modal { max-width: 680px; }
+.stock-excel-modal h4 { margin: 16px 0 6px; }
+.stock-excel-intro { color: #4b5563; font-size: 0.9rem; margin-bottom: 12px; }
+.stock-excel-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.stock-excel-summary > div { flex: 1 1 120px; padding: 10px; border-radius: 8px; background: #f1f5f9; font-size: 0.85rem; }
+.stock-excel-summary strong { display: block; font-size: 1.3rem; }
+.stock-excel-box { margin-bottom: 12px; padding: 10px 14px; border-radius: 8px; font-size: 0.9rem; }
+.stock-excel-box ul { max-height: 220px; margin: 6px 0 0; padding-left: 18px; overflow-y: auto; }
+.stock-excel-box--error { background: #fee2e2; color: #7f1d1d; }
+.stock-excel-box--warning { background: #fef3c7; color: #78350f; }
+.stock-excel-box--ok { background: #dcfce7; color: #14532d; }
+.stock-excel-list { max-height: 280px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; }
+.stock-excel-line { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; overflow-wrap: anywhere; }
+.stock-excel-line--qty { background: #fffbeb; }
+.stock-excel-item { color: #6b7280; font-size: 0.8rem; }
+.stock-excel-history { margin-top: 16px; color: #4b5563; font-size: 0.82rem; line-height: 1.7; }
+
+/* a photo being sent (CarPhotoUploadTile.jsx): state over the picture, bar along its lower edge */
+.job-photo-blank {
+  width: 84px;
+  height: 84px;
+  border-radius: 8px;
+  background: #e2e8f0;
+}
+.job-photo-state {
+  position: absolute;
+  top: 60px;
+  left: 4px;
+  right: 4px;
+  background: rgba(0, 0, 0, 0.65);
+  color: white;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  line-height: 18px;
+  text-align: center;
+}
+.job-photo-progress {
+  position: absolute;
+  top: 81px;
+  left: 0;
+  height: 3px;
+  background: #22c55e;
+  transition: width 0.2s;
+}
+.job-photo-ok {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #15803d;
+  color: white;
+  font-size: 0.72rem;
+  line-height: 18px;
+  text-align: center;
+}
+.job-photo-thumb--problem .job-photo-state { background: #b91c1c; }
+
+/* photos of queued cars still being sent (PhotoUploadBar.jsx), above the phone's bottom menu */
+.photo-upload-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #111827;
+  color: white;
+  font-size: 0.9rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.photo-upload-bar--problem { background: #991b1b; }
+.photo-upload-bar-track {
+  display: block;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+.photo-upload-bar-track span {
+  display: block;
+  height: 100%;
+  background: #22c55e;
+  transition: width 0.3s;
+}
+.photo-upload-bar-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+@media (max-width: 1024px), (hover: none) and (pointer: coarse) {
+  body:has(.bottom-nav) .photo-upload-bar { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+}
+
 .job-photo-add-row {
   display: flex;
   align-items: center;

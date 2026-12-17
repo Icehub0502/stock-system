@@ -8,6 +8,7 @@ const {
   parseNewStockItem, insertStockItem,
 } = require('../utils/stockItemCreate');
 const { suggestPairs, pairItems, unpairItem } = require('../utils/stockPair');
+const { MAX_ROWS, loadItems, exportRows, parseRows, buildPlan, describePlan, applyPlan } = require('../utils/stockImport');
 
 // สต๊อกรวม: หมวดหมู่ + รหัส OEM + รายละเอียด + จำนวน (ดู stock_items ใน db/init.js)
 const router = express.Router();
@@ -377,6 +378,75 @@ router.patch('/:id/qty', requireManager, async (req, res) => {
     if (conn) await conn.rollback().catch(() => {});
     console.error('Error adjusting stock qty:', err);
     res.status(500).json({ error: 'ปรับจำนวนไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
+  }
+});
+
+// ---------- Excel export / import (utils/stockImport.js) ----------
+router.get('/export', async (req, res) => {
+  try {
+    res.json({ success: true, data: await exportRows(pool, req.shopId) });
+  } catch (err) {
+    console.error('Error exporting stock items:', err);
+    res.status(500).json({ error: 'export สต๊อกไม่สำเร็จ' });
+  }
+});
+
+router.get('/imports', requireManager, async (req, res) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT m.id, m.file_name, m.created_items, m.updated_items, m.qty_changes, m.skipped_cells, m.created_at,
+              u.full_name AS user_name
+       FROM stock_imports m LEFT JOIN users u ON u.id = m.user_id
+       WHERE m.shop_id = ? ORDER BY m.id DESC LIMIT 10`,
+      [req.shopId]
+    );
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    console.error('Error loading stock imports:', err);
+    res.status(500).json({ error: 'โหลดประวัติการนำเข้าไม่สำเร็จ' });
+  }
+});
+
+// { rows, base, file_name } → what the file would change. Saved only when plan_id of that answer is sent back and the
+// stock still gives the same result; otherwise the new preview is returned (409) to be looked at again.
+// Managers only: it can set quantities, like PATCH /:id/qty.
+router.post('/import', requireManager, async (req, res) => {
+  const rows = parseRows(req.body?.rows);
+  const base = parseRows(req.body?.base ?? []);
+  if (!rows || !base) return res.status(400).json({ error: `อ่านข้อมูลในไฟล์ไม่ได้ (รับได้ไม่เกิน ${MAX_ROWS} แถว)` });
+  if (rows.length === 0) return res.status(400).json({ error: 'ไฟล์นี้ไม่มีรายการ' });
+  const planId = req.body?.plan_id;
+
+  let conn;
+  try {
+    if (!planId) {
+      const preview = describePlan(buildPlan({ rows, base, current: await loadItems(pool, req.shopId) }));
+      return res.json({ success: true, data: preview });
+    }
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+    const plan = buildPlan({ rows, base, current: await loadItems(conn, req.shopId, { lock: true }) });
+    if (plan.errors.length > 0 || plan.hash !== planId) {
+      await conn.rollback();
+      return res.status(409).json({ error: 'สต๊อกเพิ่งเปลี่ยนระหว่างที่ดูอยู่ — ตรวจสรุปใหม่แล้วกดยืนยันอีกครั้ง', data: describePlan(plan) });
+    }
+    if (plan.updates.length + plan.creates.length === 0) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'ไม่มีอะไรเปลี่ยนจากในระบบ' });
+    }
+    const result = await applyPlan(conn, { plan, shopId: req.shopId, userId: req.user.id, fileName: cleanText(req.body?.file_name, 200) });
+    await conn.commit();
+    emitStockEvent('stock:item-updated', { shopId: req.shopId, entityType: 'stock_import', entityId: result.importId, actorId: req.user.id });
+    return res.json({ success: true, data: { import_id: result.importId, summary: result.summary } });
+  } catch (err) {
+    if (conn) await conn.rollback().catch(() => {});
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'มีรหัสอะไหล่ซ้ำกันในหมวดเดียวกัน (เช่น สลับรหัสระหว่างสองรายการ) ยังไม่ได้บันทึกอะไร' });
+    }
+    console.error('Error importing stock items:', err);
+    return res.status(500).json({ error: 'นำเข้าไม่สำเร็จ ยังไม่ได้บันทึกอะไร' });
   } finally {
     if (conn) conn.release();
   }
