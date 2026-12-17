@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import client from '../../api/client';
 import useRealtimeEvent from '../../hooks/useRealtimeEvent';
-import { baht, count, thaiDay } from './dashFormat';
+import { baht, bahtRange, count, thaiDay } from './dashFormat';
+import ShopHolidays from './ShopHolidays';
 
 const THAI_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
 const monthLabel = (ym) => {
@@ -25,29 +26,36 @@ function LastYearLine({ cmp, label }) {
   );
 }
 
-// Where this month's sales are heading at the current pace (backend utils/dashboardForecast.js monthSales)
+const roughly = (n) => baht(Math.round(Math.abs(n) / 1000) * 1000);
+
+// What the forecast says about the target (outlook from backend utils/dashboardForecast.js outlookOf)
+const OUTLOOK = {
+  reach: { tone: 'ok', text: () => 'น่าจะถึงเป้า' },
+  likely: { tone: 'maybe', text: () => 'มีโอกาสถึงเป้ามากกว่าไม่ถึง' },
+  possible: { tone: 'maybe', text: (f) => `ยังมีโอกาสถึงเป้า แต่ต้องขายดีกว่าตอนนี้ (ขายเท่านี้ต่อจะขาดราว ${roughly(f.gap_to_target)})` },
+  miss: { tone: 'short', text: (f) => `น่าจะไม่ถึงเป้า ขาดราว ${roughly(f.gap_to_target)}` },
+};
+
+// Where this month's sales are likely to end, as a range (backend utils/dashboardForecast.js monthSales)
 function ForecastLine({ data }) {
   const f = data.forecast;
   if (!f) {
     return <div className="dsh-forecast dsh-forecast--none">คาดการณ์สิ้นเดือน: ต้องมีบิลอย่างน้อย 14 วันก่อน ระบบถึงจะคาดการณ์ได้</div>;
   }
-  const short = f.gap_to_target !== null && f.gap_to_target < 0;
+  const outlook = OUTLOOK[f.outlook];
   return (
-    <div className={`dsh-forecast ${short ? 'dsh-forecast--short' : f.gap_to_target !== null ? 'dsh-forecast--ok' : ''}`}>
+    <div className={`dsh-forecast ${outlook ? `dsh-forecast--${outlook.tone}` : ''}`}>
       <div>
         <span className="dsh-forecast-k">คาดการณ์ยอดสิ้นเดือน</span>{' '}
-        <strong>≈ {baht(f.amount)}</strong>
-        {f.pct_of_target !== null && <> · {f.pct_of_target.toLocaleString('en-US')}% ของเป้า</>}
-        {f.gap_to_target !== null && (
-          <span className="dsh-forecast-gap">
-            {short ? ` — ถ้าขายแบบนี้ต่อ จะขาดเป้าราว ${baht(-f.gap_to_target)}` : ' — ถ้าขายแบบนี้ต่อ น่าจะถึงเป้า'}
-          </span>
-        )}
+        <strong>{bahtRange(f.low, f.high)}</strong>
+        {' '}· น่าจะราว {roughly(f.amount)}
+        {f.pct_of_target !== null && ` (${f.pct_of_target.toLocaleString('en-US')}% ของเป้า)`}
       </div>
+      {outlook && <div className="dsh-forecast-gap">{outlook.text(f)}</div>}
       <div className="dsh-forecast-how">
-        {f.method === 'pace_and_last_year'
-          ? 'คิดจากยอดเฉลี่ยของแต่ละวันที่ร้านเปิด (จันทร์–เสาร์) ช่วง 8 สัปดาห์ที่ผ่านมา เฉลี่ยกับจังหวะยอดขายเดือนเดียวกันของปีที่แล้ว'
-          : 'คิดจากยอดเฉลี่ยของแต่ละวันที่ร้านเปิด (จันทร์–เสาร์) ช่วง 8 สัปดาห์ที่ผ่านมา กับวันที่เหลือของเดือน ไม่นับวันอาทิตย์ เป็นการประมาณ ไม่ใช่ตัวเลขจริง'}
+        คิดจากยอดเดือนนี้รวมกับ 8 สัปดาห์ที่ผ่านมา โดยดูว่าแต่ละวันในสัปดาห์ขายได้ไม่เท่ากัน
+        {f.method === 'pace_and_last_year' && ' และเฉลี่ยกับจังหวะยอดขายเดือนเดียวกันของปีที่แล้ว'}
+        {' '}· ยอดจริงมักอยู่ในช่วงนี้ราว 8 ใน 10 ครั้ง ช่วงจะแคบลงเมื่อใกล้สิ้นเดือน
       </div>
     </div>
   );
@@ -58,7 +66,7 @@ function BillsStrip({ data }) {
     <div className="dsh-bills">
       <div><span>บิลวันนี้</span><strong>{count(data.today_bills)}</strong></div>
       <div><span>บิลเดือนนี้</span><strong>{count(data.month_bills)}</strong></div>
-      <div><span>เฉลี่ยต่อวัน (ไม่นับวันอาทิตย์)</span><strong>{data.avg_bills_per_day.toLocaleString('en-US')}</strong></div>
+      <div><span>เฉลี่ยต่อวัน (เฉพาะวันที่ร้านเปิด)</span><strong>{data.avg_bills_per_day.toLocaleString('en-US')}</strong></div>
     </div>
   );
 }
@@ -74,6 +82,7 @@ export default function SalesTarget({ yearly }) {
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [showHolidays, setShowHolidays] = useState(false);
 
   const load = useCallback(() => client.get('/dashboard/target')
     .then((res) => { setData(res.data.data); setError(''); })
@@ -122,6 +131,7 @@ export default function SalesTarget({ yearly }) {
 
   const hasTarget = data.target !== null;
   const reached = hasTarget && data.remaining === 0;
+  const behind = hasTarget && !reached && data.avg_per_day !== null && data.need_per_day !== null && data.avg_per_day < data.need_per_day;
   const pctWidth = hasTarget ? Math.min(100, data.pct) : 0;
 
   return (
@@ -135,7 +145,10 @@ export default function SalesTarget({ yearly }) {
           </div>
         </div>
         {data.can_set && !editing && (
-          <button type="button" className="dsh-link-btn" onClick={startEdit}>{hasTarget ? 'แก้เป้า' : 'ตั้งเป้าเดือนนี้'}</button>
+          <div className="dsh-target-actions">
+            <button type="button" className="dsh-link-btn" onClick={() => setShowHolidays(true)}>วันหยุดร้าน</button>
+            <button type="button" className="dsh-link-btn" onClick={startEdit}>{hasTarget ? 'แก้เป้า' : 'ตั้งเป้าเดือนนี้'}</button>
+          </div>
         )}
       </div>
 
@@ -196,10 +209,19 @@ export default function SalesTarget({ yearly }) {
         <div>
           <div className="dsh-target-k">ต้องขายวันละ</div>
           <div className="dsh-target-v">{hasTarget && !reached && data.need_per_day !== null ? baht(data.need_per_day) : '-'}</div>
-          <div className="dsh-target-s">เหลือ {count(data.days_left)} วัน ({data.open_today ? 'รวมวันนี้ ' : ''}ไม่นับวันอาทิตย์)</div>
+          <div className="dsh-target-s">เหลือ {count(data.days_left)} วันที่ร้านเปิด{data.open_today ? ' (รวมวันนี้ทั้งวัน)' : ''}</div>
+        </div>
+        <div>
+          <div className="dsh-target-k">เดือนนี้ขายได้เฉลี่ยวันละ</div>
+          <div className={`dsh-target-v ${behind ? 'dsh-target-v--bad' : ''}`}>{data.avg_per_day !== null ? baht(data.avg_per_day) : '-'}</div>
+          <div className="dsh-target-s">{data.avg_per_day !== null ? 'นับถึงเมื่อวาน' : 'เริ่มนับเมื่อขายครบ 1 วัน'}</div>
         </div>
       </div>
+      {data.holidays.length > 0 && (
+        <p className="dsh-footnote dsh-target-closed">วันหยุดร้านเดือนนี้: {data.holidays.map((d) => thaiDay(d)).join(', ')}</p>
+      )}
       <BillsStrip data={data} />
+      {showHolidays && <ShopHolidays onClose={() => setShowHolidays(false)} onChanged={load} />}
       {!hasTarget && !data.can_set && <p className="dsh-footnote">ผู้จัดการหรือเจ้าของร้านเป็นคนตั้งเป้าเดือนนี้</p>}
     </div>
   );

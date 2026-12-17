@@ -2,7 +2,7 @@
 // All of them are read from what the shop already records: bills (receipts / receipt_items), quotations, queue jobs and
 // the appointment history. Nothing here writes.
 const pool = require('../db/pool');
-const { isOpenWeekday } = require('./shopDays');
+const { isOpenWeekday, isOpenDay } = require('./shopDays');
 const { FALLBACK_SERVICE_CATEGORY, cleanCategoryText } = require('./serviceCategories');
 
 const PROMO_CATEGORY = 'ชุดโปรช่วงล่าง';
@@ -119,7 +119,7 @@ async function closeRate(shopId, from, to) {
 
 // 3. revenue per day of the week the shop is open: the average of each weekday over the period (days with no sale
 //    count as 0)
-async function salesByWeekday(shopId, from, to) {
+async function salesByWeekday(shopId, from, to, holidays) {
   const [rows] = await pool.execute(
     `SELECT DAYOFWEEK(receipt_date) AS dow, COALESCE(SUM(total_amount), 0) AS revenue, COUNT(*) AS bills
        FROM receipts WHERE shop_id = ? AND receipt_date BETWEEN ? AND ? GROUP BY dow`,
@@ -129,11 +129,13 @@ async function salesByWeekday(shopId, from, to) {
     'SELECT DAYOFWEEK(job_date) AS dow, COUNT(*) AS cars FROM jobs WHERE shop_id = ? AND job_date BETWEEN ? AND ? GROUP BY dow',
     [shopId, from, to]
   );
-  // how many times each weekday occurs in the period
+  // how many times the shop was open on each weekday in the period
   const occurs = new Array(7).fill(0);
   const start = Date.parse(`${from}T00:00:00Z`);
   const end = Date.parse(`${to}T00:00:00Z`);
-  for (let t = start; t <= end; t += 86400000) occurs[new Date(t).getUTCDay()] += 1;
+  for (let t = start; t <= end; t += 86400000) {
+    if (isOpenDay(new Date(t).toISOString().slice(0, 10), holidays)) occurs[new Date(t).getUTCDay()] += 1;
+  }
   const byDow = new Map(rows.map((r) => [Number(r.dow), r]));
   const carsByDow = new Map(jobs.map((r) => [Number(r.dow), Number(r.cars)]));
   // Monday first, like a shop week

@@ -2,7 +2,7 @@
 //   GET /stats?from=YYYY-MM-DD&to=YYYY-MM-DD
 // Every period is compared with the period just before it that has the same number of open days.
 // Numbers per day (averages, days left, needed per day, forecasts) count the days the shop is open: no Sundays
-// (utils/shopDays.js).
+// and no holidays (utils/shopDays.js).
 // cars: queue jobs opened (cars that came in), how many were really worked on (approved onward: not just checked /
 //       declined / told to come back), how many of those were left in the shop overnight (not delivered the day they
 //       came), appointments booked for the period (appointment_log rows still standing), how many came, did not come,
@@ -14,9 +14,11 @@
 //       set, new vs returning customers, and what each booking channel brought in. Only roles that may see money: sales, manager, accountant, owner, dev — never office.
 //   GET /target            bills today / this month (everyone) and, for roles that see money, this month's sales target,
 //                          sales today / this month, what is still missing, % reached
-//                          and where this month's sales are heading at the current pace (forecast)
+//                          and where this month's sales are likely to end (forecast, a range)
 //   GET /cars-ahead        cars to expect on each of the next 7 days: appointments + the usual walk-ins (everyone)
 //   GET /yearly            sales per year and per month, this year against last year (to the same day and whole year)
+//   GET /holidays          days the shop is closed besides Sundays, from the start of this month on (everyone)
+//   POST /holidays         { from, to?, note? } add them — who may set the target; DELETE /holidays/:date removes one
 //   PUT /target            { month: 'YYYY-MM', amount } set (or clear with amount null) a month's target — manager, owner,
 //                          dev (not sales, not the accountant). Kept per month in app_settings ('sales_target:YYYY-MM').
 // The stockman has no use for these (rolePolicy.js refuses him); his dashboard shows the stock only.
@@ -26,7 +28,8 @@ const { authenticate, requireRole, roleRank } = require('../middleware/auth');
 const { loadCogs } = require('./ownerStats.routes');
 const insights = require('../utils/dashboardInsights');
 const forecast = require('../utils/dashboardForecast');
-const { isOpenDay, countOpenDays, previousPeriod } = require('../utils/shopDays');
+const { isOpenDay, countOpenDays, previousPeriod, loadHolidays } = require('../utils/shopDays');
+const { logAudit } = require('../utils/audit');
 
 const router = express.Router();
 router.use(authenticate, requireRole('office'));
@@ -73,7 +76,7 @@ function change(cur, prev) {
   return Math.round(((cur - prev) / prev) * 1000) / 10;
 }
 
-async function carCounts(shopId, from, to, today) {
+async function carCounts(shopId, from, to, today, holidays) {
   const [[arrived]] = await pool.execute(
     `SELECT COUNT(*) AS n, COALESCE(SUM(t.worked), 0) AS worked, COALESCE(SUM(t.pending), 0) AS pending
        FROM (SELECT ${JOB_FLAGS_SQL} FROM jobs j WHERE j.shop_id = ? AND j.job_date BETWEEN ? AND ?) t`,
@@ -97,7 +100,7 @@ async function carCounts(shopId, from, to, today) {
   const came = Number(booked.came);
   const noShow = Number(booked.no_show);
   const due = came + noShow; // appointments whose day has passed, or that already came
-  const days = Math.max(1, countOpenDays(from, to));
+  const days = Math.max(1, countOpenDays(from, to, holidays));
   return {
     arrived: Number(arrived.n),
     arrived_per_day: Math.round((Number(arrived.n) / days) * 10) / 10,
@@ -255,19 +258,20 @@ router.get('/stats', async (req, res) => {
   if (days > MAX_DAYS) {
     return res.status(400).json({ error: `เลือกได้ไม่เกิน ${MAX_DAYS} วัน` });
   }
-  const { from: prevFrom, to: prevTo } = previousPeriod(from, to);
   const today = localToday();
   const withMoney = canSeeMoney(req.user.role);
   try {
+    const holidays = await loadHolidays(req.shopId);
+    const { from: prevFrom, to: prevTo } = previousPeriod(from, to, holidays);
     const [cars, prevCars, daily, byChannel, billsByDay] = await Promise.all([
-      carCounts(req.shopId, from, to, today),
-      carCounts(req.shopId, prevFrom, prevTo, today),
+      carCounts(req.shopId, from, to, today, holidays),
+      carCounts(req.shopId, prevFrom, prevTo, today, holidays),
       carDaily(req.shopId, from, to),
       channels(req.shopId, from, to),
       billsDaily(req.shopId, from, to),
     ]);
     const data = {
-      range: { from, to, prev_from: prevFrom, prev_to: prevTo, days, open_days: countOpenDays(from, to) },
+      range: { from, to, prev_from: prevFrom, prev_to: prevTo, days, open_days: countOpenDays(from, to, holidays) },
       can_see_money: withMoney,
       cars: {
         ...cars,
@@ -295,7 +299,7 @@ router.get('/stats', async (req, res) => {
           insights.salesByCategory(sid, from, to, prevFrom, prevTo),
           insights.closeRate(sid, from, to),
           insights.closeRate(sid, prevFrom, prevTo),
-          insights.salesByWeekday(sid, from, to),
+          insights.salesByWeekday(sid, from, to, holidays),
           insights.modelsWithoutPromo(sid, from, to, TOP_LIMIT),
           insights.customerMix(sid, from, to),
           insights.customerMix(sid, prevFrom, prevTo),
@@ -332,6 +336,7 @@ router.get('/stats', async (req, res) => {
       const job = daily.jobs.get(d);
       const row = {
         date: d,
+        closed: !isOpenDay(d, holidays),
         arrived: job ? Number(job.n) : 0,
         worked: job ? Number(job.worked) : 0,
         pending: job ? Number(job.pending) : 0,
@@ -369,6 +374,11 @@ async function readTarget(shopId, month) {
   }
 }
 
+// open days of the month before today
+function daysElapsedBefore(monthFrom, today, holidays) {
+  return today > monthFrom ? countOpenDays(monthFrom, addDays(today, -1), holidays) : 0;
+}
+
 router.get('/target', async (req, res) => {
   const withMoney = canSeeMoney(req.user.role);
   const today = localToday();
@@ -376,9 +386,12 @@ router.get('/target', async (req, res) => {
   const monthFrom = `${month}-01`;
   const [y, m] = month.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  // open days only; today counts: it can still sell. 0 when only a closed day is left in the month
-  const daysLeft = countOpenDays(today, `${month}-${pad(daysInMonth)}`);
+  const monthEnd = `${month}-${pad(daysInMonth)}`;
   try {
+    const holidays = await loadHolidays(req.shopId);
+    const openToday = isOpenDay(today, holidays);
+    // open days only, today included. 0 when only closed days are left in the month
+    const daysLeft = countOpenDays(today, monthEnd, holidays);
     const [[sums]] = await pool.execute(
       `SELECT COALESCE(SUM(total_amount), 0) AS month_revenue,
               COALESCE(SUM(CASE WHEN receipt_date = ? THEN total_amount ELSE 0 END), 0) AS today_revenue,
@@ -386,13 +399,14 @@ router.get('/target', async (req, res) => {
          FROM receipts WHERE shop_id = ? AND receipt_date BETWEEN ? AND ?`,
       [today, today, req.shopId, monthFrom, today]
     );
-    const daysElapsed = Math.max(1, countOpenDays(monthFrom, today));
+    const daysElapsed = Math.max(1, countOpenDays(monthFrom, today, holidays));
     const bills = {
       month,
       today,
       days_in_month: daysInMonth,
       days_left: daysLeft,
-      open_today: isOpenDay(today),
+      open_today: openToday,
+      holidays: [...holidays].filter((d) => d >= monthFrom && d <= monthEnd).sort(),
       can_see_money: withMoney,
       today_bills: Number(sums.today_bills),
       month_bills: Number(sums.month_bills),
@@ -401,8 +415,11 @@ router.get('/target', async (req, res) => {
     if (!withMoney) return res.json({ success: true, data: bills });
     const target = await readTarget(req.shopId, month);
     const monthRevenue = Math.round(Number(sums.month_revenue));
-    const ahead = await forecast.monthSales(req.shopId, today, monthRevenue, Number(sums.today_revenue), target ? target.amount : null);
+    const ahead = await forecast.monthSales(req.shopId, today, target ? target.amount : null, holidays);
     const remaining = target ? Math.max(0, Math.round(target.amount - monthRevenue)) : null;
+    // Per day, both up to yesterday: today counts as a whole day to sell on, so what it has sold so far is not taken off
+    const beforeToday = Number(sums.month_revenue) - Number(sums.today_revenue);
+    const daysBefore = daysElapsedBefore(monthFrom, today, holidays);
     res.json({
       success: true,
       data: {
@@ -416,7 +433,8 @@ router.get('/target', async (req, res) => {
         pct: target ? Math.round((monthRevenue / target.amount) * 1000) / 10 : null,
         forecast: ahead,
         // what is missing when no open day is left cannot be sold per day any more
-        need_per_day: target && remaining > 0 ? (daysLeft > 0 ? Math.ceil(remaining / daysLeft) : null) : (target ? 0 : null),
+        need_per_day: target && remaining > 0 ? (daysLeft > 0 ? Math.ceil((openToday ? target.amount - beforeToday : remaining) / daysLeft) : null) : (target ? 0 : null),
+        avg_per_day: daysBefore > 0 ? Math.round(beforeToday / daysBefore) : null,
       },
     });
   } catch (err) {
@@ -429,7 +447,7 @@ router.get('/target', async (req, res) => {
 
 router.get('/cars-ahead', async (req, res) => {
   try {
-    res.json({ success: true, data: await forecast.carsAhead(req.shopId, localToday(), 7) });
+    res.json({ success: true, data: await forecast.carsAhead(req.shopId, localToday(), await loadHolidays(req.shopId), 7) });
   } catch (err) {
     console.error('Error loading cars ahead:', err.message);
     res.status(500).json({ error: 'โหลดคาดการณ์รถเข้าไม่สำเร็จ' });
@@ -536,6 +554,62 @@ router.get('/yearly', async (req, res) => {
   } catch (err) {
     console.error('Error loading yearly sales:', err.message);
     res.status(500).json({ error: 'โหลดยอดขายรายปีไม่สำเร็จ' });
+  }
+});
+
+// ── holidays ────────────────────────────────────────────────────────────────
+
+const MAX_HOLIDAY_DAYS = 31;
+const isRealDate = (s) => isDate(s) && addDays(s, 0) === s; // not 31 Feb
+
+router.get('/holidays', async (req, res) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT DATE_FORMAT(holiday_date, '%Y-%m-%d') AS date, note FROM shop_holidays
+       WHERE shop_id = ? AND holiday_date >= ? ORDER BY holiday_date LIMIT 400`,
+      [req.shopId, `${localToday().slice(0, 7)}-01`]
+    );
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    console.error('Error loading holidays:', err.message);
+    res.status(500).json({ error: 'โหลดวันหยุดร้านไม่สำเร็จ' });
+  }
+});
+
+router.post('/holidays', async (req, res) => {
+  if (!canSetTarget(req.user.role)) return res.status(403).json({ error: 'เฉพาะผู้จัดการหรือเจ้าของร้านที่ตั้งวันหยุดได้' });
+  const { from, to = from, note = '' } = req.body || {};
+  if (!isRealDate(from) || !isRealDate(to) || from > to) return res.status(400).json({ error: 'วันที่ไม่ถูกต้อง' });
+  if (typeof note !== 'string' || note.trim().length > 100) return res.status(400).json({ error: 'หมายเหตุยาวได้ไม่เกิน 100 ตัวอักษร' });
+  const dates = [];
+  for (let d = from; d <= to && dates.length <= MAX_HOLIDAY_DAYS; d = addDays(d, 1)) dates.push(d);
+  if (dates.length > MAX_HOLIDAY_DAYS) return res.status(400).json({ error: `เพิ่มได้ครั้งละไม่เกิน ${MAX_HOLIDAY_DAYS} วัน` });
+  const open = dates.filter((d) => isOpenDay(d)); // Sundays are closed anyway
+  if (open.length === 0) return res.status(400).json({ error: 'วันอาทิตย์ร้านปิดอยู่แล้ว ไม่ต้องใส่' });
+  try {
+    await pool.query(
+      'INSERT INTO shop_holidays (shop_id, holiday_date, note, created_by) VALUES ? ON DUPLICATE KEY UPDATE note = VALUES(note)',
+      [open.map((d) => [req.shopId, d, note.trim(), req.user.id])]
+    );
+    await logAudit(req, 'shop_holiday_add', { shopId: req.shopId, detail: { dates: open, note: note.trim() } });
+    res.status(201).json({ success: true, data: { dates: open } });
+  } catch (err) {
+    console.error('Error saving holidays:', err.message);
+    res.status(500).json({ error: 'บันทึกวันหยุดร้านไม่สำเร็จ' });
+  }
+});
+
+router.delete('/holidays/:date', async (req, res) => {
+  if (!canSetTarget(req.user.role)) return res.status(403).json({ error: 'เฉพาะผู้จัดการหรือเจ้าของร้านที่ตั้งวันหยุดได้' });
+  if (!isRealDate(req.params.date)) return res.status(400).json({ error: 'วันที่ไม่ถูกต้อง' });
+  try {
+    const [r] = await pool.execute('DELETE FROM shop_holidays WHERE shop_id = ? AND holiday_date = ?', [req.shopId, req.params.date]);
+    if (r.affectedRows === 0) return res.status(404).json({ error: 'ไม่พบวันหยุดนี้' });
+    await logAudit(req, 'shop_holiday_remove', { shopId: req.shopId, detail: { date: req.params.date } });
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('Error removing a holiday:', err.message);
+    return res.status(500).json({ error: 'ลบวันหยุดร้านไม่สำเร็จ' });
   }
 });
 

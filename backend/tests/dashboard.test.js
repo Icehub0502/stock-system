@@ -128,7 +128,7 @@ describe('GET /api/dashboard/stats', () => {
     expect(d.cars.arrived_change_pct).toBeNull();
     expect(d.cars.by_channel).toEqual(expect.arrayContaining([{ channel: 'facebook', count: 1 }, { channel: 'unknown', count: 1 }]));
     expect(d.daily).toHaveLength(31);
-    expect(d.daily.find((x) => x.date === '2001-03-10')).toEqual({ date: '2001-03-10', arrived: 3, worked: 2, pending: 1, booked: 1, bills: 1 });
+    expect(d.daily.find((x) => x.date === '2001-03-10')).toEqual({ date: '2001-03-10', closed: false, arrived: 3, worked: 2, pending: 1, booked: 1, bills: 1 });
     expect(d.daily.find((x) => x.date === '2001-03-15').booked).toBe(0); // a moved appointment is not counted
   });
 
@@ -240,7 +240,10 @@ describe('monthly sales target', () => {
     const { countOpenDays } = require('../src/utils/shopDays');
     expect(t.days_left).toBe(countOpenDays(t.today, `${month}-${pad(t.days_in_month)}`));
     expect(t.avg_bills_per_day).toBe(Math.round((t.month_bills / Math.max(1, countOpenDays(`${month}-01`, t.today))) * 10) / 10);
-    if (t.remaining > 0) expect(t.need_per_day).toBe(t.days_left > 0 ? Math.ceil(t.remaining / t.days_left) : null);
+    // today counts as a whole day, so what it has sold is not taken off what is needed per day
+    const open = t.open_today ? t.remaining + t.today_revenue : t.remaining;
+    if (t.remaining > 0 && t.days_left > 0) expect(Math.abs(t.need_per_day - open / t.days_left)).toBeLessThan(2);
+    else if (t.remaining > 0) expect(t.need_per_day).toBeNull();
     else expect(t.need_per_day).toBe(0);
     expect(t.today_revenue).toBeLessThanOrEqual(t.month_revenue);
 
@@ -272,7 +275,7 @@ describe('forecasts', () => {
 
   test('weekday averages count the days with nothing as 0', () => {
     // 2026-11-30 is a Monday; two Mondays in the window, one with 100
-    const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-11-30', 100]]));
+    const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-11-30', 100]]), new Set());
     expect(avg[1]).toBe(50);
     expect(avg[2]).toBe(0);
   });
@@ -285,7 +288,7 @@ describe('forecasts', () => {
     expect(isOpenDay('2026-12-20')).toBe(false);
     expect(isOpenDay('2026-12-21')).toBe(true);
     // a bill dated on Sunday 6 Dec does not make the next Sundays sell
-    const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-12-06', 70000], ['2026-12-07', 200]]));
+    const avg = weekdayAverages({ from: '2026-11-30', to: '2026-12-13' }, new Map([['2026-12-06', 70000], ['2026-12-07', 200]]), new Set());
     expect(avg[0]).toBe(0);
     expect(avg[1]).toBe(100);
   });
@@ -305,11 +308,109 @@ describe('forecasts', () => {
     const t = (await request(app).get('/api/dashboard/target').set(as(manager))).body.data;
     expect(t).toHaveProperty('forecast');
     if (t.forecast) {
-      expect(t.forecast.amount).toBeGreaterThanOrEqual(t.month_revenue);
+      expect(t.forecast.low).toBeGreaterThanOrEqual(t.month_revenue - 1);
+      expect(t.forecast.amount).toBeGreaterThanOrEqual(t.forecast.low);
+      expect(t.forecast.high).toBeGreaterThanOrEqual(t.forecast.amount);
       expect(['pace', 'pace_and_last_year']).toContain(t.forecast.method);
     }
     const off = (await request(app).get('/api/dashboard/target').set(as(office))).body.data;
     expect(off.forecast).toBeUndefined();
+  });
+
+  describe('the month-end projection', () => {
+    const { projectMonth, outlookOf } = require('../src/utils/dashboardForecast');
+    const { isOpenDay } = require('../src/utils/shopDays');
+    // 19 Oct – 13 Dec 2026, every open day 100 and Saturdays 200
+    const history = (upTo, perDay = 100) => {
+      const m = new Map();
+      for (let t = Date.parse('2026-10-19'); t <= Date.parse(upTo); t += 86400000) {
+        const d = new Date(t).toISOString().slice(0, 10);
+        if (isOpenDay(d)) m.set(d, new Date(t).getUTCDay() === 6 ? perDay * 2 : perDay);
+      }
+      return m;
+    };
+    const win = { from: '2026-10-19', to: '2026-12-13' };
+    const run = (dayRevenue, holidays = new Set()) => projectMonth({ today: '2026-12-14', win, dayRevenue, holidays });
+
+    test('steady sales go on as they are, weekday by weekday, with no doubt left', () => {
+      // December 2026: 23 open weekdays and 4 Saturdays
+      const p = run(history('2026-12-13'));
+      expect(Math.round(p.amount)).toBe(23 * 100 + 4 * 200);
+      expect(Math.round(p.spread)).toBe(0);
+    });
+
+    test('a holiday still to come is not sold on; one in the past does not pull the average down', () => {
+      expect(Math.round(run(history('2026-12-13'), new Set(['2026-12-31'])).amount)).toBe(3000);
+      const closed = history('2026-12-13');
+      closed.delete('2026-12-10');
+      expect(Math.round(run(closed, new Set(['2026-12-10'])).amount)).toBe(3000);
+    });
+
+    test('what today sold so far counts once; a day better than usual is kept', () => {
+      const day = history('2026-12-13');
+      day.set('2026-12-14', 40);
+      expect(Math.round(run(day).amount)).toBe(3100);
+      day.set('2026-12-14', 500);
+      expect(Math.round(run(day).amount)).toBe(3500);
+    });
+
+    test('a better month than the 8 weeks before lifts the rest of it, part of the way', () => {
+      const day = history('2026-12-13');
+      const usual = run(day).amount;
+      ['01', '02', '03', '04', '07', '08', '09', '10', '11'].forEach((d) => day.set(`2026-12-${d}`, 150));
+      const p = run(day);
+      expect(p.amount).toBeGreaterThan(usual + 9 * 50);
+      expect(p.amount).toBeLessThan(3100 * 1.5);
+      expect(p.spread).toBeGreaterThan(0);
+    });
+
+    test('no sales at all: zero, not an error', () => {
+      expect(run(new Map())).toEqual({ amount: 0, spread: 0, sold: 0 });
+    });
+
+    test('against the target', () => {
+      const range = { low: 90, amount: 100, high: 110 };
+      expect([80, 95, 105, 120].map((t) => outlookOf(range, t))).toEqual(['reach', 'likely', 'possible', 'miss']);
+      expect(outlookOf(range, null)).toBeNull();
+    });
+  });
+
+  describe('holidays', () => {
+    const url = '/api/dashboard/holidays';
+    const add = (token, body) => request(app).post(url).set(as(token)).send(body);
+    const clear = () => pool.query("DELETE FROM shop_holidays WHERE shop_id = 1 AND holiday_date BETWEEN '2099-01-01' AND '2099-12-31'");
+    beforeAll(clear);
+    afterAll(clear);
+
+    test('a manager adds a stretch (Sundays left out) and removes a day; others only read', async () => {
+      const body = { from: '2099-01-01', to: '2099-01-05', note: 'ปีใหม่' }; // Thursday – Monday
+      expect((await add(sales, body)).status).toBe(403);
+      expect((await add(office, body)).status).toBe(403);
+      const res = await add(manager, body);
+      expect(res.status).toBe(201);
+      expect(res.body.data.dates).toEqual(['2099-01-01', '2099-01-02', '2099-01-03', '2099-01-05']);
+      expect((await add(manager, body)).status).toBe(201); // twice is fine
+      const list = async () => (await request(app).get(url).set(as(office))).body.data.filter((h) => h.date.startsWith('2099'));
+      expect(await list()).toHaveLength(4);
+      expect((await request(app).delete(`${url}/2099-01-02`).set(as(sales))).status).toBe(403);
+      expect((await request(app).delete(`${url}/2099-01-02`).set(as(manager))).status).toBe(200);
+      expect((await request(app).delete(`${url}/2099-01-02`).set(as(manager))).status).toBe(404);
+      expect((await list()).map((h) => h.date)).toEqual(['2099-01-01', '2099-01-03', '2099-01-05']);
+    });
+
+    test('bad dates are refused', async () => {
+      for (const body of [{}, { from: 'x' }, { from: '2099-02-31' }, { from: '2099-02-02', to: '2099-02-01' },
+        { from: '2099-01-01', to: '2099-03-01' }, { from: '2099-01-04' }, { from: '2099-01-01', note: 'x'.repeat(101) }]) {
+        expect((await add(manager, body)).status).toBe(400);
+      }
+    });
+
+    test('a holiday is not an open day', () => {
+      const { countOpenDays, previousPeriod } = require('../src/utils/shopDays');
+      const holidays = new Set(['2026-12-31', '2026-12-15']);
+      expect(countOpenDays('2026-12-16', '2026-12-31', holidays)).toBe(13);
+      expect(previousPeriod('2026-12-16', '2026-12-16', holidays)).toEqual({ from: '2026-12-14', to: '2026-12-15' });
+    });
   });
 
   test('GET /cars-ahead: the next 7 days with the cars booked on each', async () => {

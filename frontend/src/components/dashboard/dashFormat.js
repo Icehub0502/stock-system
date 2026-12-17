@@ -37,6 +37,20 @@ export function baht(n) {
   return `฿${Math.round(Number(n || 0)).toLocaleString('en-US')}`;
 }
 
+// Average per open day of a daily series, up to yesterday (today is not over yet); null before one open day has passed
+export function averagePerOpenDay(rows, key, today = todayYmd()) {
+  const past = rows.filter((r) => r.date < today);
+  const open = past.filter((r) => !r.closed).length;
+  return open > 0 ? past.reduce((sum, r) => sum + Number(r[key] || 0), 0) / open : null;
+}
+
+// a rough range: '฿3.47–4.03 ล้าน', under a million to the nearest thousand: '฿470,000–530,000'
+export function bahtRange(low, high) {
+  if (high >= 1000000) return `฿${(low / 1000000).toFixed(2)}–${(high / 1000000).toFixed(2)} ล้าน`;
+  const round = (n) => (Math.round(n / 1000) * 1000).toLocaleString('en-US');
+  return `฿${round(low)}–${round(high)}`;
+}
+
 export function shortBaht(n) {
   const v = Number(n || 0);
   if (v >= 1000000) return `${(v / 1000000).toLocaleString('en-US', { maximumFractionDigits: 1 })}M`;

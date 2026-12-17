@@ -7788,8 +7788,11 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-tooltip { min-height: 26px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font-size: 0.85rem; color: #111827; }
 .dsh-tooltip-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .dsh-tooltip-hint { color: #9ca3af; font-size: 0.8rem; }
+.dsh-legend-line { display: inline-block; width: 16px; border-top: 2px dashed #4b5563; flex-shrink: 0; }
 .dsh-bars-scroll { overflow-x: auto; }
-.dsh-bars { display: flex; align-items: stretch; height: 170px; border-bottom: 1px solid #e5e7eb; }
+.dsh-bars { position: relative; display: flex; align-items: stretch; height: 170px; border-bottom: 1px solid #e5e7eb; }
+/* over the 20px of day labels, at the average's share of the tallest bar */
+.dsh-average-line { position: absolute; left: 0; right: 0; bottom: calc(20px + (100% - 20px) * var(--at)); border-top: 2px dashed #4b5563; pointer-events: none; z-index: 1; }
 .dsh-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 4px; padding: 0 1px; background: none; border: 0; cursor: pointer; font: inherit; }
 .dsh-day.active, .dsh-day:hover { background: #f3f4f6; border-radius: 4px 4px 0 0; }
 .dsh-day:focus-visible { outline: 2px solid #1d4ed8; outline-offset: -2px; }
@@ -7842,7 +7845,8 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-target-bar { height: 14px; background: #f3f4f6; border-radius: 7px; overflow: hidden; margin: 12px 0 14px; }
 .dsh-target-bar span { display: block; height: 100%; background: #257de0; border-radius: 7px; transition: width 0.3s; }
 .dsh-target-bar span.done { background: #059669; }
-.dsh-target-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.dsh-target-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.dsh-target-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dsh-target-grid > div { min-width: 0; border-left: 3px solid #e5e7eb; padding-left: 10px; }
 .dsh-target-k { font-size: 0.8rem; color: #6b7280; font-weight: 600; }
 .dsh-target-v { font-size: 1.25rem; font-weight: 800; color: #111827; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -7854,6 +7858,7 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-target-form input { padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 1rem; width: 200px; }
 @media (max-width: 768px) {
   .dsh-target-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dsh-target-grid > div:first-child { grid-column: 1 / -1; }
   .dsh-target-amount { font-size: 1.4rem; }
 }
 .dsh-target-ly { font-size: 0.75rem; color: #4b5563; margin-top: 2px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
@@ -7863,13 +7868,22 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-bills strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .dsh-forecast { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: #f3f4f6; font-size: 0.92rem; color: #111827; }
 .dsh-forecast--ok { background: #ecfdf5; }
+.dsh-forecast--maybe { background: #fffbeb; }
 .dsh-forecast--short { background: #fef2f2; }
 .dsh-forecast--none { color: #6b7280; font-size: 0.85rem; }
 .dsh-forecast-k { font-weight: 600; color: #374151; }
 .dsh-forecast strong { font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.dsh-forecast-gap { margin-top: 2px; }
+.dsh-forecast--maybe .dsh-forecast-gap { color: #92400e; font-weight: 600; }
 .dsh-forecast--short .dsh-forecast-gap { color: #b91c1c; font-weight: 600; }
 .dsh-forecast--ok .dsh-forecast-gap { color: #047857; font-weight: 600; }
 .dsh-forecast-how { font-size: 0.75rem; color: #6b7280; margin-top: 2px; }
+.dsh-target-closed { margin: 10px 0 0; }
+.dsh-holidays { max-width: 460px; }
+.dsh-holiday-form { display: grid; gap: 10px; margin: 12px 0; }
+.dsh-holiday-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #4b5563; }
+.dsh-holiday-list { list-style: none; margin: 0 0 12px; padding: 0; max-height: 240px; overflow-y: auto; }
+.dsh-holiday-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; overflow-wrap: anywhere; }
 .dsh-ahead-today td { background: #fff7ed; }
 .dsh-ahead-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .dsh-ahead-cell strong { white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 64px; }
