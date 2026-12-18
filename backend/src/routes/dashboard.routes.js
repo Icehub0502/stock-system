@@ -76,6 +76,38 @@ function change(cur, prev) {
   return Math.round(((cur - prev) / prev) * 1000) / 10;
 }
 
+// The day a car came in, in the shop's time (+07:00) whatever time zone the database runs in. Not job_date: a car
+// moved to another day (รถค้างส่ง) keeps the day it came in, so it is not counted twice.
+const CAME_IN_DAY_SQL = 'DATE(j.created_at + INTERVAL (7 - ROUND(TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) / 3600)) HOUR)';
+
+// Cars that came in today and this month, done or not (owner 2026-12-18): worked on, not done (the customer said no,
+// also once the car was taken down after that), booked to come back for the work, still waiting for the customer
+async function carsCameIn(shopId, monthFrom, today) {
+  const [rows] = await pool.execute(
+    `SELECT t.day, t.kind, COUNT(*) AS n FROM (
+       SELECT ${CAME_IN_DAY_SQL} AS day,
+              CASE WHEN j.status IN (${WORKED_SQL}) THEN 'worked'
+                   WHEN j.status = 'rejected' OR (j.status = 'carout'
+                     AND EXISTS (SELECT 1 FROM job_status_history h WHERE h.job_id = j.id AND h.status = 'rejected')) THEN 'not_done'
+                   WHEN j.status IN ('scheduled', 'carout') THEN 'later'
+                   ELSE 'waiting' END AS kind
+         FROM jobs j
+        WHERE j.shop_id = ? AND j.created_at >= DATE_SUB(?, INTERVAL 1 DAY) AND j.created_at < DATE_ADD(?, INTERVAL 2 DAY)
+     ) t WHERE t.day BETWEEN ? AND ? GROUP BY t.day, t.kind`,
+    [shopId, monthFrom, today, monthFrom, today]
+  );
+  const empty = () => ({ came_in: 0, worked: 0, not_done: 0, later: 0, waiting: 0 });
+  const out = { today: empty(), month: empty() };
+  for (const r of rows) {
+    const n = Number(r.n);
+    for (const bucket of String(r.day).slice(0, 10) === today ? [out.today, out.month] : [out.month]) {
+      bucket.came_in += n;
+      bucket[r.kind] += n;
+    }
+  }
+  return out;
+}
+
 async function carCounts(shopId, from, to, today, holidays) {
   const [[arrived]] = await pool.execute(
     `SELECT COUNT(*) AS n, COALESCE(SUM(t.worked), 0) AS worked, COALESCE(SUM(t.pending), 0) AS pending
@@ -400,6 +432,8 @@ router.get('/target', async (req, res) => {
       [today, today, req.shopId, monthFrom, today]
     );
     const daysElapsed = Math.max(1, countOpenDays(monthFrom, today, holidays));
+    const cars = await carsCameIn(req.shopId, monthFrom, today);
+    const perDay = (n) => Math.round((n / daysElapsed) * 10) / 10;
     const bills = {
       month,
       today,
@@ -411,6 +445,10 @@ router.get('/target', async (req, res) => {
       today_bills: Number(sums.today_bills),
       month_bills: Number(sums.month_bills),
       avg_bills_per_day: Math.round((Number(sums.month_bills) / daysElapsed) * 10) / 10,
+      cars_today: cars.today,
+      cars_month: cars.month,
+      avg_cars_per_day: perDay(cars.month.came_in),
+      avg_not_done_per_day: perDay(cars.month.not_done),
     };
     if (!withMoney) return res.json({ success: true, data: bills });
     const target = await readTarget(req.shopId, month);

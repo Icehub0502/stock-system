@@ -61,12 +61,23 @@ function ForecastLine({ data }) {
   );
 }
 
+// how the cars that came in ended up; parts with none are left out
+function CarSplit({ c }) {
+  const parts = [['ทำ', c.worked], ['ไม่ทำ', c.not_done], ['นัดมาทำ', c.later], ['รอตัดสินใจ', c.waiting]].filter(([, n]) => n > 0);
+  return parts.length > 0 ? <small>{parts.map(([k, n]) => `${k} ${count(n)}`).join(' · ')}</small> : null;
+}
+
+// the bills, then the cars that came in, done or not (GET /api/dashboard/target)
 function BillsStrip({ data }) {
   return (
     <div className="dsh-bills">
       <div><span>บิลวันนี้</span><strong>{count(data.today_bills)}</strong></div>
       <div><span>บิลเดือนนี้</span><strong>{count(data.month_bills)}</strong></div>
       <div><span>เฉลี่ยต่อวัน (เฉพาะวันที่ร้านเปิด)</span><strong>{data.avg_bills_per_day.toLocaleString('en-US')}</strong></div>
+      <div><span>รถเข้าวันนี้</span><strong>{count(data.cars_today.came_in)} คัน</strong><CarSplit c={data.cars_today} /></div>
+      <div><span>รถเข้าเดือนนี้</span><strong>{count(data.cars_month.came_in)} คัน</strong><CarSplit c={data.cars_month} /></div>
+      <div><span>รถเข้าเฉลี่ยต่อวัน</span><strong>{data.avg_cars_per_day.toLocaleString('en-US')} คัน</strong>
+        <small>ไม่ทำเฉลี่ยวันละ {data.avg_not_done_per_day.toLocaleString('en-US')} คัน</small></div>
     </div>
   );
 }

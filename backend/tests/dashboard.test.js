@@ -196,6 +196,26 @@ describe('the same dates last year', () => {
 });
 
 describe('monthly sales target', () => {
+  test('cars that came in: counted on the day they came, moved or not, done or not', async () => {
+    const before = (await request(app).get('/api/dashboard/target').set(as(office))).body.data;
+    const ids = [];
+    for (const [status, history] of [['delivered', null], ['rejected', null], ['carout', 'rejected'], ['scheduled', null], ['quoted', null]]) {
+      // job_date of another day: a car moved there (รถค้างส่ง) still counts on the day it came in
+      const [r] = await pool.query(
+        "INSERT INTO jobs (shop_id, job_no, queue_no, job_date, customer_id, vehicle_id, status) VALUES (1, ?, '1', '2099-01-01', ?, ?, ?)",
+        [`DC${TAG}${ids.length}`, customerId, vehicleId, status]
+      );
+      ids.push(r.insertId);
+      jobIds.push(r.insertId);
+      if (history) await pool.query('INSERT INTO job_status_history (job_id, status) VALUES (?, ?)', [r.insertId, history]);
+    }
+    const after = (await request(app).get('/api/dashboard/target').set(as(office))).body.data;
+    const diff = (k) => after.cars_today[k] - before.cars_today[k];
+    expect([diff('came_in'), diff('worked'), diff('not_done'), diff('later'), diff('waiting')]).toEqual([5, 1, 2, 1, 1]);
+    expect(after.cars_month.came_in - before.cars_month.came_in).toBe(5);
+    await pool.query('DELETE FROM job_status_history WHERE job_id IN (?)', [ids]);
+  });
+
   const pad = (n) => String(n).padStart(2, '0');
   const now = new Date();
   const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
@@ -219,6 +239,8 @@ describe('monthly sales target', () => {
     expect(off.status).toBe(200);
     expect(off.body.data).toHaveProperty('today_bills');
     expect(off.body.data).toHaveProperty('avg_bills_per_day');
+    expect(off.body.data.cars_today).toEqual(expect.objectContaining({ came_in: expect.any(Number), not_done: expect.any(Number) }));
+    expect(off.body.data).toHaveProperty('avg_not_done_per_day');
     expect(off.body.data.month_revenue).toBeUndefined();
     expect(off.body.data.target).toBeUndefined();
     expect((await request(app).get('/api/dashboard/target').set(as(sales))).status).toBe(200);

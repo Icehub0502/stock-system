@@ -7866,6 +7866,7 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-bills > div { display: flex; flex-direction: column; min-width: 0; }
 .dsh-bills span { font-size: 0.78rem; color: #6b7280; font-weight: 600; }
 .dsh-bills strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.dsh-bills small { font-size: 0.78rem; color: #4b5563; overflow-wrap: anywhere; }
 .dsh-forecast { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: #f3f4f6; font-size: 0.92rem; color: #111827; }
 .dsh-forecast--ok { background: #ecfdf5; }
 .dsh-forecast--maybe { background: #fffbeb; }
