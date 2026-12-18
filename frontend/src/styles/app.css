@@ -7809,6 +7809,8 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .dsh-rank-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .dsh-page > *, .dsh-sections > *, .dsh-section > *, .dsh-rank-grid > * { min-width: 0; }
 .dsh-rank-grid > .dash-panel { margin-bottom: 0; }
+.dsh-stack { display: flex; flex-direction: column; gap: 16px; }
+.dsh-stack > .dash-panel { margin-bottom: 0; }
 .dsh-rank { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .dsh-rank-row { display: flex; align-items: flex-start; gap: 10px; }
 .dsh-rank-body { flex: 1; min-width: 0; }

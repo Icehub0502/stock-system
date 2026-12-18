@@ -39,6 +39,12 @@ const SERIES_REVENUE_LY = [
   { key: "revenue_last_year", label: "ปีที่แล้ว", color: "#9ca3af" },
 ];
 const SERIES_BILLS = [{ key: "bills", label: "บิล", color: "#257de0" }];
+// every car that came in, done or not, by the day it came in (owner 2026-12-18)
+const SERIES_CAME_IN = [
+  { key: "came_in", label: "รถเข้า", color: "#257de0" },
+  { key: "not_done", label: "ไม่ทำ", color: "#9ca3af" },
+];
+const formatCars = (v) => `${(Math.round(v * 10) / 10).toLocaleString("en-US")} คัน`;
 const formatBills = (v) => `${(Math.round(v * 10) / 10).toLocaleString("en-US")} บิล`;
 const CHANNEL_LABEL = Object.fromEntries(BOOKING_CHANNELS.map((c) => [c.value, c.label]));
 
@@ -225,10 +231,17 @@ function SalesSection({ stats }) {
           }))}
         />
         {range.days > 1
-          ? <DailyBars title={stats.last_year ? "ยอดขายรายวัน เทียบวันเดียวกันปีที่แล้ว" : "ยอดขายรายวัน"}
-              series={stats.last_year ? SERIES_REVENUE_LY : SERIES_REVENUE} rows={daily} format={baht}
-              compare={compareWithAverage(daily, "revenue", REVENUE_LEVELS)}
-              note="ค่าเฉลี่ยนับเฉพาะวันที่ร้านเปิด ไม่นับวันนี้ที่ยังขายไม่จบ (แท่งสีจาง)" />
+          ? (
+            <div className="dsh-stack">
+              <DailyBars title={stats.last_year ? "ยอดขายรายวัน เทียบวันเดียวกันปีที่แล้ว" : "ยอดขายรายวัน"}
+                series={stats.last_year ? SERIES_REVENUE_LY : SERIES_REVENUE} rows={daily} format={baht}
+                compare={compareWithAverage(daily, "revenue", REVENUE_LEVELS)}
+                note="ค่าเฉลี่ยนับเฉพาะวันที่ร้านเปิด ไม่นับวันนี้ที่ยังขายไม่จบ (แท่งสีจาง)" />
+              <DailyBars title="รถเข้ารายวัน" series={SERIES_CAME_IN} rows={daily} format={formatCars}
+                compare={compareWithAverage(daily, "came_in", BILL_LEVELS)}
+                note="นับทุกคันที่เข้ามา ไม่ว่าจะทำหรือไม่ · รถที่ดึงข้ามวันนับในวันที่เข้ามาครั้งแรก · ค่าเฉลี่ยนับเฉพาะวันที่ร้านเปิด" />
+            </div>
+          )
           : <div className="dash-panel"><div className="dash-panel-title">ยอดขายรายวัน</div><div className="dash-empty">เลือกช่วงหลายวันเพื่อดูกราฟรายวัน</div></div>}
       </div>
       {range.days > 1 && (

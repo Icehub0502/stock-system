@@ -24,6 +24,7 @@
 // The stockman has no use for these (rolePolicy.js refuses him); his dashboard shows the stock only.
 const express = require('express');
 const pool = require('../db/pool');
+const { cameInDaySql } = require('../utils/movedCarMatch');
 const { authenticate, requireRole, roleRank } = require('../middleware/auth');
 const { loadCogs } = require('./ownerStats.routes');
 const insights = require('../utils/dashboardInsights');
@@ -76,15 +77,15 @@ function change(cur, prev) {
   return Math.round(((cur - prev) / prev) * 1000) / 10;
 }
 
-// The day a car came in, in the shop's time (+07:00) whatever time zone the database runs in. Not job_date: a car
-// moved to another day (รถค้างส่ง) keeps the day it came in, so it is not counted twice.
-const CAME_IN_DAY_SQL = 'DATE(j.created_at + INTERVAL (7 - ROUND(TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) / 3600)) HOUR)';
+// the day a car came in, not job_date: a car moved to another day (รถค้างส่ง) is not counted twice
+const CAME_IN_DAY_SQL = cameInDaySql('j');
 
-// Cars that came in today and this month, done or not (owner 2026-12-18): worked on, not done (the customer said no,
-// also once the car was taken down after that), booked to come back for the work, still waiting for the customer
-async function carsCameIn(shopId, monthFrom, today) {
+// Cars that came in per day, done or not (owner 2026-12-18): worked on, not done (the customer said no, also once
+// the car was taken down after that), booked to come back for the work, still waiting for the customer
+const emptyCameIn = () => ({ came_in: 0, worked: 0, not_done: 0, later: 0, waiting: 0 });
+async function carsCameInByDay(shopId, from, to) {
   const [rows] = await pool.execute(
-    `SELECT t.day, t.kind, COUNT(*) AS n FROM (
+    `SELECT DATE_FORMAT(t.day, '%Y-%m-%d') AS day, t.kind, COUNT(*) AS n FROM (
        SELECT ${CAME_IN_DAY_SQL} AS day,
               CASE WHEN j.status IN (${WORKED_SQL}) THEN 'worked'
                    WHEN j.status = 'rejected' OR (j.status = 'carout'
@@ -94,18 +95,24 @@ async function carsCameIn(shopId, monthFrom, today) {
          FROM jobs j
         WHERE j.shop_id = ? AND j.created_at >= DATE_SUB(?, INTERVAL 1 DAY) AND j.created_at < DATE_ADD(?, INTERVAL 2 DAY)
      ) t WHERE t.day BETWEEN ? AND ? GROUP BY t.day, t.kind`,
-    [shopId, monthFrom, today, monthFrom, today]
+    [shopId, from, to, from, to]
   );
-  const empty = () => ({ came_in: 0, worked: 0, not_done: 0, later: 0, waiting: 0 });
-  const out = { today: empty(), month: empty() };
+  const byDay = new Map();
   for (const r of rows) {
-    const n = Number(r.n);
-    for (const bucket of String(r.day).slice(0, 10) === today ? [out.today, out.month] : [out.month]) {
-      bucket.came_in += n;
-      bucket[r.kind] += n;
-    }
+    if (!byDay.has(r.day)) byDay.set(r.day, emptyCameIn());
+    const bucket = byDay.get(r.day);
+    bucket.came_in += Number(r.n);
+    bucket[r.kind] += Number(r.n);
   }
-  return out;
+  return byDay;
+}
+
+// today and this month
+async function carsCameIn(shopId, monthFrom, today) {
+  const byDay = await carsCameInByDay(shopId, monthFrom, today);
+  const month = emptyCameIn();
+  for (const day of byDay.values()) for (const k of Object.keys(month)) month[k] += day[k];
+  return { today: byDay.get(today) || emptyCameIn(), month };
 }
 
 async function carCounts(shopId, from, to, today, holidays) {
@@ -295,12 +302,13 @@ router.get('/stats', async (req, res) => {
   try {
     const holidays = await loadHolidays(req.shopId);
     const { from: prevFrom, to: prevTo } = previousPeriod(from, to, holidays);
-    const [cars, prevCars, daily, byChannel, billsByDay] = await Promise.all([
+    const [cars, prevCars, daily, byChannel, billsByDay, cameInByDay] = await Promise.all([
       carCounts(req.shopId, from, to, today, holidays),
       carCounts(req.shopId, prevFrom, prevTo, today, holidays),
       carDaily(req.shopId, from, to),
       channels(req.shopId, from, to),
       billsDaily(req.shopId, from, to),
+      carsCameInByDay(req.shopId, from, to),
     ]);
     const data = {
       range: { from, to, prev_from: prevFrom, prev_to: prevTo, days, open_days: countOpenDays(from, to, holidays) },
@@ -374,6 +382,9 @@ router.get('/stats', async (req, res) => {
         pending: job ? Number(job.pending) : 0,
         booked: daily.booked.get(d) || 0,
         bills: billsByDay.get(d) || 0,
+        // by the day the car came in, done or not (arrived above goes by job_date, so a moved car counts on its new day)
+        came_in: cameInByDay.get(d)?.came_in || 0,
+        not_done: cameInByDay.get(d)?.not_done || 0,
       };
       if (revByDay) row.revenue = revByDay.get(d) || 0;
       if (revLastYearByDay) row.revenue_last_year = revLastYearByDay.get(lastYear(d)) || 0;

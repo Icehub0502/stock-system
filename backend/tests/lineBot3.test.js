@@ -19,6 +19,7 @@ const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getD
 const thaiDate = (d) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear() + 543).slice(-2)}`;
 const today = new Date();
 const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
 let shopA;
 let shopB;
@@ -50,9 +51,12 @@ async function say(groupId, text, messageId) {
   return replies[0];
 }
 
-const closeText = (queueNo, { date, method = 'โอน', paid = 1000 } = {}) => [
+const closeText = (queueNo, { date, method = 'โอน', paid = 1000, plate, phone } = {}) => [
   `คิว ${queueNo}`,
   ...(date ? [thaiDate(date)] : []),
+  ...(plate || phone ? ['ชื่อ:ลูกค้าทดสอบ'] : []),
+  ...(phone ? [`เบอร์โทรศัพท์:${phone}`] : []),
+  ...(plate ? [`ทะเบียนรถ:${plate}`] : []),
   ...(method ? [`ช่องทางการชำระ: ${method}`] : []),
   ...(paid === '' || paid == null ? [] : [`ลูกค้าชำระเงิน: ${paid}`]),
   'ชำระเงินเรียบร้อย',
@@ -374,6 +378,17 @@ describe('bot 3 webhook', () => {
         expect((await billState(bill.quotationId)).closed_at).not.toBeNull();
       });
 
+      test('a moved car closes with its plate even when the bill number on that day is taken by another car', async () => {
+        const bill = await seedBill(shopA, { queueNo: '47', jobQueueNo: '47', status: 'approved' });
+        await pool.query("UPDATE jobs SET job_date = ?, queue_no = '5' WHERE quotation_id = ?", [isoDate(tomorrow), bill.quotationId]);
+        // the bill says 47 but another bill holds 47 on the card today: the card finds that one; with the plate, the right one
+        await pool.query("UPDATE quotations SET queue_no = '470' WHERE id = ?", [bill.quotationId]);
+        expect(await say(groupA, closeText('47', { date: today }))).not.toContain('ปิดบิลเรียบร้อย');
+        expect((await billState(bill.quotationId)).closed_at).toBeNull();
+        expect(await say(groupA, closeText('47', { date: today, plate: bill.plate }))).toContain('ปิดบิล');
+        expect((await billState(bill.quotationId)).closed_at).not.toBeNull();
+      });
+
       test('a car that went home to wait for its appointment and came back on the same job closes too', async () => {
         const bill = await seedBill(shopB, { queueNo: '45', jobQueueNo: '45', status: 'scheduled' });
         await pool.query("UPDATE jobs SET status = 'received' WHERE quotation_id = ?", [bill.quotationId]);
@@ -447,6 +462,26 @@ describe('bot 3 webhook', () => {
         expect(state.paid_at).not.toBeNull();
         expect(state.payment_method).toBe('ไม่คิดเงิน');
         expect(Number(state.total_amount)).toBe(0);
+      });
+
+      test('a car moved to another day with a new number closes with the message of the day it came in (plate or phone)', async () => {
+        const job = await seedClaimJob(shopA, { queueNo: '36', parts: [['แร็ค OEM', 1500]] });
+        // moved to tomorrow, where it took number 3
+        await pool.query("UPDATE jobs SET job_date = ?, queue_no = '3' WHERE claim_id = ?", [isoDate(tomorrow), job.claimId]);
+        // the old number without plate or phone, or with another car's plate: nothing
+        expect(await say(groupA, closeText('36', { date: today, paid: 1500 }))).not.toContain('ปิดบิลเรียบร้อย');
+        expect(await say(groupA, closeText('36', { date: today, paid: 1500, plate: 'ZZ9999' }))).not.toContain('ปิดบิลเรียบร้อย');
+        expect((await claimState(job.claimId)).paid_at).toBeNull();
+        // the intake message: old number, the day it came in, its plate with the province after it
+        const reply = await say(groupA, closeText('36', { date: today, paid: 1500, plate: `${job.plate} กรุงเทพ` }));
+        expect(reply).toContain('ปิดบิล');
+        expect((await claimState(job.claimId)).paid_at).not.toBeNull();
+
+        // by phone
+        const other = await seedClaimJob(shopB, { queueNo: '37', parts: [['แร็ค OEM', 1500]] });
+        await pool.query("UPDATE jobs SET job_date = ?, queue_no = '4' WHERE claim_id = ?", [isoDate(tomorrow), other.claimId]);
+        await say(groupB, closeText('37', { date: today, paid: 1500, phone: '082-222-2222' }));
+        expect((await claimState(other.claimId)).paid_at).not.toBeNull();
       });
     });
 

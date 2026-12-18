@@ -27,6 +27,7 @@ const {
 } = require('../utils/paymentMethods');
 const { issueClaimReceipt, loadChargeReceipt } = require('../utils/claimReceipt');
 const { resolveLockedPayment } = require('../utils/billAmount');
+const { movedCarFilter } = require('../utils/movedCarMatch');
 const { DEFAULT_SHOP_ID } = require('../middleware/auth');
 
 // บอทไลน์ยังผูกกับร้านที่ 1 ร้านเดียว (token ของบอทอยู่ใน .env ไม่ใช่ต่อร้าน) — ทุก query ในไฟล์นี้
@@ -1155,6 +1156,17 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
          ORDER BY q.id DESC`,
         [shopId, quotationDate, parsed.queue_no, quotationDate, parsed.queue_no, parsed.queue_no, quotationDate]
       );
+      // nothing on that card: a car moved to another day, closed with the message of the day it came in
+      const moved = rows.length === 0 ? movedCarFilter(parsed, quotationDate) : null;
+      if (moved) {
+        [rows] = await conn.execute(
+          `${baseSelect}
+             AND q.status IN ('pending', 'approved', 'no_date', 'scheduled', 'parts_ready') AND ${moved.whoSql}
+             AND EXISTS (SELECT 1 FROM jobs j WHERE j.quotation_id = q.id AND j.shop_id = q.shop_id AND ${moved.jobSql})
+           ORDER BY q.id DESC`,
+          [shopId, ...moved.whoParams, ...moved.jobParams]
+        );
+      }
     } else {
       [rows] = await conn.execute(
         `${baseSelect} AND ${openStatuses} ${queueFilter} AND q.quotation_date = ? ORDER BY q.id DESC`,
@@ -1315,7 +1327,7 @@ async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID, lockAmount = f
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
-    const [rows] = await conn.execute(
+    let [rows] = await conn.execute(
       `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, v.license_plate
        FROM jobs j
        JOIN claims cl ON cl.id = j.claim_id AND cl.shop_id = j.shop_id
@@ -1325,6 +1337,20 @@ async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID, lockAmount = f
        ORDER BY j.id DESC`,
       [shopId, jobDate, parsed.queue_no]
     );
+    // nothing on that card: a car moved to another day, closed with the message of the day it came in
+    const moved = rows.length === 0 ? movedCarFilter(parsed, jobDate) : null;
+    if (moved) {
+      [rows] = await conn.execute(
+        `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, v.license_plate
+         FROM jobs j
+         JOIN claims cl ON cl.id = j.claim_id AND cl.shop_id = j.shop_id
+         LEFT JOIN customers c ON c.id = cl.customer_id
+         LEFT JOIN vehicles v ON v.id = cl.vehicle_id
+         WHERE j.shop_id = ? AND cl.paid_at IS NULL AND ${moved.jobSql} AND ${moved.whoSql}
+         ORDER BY j.id DESC`,
+        [shopId, ...moved.jobParams, ...moved.whoParams]
+      );
+    }
     const cases = [...new Map(rows.map((r) => [r.id, r])).values()];
     if (cases.length !== 1) {
       await conn.commit();

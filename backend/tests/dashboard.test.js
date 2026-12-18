@@ -128,7 +128,7 @@ describe('GET /api/dashboard/stats', () => {
     expect(d.cars.arrived_change_pct).toBeNull();
     expect(d.cars.by_channel).toEqual(expect.arrayContaining([{ channel: 'facebook', count: 1 }, { channel: 'unknown', count: 1 }]));
     expect(d.daily).toHaveLength(31);
-    expect(d.daily.find((x) => x.date === '2001-03-10')).toEqual({ date: '2001-03-10', closed: false, arrived: 3, worked: 2, pending: 1, booked: 1, bills: 1 });
+    expect(d.daily.find((x) => x.date === '2001-03-10')).toEqual({ date: '2001-03-10', closed: false, arrived: 3, worked: 2, pending: 1, booked: 1, bills: 1, came_in: 0, not_done: 0 });
     expect(d.daily.find((x) => x.date === '2001-03-15').booked).toBe(0); // a moved appointment is not counted
   });
 
@@ -198,6 +198,8 @@ describe('the same dates last year', () => {
 describe('monthly sales target', () => {
   test('cars that came in: counted on the day they came, moved or not, done or not', async () => {
     const before = (await request(app).get('/api/dashboard/target').set(as(office))).body.data;
+    const day = { from: before.today, to: before.today };
+    const beforeDaily = (await stats(office, day)).body.data.daily[0];
     const ids = [];
     for (const [status, history] of [['delivered', null], ['rejected', null], ['carout', 'rejected'], ['scheduled', null], ['quoted', null]]) {
       // job_date of another day: a car moved there (รถค้างส่ง) still counts on the day it came in
@@ -213,6 +215,9 @@ describe('monthly sales target', () => {
     const diff = (k) => after.cars_today[k] - before.cars_today[k];
     expect([diff('came_in'), diff('worked'), diff('not_done'), diff('later'), diff('waiting')]).toEqual([5, 1, 2, 1, 1]);
     expect(after.cars_month.came_in - before.cars_month.came_in).toBe(5);
+    // the daily chart counts them on the same day
+    const afterDaily = (await stats(office, day)).body.data.daily[0];
+    expect([afterDaily.came_in - beforeDaily.came_in, afterDaily.not_done - beforeDaily.not_done]).toEqual([5, 2]);
     await pool.query('DELETE FROM job_status_history WHERE job_id IN (?)', [ids]);
   });
 
