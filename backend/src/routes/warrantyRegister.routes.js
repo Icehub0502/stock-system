@@ -70,7 +70,9 @@ async function loadWarrantyRows(shopId, { vehicleId } = {}) {
 // every number of the branch, with the receipt it ended up on
 async function loadNumbers(shopId) {
   const [rows] = await pool.query(
-    `SELECT n.id, n.warranty_no, n.job_id, n.created_by, n.voided_at, n.voided_by,
+    `SELECT n.id, n.warranty_no, n.job_id, n.created_by, n.voided_at, n.voided_by, n.dup_seq,
+            n.rack_code, n.item_text, n.customer_text, n.note, n.source,
+            DATE_FORMAT(n.sold_date, '%Y-%m-%d') AS sold_date,
             COALESCE(n.receipt_id, q.converted_receipt_id) AS resolved_receipt_id,
             j.job_no, rc.receipt_no, c.customer_name, c.phone, v.license_plate, v.brand, v.model,
             DATE_FORMAT(COALESCE(j.job_date, rc.receipt_date), '%Y-%m-%d') AS job_date
@@ -81,7 +83,7 @@ async function loadNumbers(shopId) {
      LEFT JOIN customers c ON c.id = COALESCE(j.customer_id, rc.customer_id) AND c.shop_id = n.shop_id
      LEFT JOIN vehicles v ON v.id = COALESCE(j.vehicle_id, rc.vehicle_id) AND v.shop_id = n.shop_id
      WHERE n.shop_id = ?
-     ORDER BY n.warranty_no DESC`,
+     ORDER BY n.warranty_no DESC, n.dup_seq DESC`,
     [shopId]
   );
   return rows;
@@ -240,6 +242,14 @@ router.post('/assign', async (req, res) => {
     }
 
     let warrantyNo = typed;
+    if (typed !== null) {
+      // the sheet's second car on a number holds it too, even when the first row has moved
+      const [[taken]] = await conn.query(
+        'SELECT voided_at FROM warranty_numbers WHERE shop_id = ? AND warranty_no = ? ORDER BY voided_at IS NULL DESC LIMIT 1',
+        [req.shopId, typed]
+      );
+      if (taken) return await fail(409, taken.voided_at ? 'เลขนี้ถูกยกเลิกแล้ว ใช้ซ้ำไม่ได้' : 'เลขนี้ถูกใช้ไปแล้ว');
+    }
     if (warrantyNo === null) {
       const { next } = await nextNumber(conn, req.shopId);
       if (next === null) return await fail(400, 'สาขานี้ยังไม่ได้ตั้งเลขเริ่มต้น ให้ผู้จัดการตั้งที่หน้าทะเบียนประกันก่อน');
@@ -267,10 +277,11 @@ router.post('/assign', async (req, res) => {
   }
 });
 
-const NUMBER_STATUSES = ['used', 'waiting', 'void', 'unused'];
+const NUMBER_STATUSES = ['used', 'waiting', 'sheet', 'void', 'unused'];
 
 // เลขประกันแร็ค: every number of the branch on its own, newest first, with the car and the bill it is on.
-// status: used (on a receipt), waiting (on a job, no receipt yet), void, unused (on nothing, e.g. its job was removed)
+// status: used (on a receipt), waiting (on a job, no receipt yet), sheet (from the old Excel sheet, on no job here), void,
+// unused (on nothing, e.g. its job was removed)
 router.get('/numbers', async (req, res) => {
   const q = String(req.query.q ?? '').trim().toLowerCase().slice(0, 100);
   const statusFilter = String(req.query.status ?? '');
@@ -281,15 +292,22 @@ router.get('/numbers', async (req, res) => {
       branchCodeOf(req.shopId),
       nextNumber(pool, req.shopId),
     ]);
+    const perNumber = new Map(); // a number the old sheet gave to two cars
+    numbers.forEach((n) => perNumber.set(n.warranty_no, (perNumber.get(n.warranty_no) || 0) + 1));
     const rows = numbers.map((n) => ({
       id: n.id,
       warranty_no: n.warranty_no,
       warranty_label: numberLabel(branchCode, n.warranty_no),
-      status: n.voided_at ? 'void' : n.resolved_receipt_id ? 'used' : n.job_id ? 'waiting' : 'unused',
+      status: n.voided_at ? 'void' : n.resolved_receipt_id ? 'used' : n.job_id ? 'waiting' : n.source ? 'sheet' : 'unused',
       job_id: n.job_id,
       job_no: n.job_no,
       receipt_no: n.receipt_no,
-      date: n.job_date,
+      date: n.job_date || n.sold_date,
+      rack_code: n.rack_code,
+      item_text: n.item_text,
+      customer_text: n.customer_text,
+      note: n.note,
+      shared: (perNumber.get(n.warranty_no) || 0) > 1,
       customer_name: n.customer_name,
       phone: n.phone,
       license_plate: n.license_plate,
@@ -299,11 +317,12 @@ router.get('/numbers', async (req, res) => {
       voided_at: n.voided_at,
       voided_by: n.voided_by,
     }));
-    const counts = { used: 0, waiting: 0, void: 0, unused: 0 };
+    const counts = { used: 0, waiting: 0, sheet: 0, void: 0, unused: 0 };
     rows.forEach((row) => { counts[row.status] += 1; });
     let list = statusFilter ? rows.filter((row) => row.status === statusFilter) : rows;
     if (q) {
-      list = list.filter((row) => [row.warranty_label, String(row.warranty_no), row.license_plate, row.customer_name, row.phone, row.job_no, row.receipt_no]
+      list = list.filter((row) => [row.warranty_label, String(row.warranty_no), row.license_plate, row.customer_name, row.phone, row.job_no,
+        row.receipt_no, row.rack_code, row.item_text, row.customer_text, row.note]
         .some((text) => String(text ?? '').toLowerCase().includes(q)));
     }
     res.json({
@@ -327,7 +346,7 @@ router.put('/numbers/:id', requireManager, async (req, res) => {
   }
   try {
     const [[current]] = await pool.query(
-      'SELECT id, warranty_no, job_id, receipt_id, voided_at FROM warranty_numbers WHERE id = ? AND shop_id = ?',
+      'SELECT id, warranty_no, job_id, receipt_id, voided_at, dup_seq FROM warranty_numbers WHERE id = ? AND shop_id = ?',
       [id, req.shopId]
     );
     if (!current) return res.status(404).json({ error: 'ไม่พบเลขนี้' });
@@ -335,11 +354,11 @@ router.put('/numbers/:id', requireManager, async (req, res) => {
     res.locals.activityBefore = current; // the old number, for the activity log
     if (current.warranty_no === warrantyNo) return res.json({ success: true });
     const [[taken]] = await pool.query(
-      'SELECT voided_at FROM warranty_numbers WHERE shop_id = ? AND warranty_no = ?',
+      'SELECT voided_at FROM warranty_numbers WHERE shop_id = ? AND warranty_no = ? ORDER BY voided_at IS NULL DESC LIMIT 1',
       [req.shopId, warrantyNo]
     );
     if (taken) return res.status(409).json({ error: taken.voided_at ? 'เลขนี้ถูกยกเลิกแล้ว ใช้ซ้ำไม่ได้' : 'เลขนี้ถูกใช้ไปแล้ว' });
-    await pool.execute('UPDATE warranty_numbers SET warranty_no = ? WHERE id = ? AND shop_id = ? AND voided_at IS NULL', [warrantyNo, id, req.shopId]);
+    await pool.execute('UPDATE warranty_numbers SET warranty_no = ?, dup_seq = 0 WHERE id = ? AND shop_id = ? AND voided_at IS NULL', [warrantyNo, id, req.shopId]);
     const branchCode = await branchCodeOf(req.shopId);
     res.json({ success: true, warranty_no: warrantyNo, warranty_label: numberLabel(branchCode, warrantyNo) });
   } catch (err) {

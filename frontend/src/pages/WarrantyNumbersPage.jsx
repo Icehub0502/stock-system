@@ -10,6 +10,7 @@ const FILTERS = [
   { key: '', label: 'ทั้งหมด' },
   { key: 'used', label: 'ออกใบเสร็จแล้ว' },
   { key: 'waiting', label: 'รอออกใบเสร็จ' },
+  { key: 'sheet', label: 'จากไฟล์ Excel เดิม' },
   { key: 'unused', label: 'ไม่ได้ผูกกับงาน' },
   { key: 'void', label: 'ยกเลิกแล้ว' },
 ];
@@ -17,6 +18,7 @@ const FILTERS = [
 const STATUS = {
   used: { label: 'ออกใบเสร็จแล้ว', className: 'wr-status-active' },
   waiting: { label: 'รอออกใบเสร็จ', className: 'wr-status-soon' },
+  sheet: { label: 'จากไฟล์ Excel เดิม', className: 'wr-status-none' },
   unused: { label: 'ไม่ได้ผูกกับงาน', className: 'wr-status-none' },
   void: { label: 'ยกเลิกแล้ว', className: 'wr-status-expired' },
 };
@@ -80,13 +82,14 @@ export default function WarrantyNumbersPage() {
   };
 
   const voidNumber = (row) => {
-    const car = row.license_plate ? ` (รถ ${row.license_plate})` : '';
+    const plate = row.license_plate || row.customer_text;
+    const car = plate ? ` (รถ ${plate})` : '';
     if (!window.confirm(`ยกเลิกเลข ${row.warranty_label}${car}?\nเลขที่ยกเลิกแล้วจะใช้ซ้ำไม่ได้ และแก้กลับไม่ได้`)) return;
     act(() => client.post(`/warranty-register/numbers/${row.id}/void`), `ยกเลิกเลข ${row.warranty_label} แล้ว`);
   };
 
   const counts = data?.counts || {};
-  const all = (counts.used || 0) + (counts.waiting || 0) + (counts.unused || 0) + (counts.void || 0);
+  const all = Object.values(counts).reduce((sum, n) => sum + n, 0);
   return (
     <div className="quotation-page">
       <div className="quotation-header">
@@ -98,7 +101,7 @@ export default function WarrantyNumbersPage() {
           <input
             type="text"
             className="search-input"
-            placeholder="ค้นหาเลขประกัน ทะเบียน ชื่อ เบอร์ เลขบิล"
+            placeholder="ค้นหาเลขประกัน รหัสแร็ค รุ่นรถ ทะเบียน ชื่อ เบอร์ เลขบิล"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -133,6 +136,7 @@ export default function WarrantyNumbersPage() {
             <thead>
               <tr>
                 <th>เลขประกัน</th>
+                <th>รหัสแร็ค / รายการ</th>
                 <th>รถ</th>
                 <th>ลูกค้า</th>
                 <th>ใบงาน / ใบเสร็จ</th>
@@ -145,9 +149,15 @@ export default function WarrantyNumbersPage() {
                 <tr key={row.id}>
                   <td data-label="เลขประกัน">
                     <b>{row.warranty_label}</b>
-                    <small className="wr-sub">ออกโดย {row.created_by || '-'}</small>
+                    {row.created_by && <small className="wr-sub">ออกโดย {row.created_by}</small>}
+                    {row.shared && <small className="wr-sub wr-shared">เลขนี้ใช้กับรถ 2 คัน</small>}
                   </td>
-                  <td data-label="รถ">{row.license_plate || '-'}<small className="wr-sub">{[row.brand, row.model].filter(Boolean).join(' ')}</small></td>
+                  <td data-label="รหัสแร็ค / รายการ">
+                    {row.rack_code || '-'}
+                    {row.item_text && <small className="wr-sub">{row.item_text}</small>}
+                    {row.note && <small className="wr-sub">หมายเหตุ: {row.note}</small>}
+                  </td>
+                  <td data-label="รถ">{row.license_plate || row.customer_text || '-'}<small className="wr-sub">{[row.brand, row.model].filter(Boolean).join(' ')}</small></td>
                   <td data-label="ลูกค้า">{row.customer_name || '-'}<small className="wr-sub">{row.phone || ''}</small></td>
                   <td data-label="ใบงาน / ใบเสร็จ">
                     {row.job_id ? <Link to={`/jobs/${row.job_id}`}>{row.job_no || 'ดูงาน'}</Link> : '-'}

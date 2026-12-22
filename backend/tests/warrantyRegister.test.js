@@ -290,6 +290,50 @@ describe('/api/warranty-register', () => {
     expect((await change(managerToken, info.number_id, target + 1)).status).toBe(400);
   });
 
+  test('numbers from the old Excel sheet show what the sheet said, and a number it gave two cars stays taken', async () => {
+    const no = startNo + 800;
+    const code = `RT-${suffix}`;
+    const [first] = await pool.query(
+      `INSERT INTO warranty_numbers (shop_id, warranty_no, dup_seq, rack_code, item_text, customer_text, note, sold_date, source)
+       VALUES (1, ?, 0, ?, 'Vios แร็ค Oem', '1กข1234', 'ปีกนก L+R', '2026-09-10', 'excel')`,
+      [no, code]
+    );
+    await pool.query(
+      `INSERT INTO warranty_numbers (shop_id, warranty_no, dup_seq, rack_code, item_text, customer_text, source)
+       VALUES (1, ?, 1, ?, 'Altis แร็ค Oem', '2กค5678', 'excel')`,
+      [no, code]
+    );
+    const listed = await as(officeToken, request(app).get('/api/warranty-register/numbers')).query({ q: code });
+    expect(listed.status).toBe(200);
+    expect(listed.body.data.rows).toHaveLength(2);
+    expect(listed.body.data.rows.every((r) => r.status === 'sheet' && r.shared && r.warranty_no === no)).toBe(true);
+    expect(listed.body.data.rows.find((r) => r.id === first.insertId))
+      .toMatchObject({ rack_code: code, item_text: 'Vios แร็ค Oem', customer_text: '1กข1234', note: 'ปีกนก L+R', date: '2026-09-10' });
+    expect((await as(officeToken, request(app).get('/api/warranty-register/numbers')).query({ status: 'sheet' })).body.data.counts.sheet).toBeGreaterThanOrEqual(2);
+
+    // the number cannot be typed on a new job, even after its first car moves to another number
+    const job = await makeJob([{ product_name: 'แร็ค OEM' }]);
+    expect((await assign(managerToken, { job_id: job, warranty_no: no })).status).toBe(409);
+    const moved = await as(managerToken, request(app).put(`/api/warranty-register/numbers/${first.insertId}`)).send({ warranty_no: no + 1 });
+    expect(moved.status).toBe(200);
+    expect((await assign(managerToken, { job_id: job, warranty_no: no })).status).toBe(409);
+    const [[row]] = await pool.query('SELECT warranty_no, dup_seq FROM warranty_numbers WHERE id = ?', [first.insertId]);
+    expect(row).toEqual({ warranty_no: no + 1, dup_seq: 0 });
+  });
+
+  test('reading the sheet: plates, short Buddhist-era years and typed dates', () => {
+    const { plateKey, parseSheetDate } = require('../scripts/import-warranty-sheet');
+    expect(plateKey('4 ขฐ 1992')).toBe('4ขฐ1992');
+    expect(plateKey('กข-1234 กรุงเทพมหานคร')).toBe('กข1234');
+    expect(plateKey('ช่างต้น')).toBe(null);
+    expect(parseSheetDate(46281).date).toBe('2026-09-16');
+    expect(parseSheetDate(25547).date).toBe('2026-12-10');
+    expect(parseSheetDate('28/112026').date).toBe('2026-11-28');
+    expect(parseSheetDate('6/6/206').date).toBe('2026-06-06');
+    expect(parseSheetDate('2/10//2026').date).toBe('2026-10-02');
+    expect(parseSheetDate('ไม่รู้')).toEqual({ date: null, raw: 'ไม่รู้' });
+  });
+
   test('access: technicians are out, and another shop cannot reach this job', async () => {
     expect((await as(techToken, request(app).get('/api/warranty-register'))).status).toBe(403);
     expect((await of(officeToken, {})).status).toBe(400);
