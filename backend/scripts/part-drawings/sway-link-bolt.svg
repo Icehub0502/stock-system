@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 420 300">
+  <!-- Sway bar link bolt (สกรูกันโคลง), a left + right pair: a long bolt with a nut at each end, cup washers,
+       rubber bushes on both sides and a spacer tube in the middle. Original line drawing. -->
+  <defs>
+    <g id="link" stroke="#111" stroke-linejoin="round" stroke-linecap="round">
+      <!-- bolt with threaded ends showing past the nuts -->
+      <rect x="0" y="-6" width="320" height="12" rx="3" fill="#fff" stroke-width="5"/>
+      <path d="M4 -6 v12 M9 -6 v12 M311 -6 v12 M316 -6 v12" fill="none" stroke-width="2.5"/>
+      <!-- spacer tube -->
+      <rect x="122" y="-12" width="76" height="24" rx="3" fill="#fff" stroke-width="5"/>
+      <!-- rubber bushes (grey = rubber), two each side, with a ridge line -->
+      <g fill="#c4c4c4" stroke-width="5">
+        <rect x="47" y="-31" width="30" height="62" rx="9"/>
+        <rect x="80" y="-31" width="30" height="62" rx="9"/>
+        <rect x="210" y="-31" width="30" height="62" rx="9"/>
+        <rect x="243" y="-31" width="30" height="62" rx="9"/>
+      </g>
+      <path d="M62 -22 v44 M95 -22 v44 M225 -22 v44 M258 -22 v44" fill="none" stroke-width="2.5"/>
+      <!-- cup washers, dished toward the rubber -->
+      <g fill="#fff" stroke-width="4.5">
+        <path d="M34 -38 Q46 0 34 38 L41 38 Q53 0 41 -38 Z"/>
+        <path d="M121 -38 Q109 0 121 38 L114 38 Q102 0 114 -38 Z"/>
+        <path d="M199 -38 Q211 0 199 38 L206 38 Q218 0 206 -38 Z"/>
+        <path d="M286 -38 Q274 0 286 38 L279 38 Q267 0 279 -38 Z"/>
+      </g>
+      <!-- hex nuts, two faces seen from the side -->
+      <g fill="#fff" stroke-width="5">
+        <rect x="12" y="-19" width="20" height="38" rx="2"/>
+        <rect x="288" y="-19" width="20" height="38" rx="2"/>
+      </g>
+      <path d="M12 0 h20 M288 0 h20" fill="none" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <use xlink:href="#link" href="#link" transform="translate(50 95)"/>
+  <use xlink:href="#link" href="#link" transform="translate(50 205)"/>
+</svg>

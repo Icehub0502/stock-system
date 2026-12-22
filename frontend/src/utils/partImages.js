@@ -54,7 +54,9 @@ const RULES = [
   // the name starts with it, so "เพลาขับมือสอง ซีลเพลา" stays a drive shaft.
   [/^(เปลี่ยน|ชุด)?(ซี[ลน]|โอริง|ยาง(ฝาวา|เบ้าหัวฉีด))/, 'ซีลเฟืองท้าย'],
 
-  // Sway bar
+  // Sway bar. The link bolt with its rubbers (สกรูกันโคลง) only when the line starts with it: in
+  // "บูสคานหลังทุกตัว + สกรูกันโครงหลัง + …" the bushing is the job.
+  [re(`^(ชุด|เปลี่ยน)?(สกรู|สลัก|น็อต)${SWAY}`), 'สกรูกันโคลง'],
   [re(`ลูกหมาก${SWAY}หลัง`), 'ลูกหมากกันโคลงหลัง'],
   [re(`ลูกหมาก${SWAY}`), 'ลูกหมากกันโคลงหน้า'],
   [re(`(ยางรัด|ยาง|ลูกยาง|${BUSH}|${BUSH}เหล็ก)${SWAY}หลัง`), 'ยางรัดกันโคลงหลัง'],

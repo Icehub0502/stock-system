@@ -74,6 +74,7 @@ const SVG_DRAWN = {
   'ฝาปิดโช้ค': 'strut-cap.svg',
   'แป้นรองสปริง': 'spring-seat.svg',
   'ยางหูโช้ค': 'shock-bushes.svg',
+  'สกรูกันโคลง': 'sway-link-bolt.svg',
 };
 
 // Kit pictures put together from the finished thumbs above (owner's request,
