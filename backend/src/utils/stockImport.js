@@ -12,9 +12,10 @@
 const crypto = require('crypto');
 const { positionsFor, positionLabel } = require('./stockPositions');
 const { parseQty, parseFitments, replaceFitments, parseNewStockItem, insertStockItem, primaryCode } = require('./stockItemCreate');
+const { resolveItemSupplier, MAX_SUPPLIER_NAME } = require('./supplierLookup');
 
 const MAX_ROWS = 10000;
-const LIMITS = { code: 100, description: 500, location: 30 };
+const LIMITS = { code: 100, description: 500, location: 30, ref_code: 100, supplier: MAX_SUPPLIER_NAME };
 
 const DIMENSIONS = [
   { flag: 'has_axles', labels: ['หน้า', 'หลัง'] },
@@ -65,10 +66,13 @@ function textToFitments(value) {
 async function loadItems(db, shopId, { lock = false } = {}) {
   const [items] = await db.query(
     `SELECT id, category_id, oem_code, description, has_sides, has_axles, has_levels, stock_qty, min_stock, location,
-            is_active, merged_into_id
+            ref_code, supplier_id, is_active, merged_into_id
      FROM stock_items WHERE shop_id = ? ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
     [shopId]
   );
+  // read apart from the items, so locking the items does not lock the suppliers
+  const [suppliers] = await db.query('SELECT id, name FROM suppliers WHERE shop_id = ?', [shopId]);
+  const supplierName = new Map(suppliers.map((s) => [s.id, s.name]));
   const [positions] = await db.query(
     `SELECT p.item_id, p.position, p.qty, p.oem_code FROM stock_item_positions p
      JOIN stock_items i ON i.id = p.item_id WHERE i.shop_id = ? AND i.is_active = 1${lock ? ' FOR UPDATE' : ''}`,
@@ -92,6 +96,7 @@ async function loadItems(db, shopId, { lock = false } = {}) {
     categories,
     items: items.map((i) => ({
       ...i,
+      supplier_name: supplierName.get(i.supplier_id) || '',
       positions: positionsFor(i.has_sides, i.has_axles, i.has_levels).map((position) => {
         const row = positionRows.get(`${i.id}|${position}`);
         return { position, qty: row ? row.qty : 0, oem_code: row?.oem_code || '' };
@@ -109,6 +114,8 @@ function itemToRows(item, categoryName) {
     description: item.description,
     min_stock: String(item.min_stock),
     location: item.location || '',
+    ref_code: item.ref_code || '',
+    supplier: item.supplier_name || '',
     fitments: fitmentsToText(item.fitments),
   };
   const parts = item.positions.length > 0 ? item.positions : [{ position: '', qty: item.stock_qty, oem_code: item.oem_code }];
@@ -130,7 +137,7 @@ async function exportRows(db, shopId) {
 
 // ---------- reading the file ----------
 
-const FIELDS = ['id', 'category', 'position', 'code', 'description', 'qty', 'min_stock', 'location', 'fitments'];
+const FIELDS = ['id', 'category', 'position', 'code', 'description', 'qty', 'min_stock', 'location', 'ref_code', 'supplier', 'fitments'];
 const clean = (value) => String(value ?? '').replace(/\r\n?/g, '\n').trim();
 
 // body rows → [{ row (line in Excel), ...FIELDS as trimmed text }] or null when it is not a list of objects
@@ -151,8 +158,9 @@ function parseRows(raw) {
 
 const FIELD_LABEL = {
   category: 'หมวด', description: 'รายละเอียด', min_stock: 'แจ้งเตือนเมื่อเหลือ', location: 'ที่เก็บ', fitments: 'ใช้กับรถ', code: 'รหัสอะไหล่', qty: 'จำนวน',
+  ref_code: 'รหัสอ้างอิง', supplier: 'ผู้ขาย',
 };
-const ITEM_FIELDS = ['category', 'description', 'min_stock', 'location', 'fitments'];
+const ITEM_FIELDS = ['category', 'description', 'min_stock', 'location', 'ref_code', 'supplier', 'fitments'];
 const NUMBER_FIELDS = new Set(['qty', 'min_stock']);
 const same = (field, a, b) => (NUMBER_FIELDS.has(field) && a !== '' && b !== '' ? Number(a) === Number(b) : a === b);
 const tooLong = (field, value) => (LIMITS[field] && value.length > LIMITS[field]
@@ -301,9 +309,12 @@ function buildPlan({ rows, base, current }) {
     const pickField = (field) => group.rows.find((r) => r[field])?.[field] || '';
     const category = findCategory(first.row, first.category);
     const location = pickField('location');
+    const refCode = pickField('ref_code');
+    const supplier = pickField('supplier');
     const description = first.description;
     group.rows.forEach((r) => {
-      [tooLong('code', r.code), tooLong('description', r.description), tooLong('location', r.location)]
+      [tooLong('code', r.code), tooLong('description', r.description), tooLong('location', r.location),
+        tooLong('ref_code', r.ref_code), tooLong('supplier', r.supplier)]
         .filter(Boolean).forEach((message) => fail(r.row, message));
       if (r.qty && parseQty(r.qty) === null) fail(r.row, 'จำนวนต้องเป็นเลขจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
       if (r.min_stock && parseQty(r.min_stock) === null) fail(r.row, 'แจ้งเตือนเมื่อเหลือ ต้องเป็นเลขจำนวนเต็มตั้งแต่ 0 ขึ้นไป');
@@ -319,6 +330,9 @@ function buildPlan({ rows, base, current }) {
       description,
       min_stock: pickField('min_stock') || 1,
       fitments: fit.fitments,
+      location,
+      ref_code: refCode,
+      supplier_name: supplier,
       ...(group.flags ? {
         ...group.flags,
         codes: Object.fromEntries(group.rows.map((r) => [at(r), r.code])),
@@ -326,7 +340,7 @@ function buildPlan({ rows, base, current }) {
       } : { oem_code: first.code, stock_qty: first.qty || 0 }),
     });
     if (parsed.error) { fail(first.row, parsed.error); continue; }
-    creates.push({ row: first.row, item: parsed.item, location, category: category.name });
+    creates.push({ row: first.row, item: parsed.item, category: category.name });
   }
 
   // ---- one code once per category, against the items as they will be after this import ----
@@ -410,6 +424,12 @@ async function applyPlan(conn, { plan, shopId, userId, fileName }) {
     if (u.fields.description !== undefined) put('description', u.fields.description);
     if (u.fields.min_stock !== undefined) put('min_stock', u.fields.min_stock);
     if (u.fields.location !== undefined) put('location', u.fields.location || null);
+    if (u.fields.ref_code !== undefined) put('ref_code', u.fields.ref_code || null);
+    if (u.fields.supplier !== undefined) {
+      const supplier = await resolveItemSupplier(conn, shopId, u.fields.supplier);
+      if (supplier.error) throw new Error(supplier.error); // length checked in buildPlan
+      put('supplier_id', supplier.id);
+    }
     if (u.primaryCode) put('oem_code', u.primaryCode);
     if (set.length > 0) {
       await conn.execute(`UPDATE stock_items SET ${set.join(', ')} WHERE id = ? AND shop_id = ?`, [...params, u.itemId, shopId]);
@@ -449,10 +469,10 @@ async function applyPlan(conn, { plan, shopId, userId, fileName }) {
     }
   }
 
-  for (const { item, location } of plan.creates) {
+  for (const { item } of plan.creates) {
+    // location, reference number and supplier are part of item (parseNewStockItem)
     const created = await insertStockItem(conn, { shopId, userId, item });
     if (created.error) throw new Error(created.error); // checked in buildPlan on the same locked rows
-    await conn.execute('UPDATE stock_items SET location = ? WHERE id = ? AND shop_id = ?', [location || null, created.itemId, shopId]);
   }
   return { importId, summary };
 }

@@ -186,6 +186,10 @@ function CarForm({
           <p className="ajm-quote-pick-title">
             📋 รถคันนี้มีใบเสนอราคาเดิมค้างอยู่ {car.openQuotations.length} ใบ — เลือกใบที่จะดึงเข้าคิวนี้ (รายการเดิมจะติดมาด้วย ไม่ต้องพิมพ์ใหม่)
           </p>
+          {/* a pulled-in bill makes the car a quotation job: the board no longer offers "ลูกค้าเก่าแก้งาน" */}
+          <p className="ajm-quote-pick-note">
+            ⚠️ ถ้าลูกค้าเก่ากลับมาแก้งาน ไม่ต้องเลือกใบไหน — ไปกด "ลูกค้าเก่าแก้งาน" ที่ขั้นตรวจเช็คแทน
+          </p>
           {car.openQuotations.map((q) => (
             <label key={q.id} className={`ajm-quote-option${car.pullInId === q.id ? ' is-on' : ''}`}>
               <input

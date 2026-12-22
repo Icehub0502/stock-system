@@ -159,6 +159,15 @@ async function migrateStockControl(conn) {
     await conn.query("ALTER TABLE stock_items ADD COLUMN count_unit ENUM('piece','pair') DEFAULT NULL");
   }
 
+  // ref_code: the shop's own or the supplier's reference number for an item (typed by staff, searchable)
+  // supplier_id: the supplier the item is usually bought from (suppliers of the same branch; NULL = not set)
+  if (!(await hasColumn(conn, 'stock_items', 'ref_code'))) {
+    await conn.query(`ALTER TABLE stock_items
+      ADD COLUMN ref_code VARCHAR(100) DEFAULT NULL,
+      ADD COLUMN supplier_id INT DEFAULT NULL,
+      ADD INDEX idx_stock_items_supplier (shop_id, supplier_id)`);
+  }
+
   // why a car was delivered with parts of its bill never paid out of the stock (asked on delivery)
   if (!(await hasColumn(conn, 'job_status_history', 'note'))) {
     await conn.query('ALTER TABLE job_status_history ADD COLUMN note VARCHAR(255) DEFAULT NULL');

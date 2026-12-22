@@ -16,6 +16,9 @@ const COLUMNS = [
   { field: 'qty', title: 'จำนวน', width: 9 },
   { field: 'min_stock', title: 'แจ้งเตือนเมื่อเหลือ', width: 16 },
   { field: 'location', title: 'ที่เก็บ', width: 12 },
+  // added later: a file exported before these columns existed still imports (they read as empty)
+  { field: 'ref_code', title: 'รหัสอ้างอิง', width: 18, optional: true },
+  { field: 'supplier', title: 'ผู้ขาย', width: 18, optional: true },
   { field: 'fitments', title: 'ใช้กับรถ', width: 60 },
 ];
 const NUMBER_FIELDS = new Set(['qty', 'min_stock']);
@@ -31,13 +34,14 @@ const GUIDE_TEXT = [
   ['6. ช่อง "ใช้กับรถ" พิมพ์แบบ TOYOTA | VIGO | 2005-2015 ถ้ามีหลายรุ่นคั่นด้วย ; (ปี ค.ศ. ไม่ใส่ก็ได้)'],
   ['7. ถ้ายอดในระบบเปลี่ยนหลัง Export เช่น มีการเบิกของ ระบบจะไม่เขียนทับยอดนั้น และแจ้งให้เห็น'],
   ['8. Export ไฟล์ใหม่ทุกครั้งก่อนแก้ อย่าใช้ไฟล์เก่าที่ค้างไว้หลายวัน'],
+  ['9. ช่อง "ผู้ขาย" พิมพ์ชื่อร้านที่ซื้อของนี้ เช่น BBTECT หรือ รัตนา ถ้าเป็นชื่อใหม่ ระบบจะเพิ่มร้านนั้นให้เอง'],
   [],
   ['หมวดที่ใช้ได้ (พิมพ์ให้ตรง)'],
 ];
 
 function cellFor(field, value) {
   if (NUMBER_FIELDS.has(field) && value !== '') return { t: 'n', v: Number(value) };
-  return { t: 's', v: value, ...(field === 'code' ? { z: '@' } : {}) };
+  return { t: 's', v: value, ...(field === 'code' || field === 'ref_code' ? { z: '@' } : {}) };
 }
 
 function rowsToSheet(XLSX, rows, emptyRows = 0) {
@@ -91,13 +95,14 @@ function readSheet(XLSX, sheet) {
     if (found.code !== undefined) { header = r; columnOf = found; }
   }
   if (header < 0) return null;
-  const missing = COLUMNS.filter(({ field }) => columnOf[field] === undefined);
+  const missing = COLUMNS.filter(({ field, optional }) => !optional && columnOf[field] === undefined);
   if (missing.length > 0) throw new Error(`ไฟล์นี้ไม่มีคอลัมน์ ${missing.map((m) => m.title).join(', ')} — ใช้ไฟล์จากปุ่ม Export Excel`);
 
   const rows = [];
   for (let r = header + 1; r <= range.e.r; r += 1) {
     const row = { row: r + 1 };
     COLUMNS.forEach(({ field }) => {
+      if (columnOf[field] === undefined) { row[field] = ''; return; }
       const cell = cellAt(r, columnOf[field]);
       if (cell?.t === 'e') throw new Error(`แถว ${r + 1}: ช่อง "${COLUMNS.find((c) => c.field === field).title}" มีสูตรที่คำนวณไม่ได้`);
       if (field === 'code' && cell?.t === 'n' && XLSX.SSF.is_date(cell.z || '')) {

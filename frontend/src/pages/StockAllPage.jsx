@@ -15,6 +15,7 @@ const emptyFitment = { brand: '', model: '', year_from: '', year_to: '' };
 const emptyForm = {
   category_id: '', oem_code: '', description: '', has_sides: false, has_axles: false, has_levels: false,
   stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, count_unit: '', fitments: [], qty_reason: '', qty_note: '', location: '',
+  ref_code: '', supplier_name: '',
 };
 // why a manager changes a quantity by hand (backend QTY_REASONS); staff change stock through bills, deductions and counts
 const QTY_REASONS = [
@@ -114,6 +115,7 @@ export default function StockAllPage() {
     : Number(form.stock_qty) !== editingItem.stock_qty);
   const [saving, setSaving] = useState(false);
   const [movements, setMovements] = useState([]);
+  const [suppliers, setSuppliers] = useState([]); // names offered in the ผู้ขาย box
 
   // ── เลือกหลายรายการเพื่อพิมพ์ป้าย QR (เหมือนหน้า StockRack เดิม) ──
   // หนึ่งรายการแยกตำแหน่งได้หลายป้าย (หนึ่งป้ายต่อรหัสอะไหล่ ของแต่ละตำแหน่ง) ป้ายพิมพ์ผ่าน
@@ -145,6 +147,16 @@ export default function StockAllPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // supplier names for the form, read each time it opens (a new name typed on a bill shows up)
+  useEffect(() => {
+    if (!showForm) return undefined;
+    let alive = true;
+    client.get('/suppliers')
+      .then((res) => { if (alive) setSuppliers(res.data.data.map((s) => s.name)); })
+      .catch(() => {}); // the box still takes a typed name
+    return () => { alive = false; };
+  }, [showForm]);
 
   // สั่งพิมพ์เมื่อโหลดป้ายเสร็จ (หน่วงเล็กน้อยให้รูป QR เรนเดอร์ก่อน) และล้างคิวหลังพิมพ์/ยกเลิก
   useEffect(() => {
@@ -265,6 +277,8 @@ export default function StockAllPage() {
       min_stock: item.min_stock,
       count_unit: UNIT_KEY[item.unit],
       location: item.location || '',
+      ref_code: item.ref_code || '',
+      supplier_name: item.supplier_name || '',
       fitments: item.fitments.map((f) => ({
         brand: f.brand, model: f.model, year_from: f.year_from ?? '', year_to: f.year_to ?? '',
       })),
@@ -304,6 +318,8 @@ export default function StockAllPage() {
         description: form.description,
         min_stock: Number(form.min_stock),
         location: form.location,
+        ref_code: form.ref_code,
+        supplier_name: form.supplier_name,
         count_unit: form.has_sides ? undefined : form.count_unit || UNIT_KEY[unitOf(form.description)],
         // แถวที่ยังไม่กรอกยี่ห้อ/รุ่นเลย (กด "เพิ่มรุ่นรถ" ค้างไว้) ไม่ส่งไป
         fitments: form.fitments.filter((f) => f.brand.trim() || f.model.trim()),
@@ -541,6 +557,8 @@ export default function StockAllPage() {
                     </div>
                   ))}
                   {item.location && <div className="stock-all-location">📍 {item.location}</div>}
+                  {item.ref_code && <div className="stock-all-location">อ้างอิง: {item.ref_code}</div>}
+                  {item.supplier_name && <div className="stock-all-location">ผู้ขาย: {item.supplier_name}</div>}
                 </td>
                 <td data-label="รายละเอียด">{item.description || '—'}</td>
                 <td data-label="ใช้กับรถ">
@@ -751,6 +769,17 @@ export default function StockAllPage() {
               <label>ที่เก็บ (เช่น ชั้น A-3) — ใบหยิบจะเรียงตามที่เก็บ</label>
               <input placeholder="เช่น A-3" value={form.location} maxLength={30}
                 onChange={(e) => setForm({ ...form, location: e.target.value })} />
+
+              <label>รหัสอ้างอิง</label>
+              <input placeholder="เช่น รหัสของร้านที่ซื้อ" value={form.ref_code} maxLength={100}
+                onChange={(e) => setForm({ ...form, ref_code: e.target.value })} />
+
+              <label>ผู้ขาย (ร้านที่ซื้อของนี้)</label>
+              <input placeholder="เช่น BBTECT, รัตนา — พิมพ์ชื่อใหม่ได้" value={form.supplier_name} maxLength={150}
+                list="stock-all-suppliers" onChange={(e) => setForm({ ...form, supplier_name: e.target.value })} />
+              <datalist id="stock-all-suppliers">
+                {suppliers.map((name) => <option key={name} value={name} />)}
+              </datalist>
 
               <label>แจ้งเตือนเมื่อต่ำกว่าหรือเท่ากับ</label>
               <input type="number" min="0" step="1" value={form.min_stock}

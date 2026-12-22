@@ -9,6 +9,7 @@ const {
 } = require('../utils/stockItemCreate');
 const { isPairItem, unitLabel, parseCountUnit } = require('../utils/stockUnit');
 const { suggestPairs, pairItems, unpairItem } = require('../utils/stockPair');
+const { resolveItemSupplier } = require('../utils/supplierLookup');
 const { MAX_ROWS, loadItems, exportRows, parseRows, buildPlan, describePlan, applyPlan } = require('../utils/stockImport');
 
 // สต๊อกรวม: หมวดหมู่ + รหัส OEM + รายละเอียด + จำนวน (ดู stock_items ใน db/init.js)
@@ -24,6 +25,7 @@ function parseId(value) {
 // tenant-ok: r is reached through i, and every query using this filters i by shop
 const ITEM_COLUMNS = `i.id, i.category_id, c.name AS category_name, i.oem_code,
   i.description, i.has_sides, i.has_axles, i.has_levels, i.count_unit, i.stock_qty, i.min_stock, i.location, i.updated_at,
+  i.ref_code, i.supplier_id, (SELECT s.name FROM suppliers s WHERE s.id = i.supplier_id AND s.shop_id = i.shop_id) AS supplier_name,
   (SELECT MAX(r.id) FROM stock_items r WHERE r.merged_into_id = i.id) AS paired_from_id`;
 
 // ---------- หมวดหมู่ ----------
@@ -104,11 +106,11 @@ router.get('/', async (req, res) => {
     const q = cleanText(req.query.q, 100);
     if (q) {
       const like = `%${q}%`;
-      where.push(`(i.oem_code LIKE ? OR i.description LIKE ?
+      where.push(`(i.oem_code LIKE ? OR i.description LIKE ? OR i.ref_code LIKE ?
         OR EXISTS (SELECT 1 FROM stock_item_positions p WHERE p.item_id = i.id AND p.oem_code LIKE ?)
         OR EXISTS (SELECT 1 FROM stock_item_fitments f WHERE f.item_id = i.id
                    AND CONCAT(f.brand, ' ', f.model) LIKE ?))`);
-      params.push(like, like, like, like);
+      params.push(like, like, like, like, like);
     }
     // tenant-ok: where[0] is "i.shop_id = ?"
     const [rows] = await pool.execute(
@@ -200,6 +202,9 @@ router.put('/:id', async (req, res) => {
   const minStock = parseQty(body.min_stock);
   // where it sits on the shelf; left as it is when not sent
   const location = body.location === undefined ? undefined : (cleanText(body.location, 30) || null);
+  // reference number and usual supplier (by name, added to the suppliers when new); left as they are when not sent
+  const refCode = body.ref_code === undefined ? undefined : (cleanText(body.ref_code, 100) || null);
+  const supplierName = body.supplier_name === undefined ? undefined : cleanText(body.supplier_name, 200);
   if (!id || !categoryId || minStock === null) {
     return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
   }
@@ -252,6 +257,15 @@ router.put('/:id', async (req, res) => {
       await conn.execute('UPDATE stock_items SET count_unit = ? WHERE id = ? AND shop_id = ?', [countUnit, id, req.shopId]);
     }
     if (location !== undefined) await conn.execute('UPDATE stock_items SET location = ? WHERE id = ? AND shop_id = ?', [location, id, req.shopId]);
+    if (refCode !== undefined) await conn.execute('UPDATE stock_items SET ref_code = ? WHERE id = ? AND shop_id = ?', [refCode, id, req.shopId]);
+    if (supplierName !== undefined) {
+      const supplier = await resolveItemSupplier(conn, req.shopId, supplierName);
+      if (supplier.error) {
+        await conn.rollback();
+        return res.status(400).json({ error: supplier.error });
+      }
+      await conn.execute('UPDATE stock_items SET supplier_id = ? WHERE id = ? AND shop_id = ?', [supplier.id, id, req.shopId]);
+    }
     for (const position of itemPositions) {
       await conn.execute(
         `INSERT INTO stock_item_positions (item_id, position, qty, oem_code) VALUES (?, ?, 0, ?)

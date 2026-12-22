@@ -256,3 +256,51 @@ test('two thousand rows are saved in one go', async () => {
   expect((await exported()).rows).toHaveLength(2000);
   expect(Date.now() - started).toBeLessThan(40000);
 }, 60000);
+
+test('reference number and supplier: typed on the form, searched, exported, and changed through Excel', async () => {
+  const supplierOf = async (name) => (await pool.query('SELECT id FROM suppliers WHERE shop_id = ? AND name = ?', [shop.shopId, name]))[0];
+
+  // the form: a new supplier name is added to the branch's suppliers
+  const id = await addItem({ oem_code: 'REF-1', ref_code: 'BB-778', supplier_name: 'BBTECT' });
+  expect(await supplierOf('BBTECT')).toHaveLength(1);
+  let item = await getItem(id);
+  expect(item).toMatchObject({ ref_code: 'BB-778', supplier_name: 'BBTECT' });
+  expect((await api('get', '?q=BB-778')).body.map((i) => i.id)).toEqual([id]);
+
+  // the same name in another spelling is the same supplier; an empty name clears it; not sent = kept
+  const put = (body) => api('put', `/${id}`).send({ category_id: cat, oem_code: 'REF-1', description: '', min_stock: 1, ...body });
+  expect((await put({ supplier_name: ' bbtect ' })).status).toBe(200);
+  expect(await supplierOf('BBTECT')).toHaveLength(1);
+  expect((await put({})).status).toBe(200);
+  expect(await getItem(id)).toMatchObject({ ref_code: 'BB-778', supplier_name: 'BBTECT' });
+  expect((await put({ ref_code: '', supplier_name: '' })).status).toBe(200);
+  item = await getItem(id);
+  expect(item.ref_code).toBeNull();
+  expect(item.supplier_name).toBeNull();
+  expect((await put({ supplier_name: 'x'.repeat(151) })).status).toBe(400);
+
+  // Excel: both columns are exported; a changed supplier is added when new; a new row carries them too
+  await put({ ref_code: 'R-1', supplier_name: 'BBTECT' });
+  const file = await exported();
+  expect(rowOf(file, id)).toMatchObject({ ref_code: 'R-1', supplier: 'BBTECT' });
+  Object.assign(rowOf(file, id), { ref_code: 'R-2', supplier: 'รัตนา' });
+  file.rows.push(newRow({ code: 'REF-2', qty: '1', ref_code: 'X-9', supplier: 'BBTECT' }));
+  const { plan } = await importFile(file);
+  expect(plan.changes.map((c) => c.field).sort()).toEqual(['ref_code', 'supplier']);
+  expect(await getItem(id)).toMatchObject({ ref_code: 'R-2', supplier_name: 'รัตนา' });
+  const added = (await api('get', '?q=REF-2')).body[0];
+  expect(added).toMatchObject({ ref_code: 'X-9', supplier_name: 'BBTECT' });
+
+  // a file from before these columns existed still imports and leaves them alone
+  const old = await exported();
+  old.rows.forEach((r) => { delete r.ref_code; delete r.supplier; });
+  old.base.forEach((r) => { delete r.ref_code; delete r.supplier; });
+  rowOf(old, id).description = 'แก้จากไฟล์เก่า';
+  await importFile(old);
+  expect(await getItem(id)).toMatchObject({ description: 'แก้จากไฟล์เก่า', ref_code: 'R-2', supplier_name: 'รัตนา' });
+});
+
+test('a location typed when adding an item is kept', async () => {
+  const id = await addItem({ oem_code: 'LOC-1', location: 'A-3' });
+  expect((await getItem(id)).location).toBe('A-3');
+});

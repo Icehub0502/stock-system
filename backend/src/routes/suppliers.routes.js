@@ -8,35 +8,10 @@
 const express = require('express');
 const pool = require('../db/pool');
 const { authenticate, requireManager } = require('../middleware/auth');
-const { normalizeName } = require('../utils/normalizeName');
+const { cleanName, findByName, findOrCreateSupplier } = require('../utils/supplierLookup');
 
 const router = express.Router();
 router.use(authenticate);
-
-function cleanName(value) {
-  return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-// the supplier of this branch with the same name in any spelling, if there is one
-async function findByName(db, shopId, name) {
-  const [rows] = await db.query('SELECT id, name, guide_categories, is_active FROM suppliers WHERE shop_id = ?', [shopId]);
-  const key = normalizeName(name);
-  return rows.find((r) => normalizeName(r.name) === key) || null;
-}
-
-// shared with the bill form: the id and stored name for a typed supplier name, created when it is new
-async function findOrCreateSupplier(db, shopId, rawName) {
-  const name = cleanName(rawName);
-  if (!name) return { error: 'กรุณาระบุชื่อร้านอะไหล่' };
-  if (name.length > 150) return { error: 'ชื่อร้านยาวเกินไป (ไม่เกิน 150 ตัวอักษร)' };
-  const existing = await findByName(db, shopId, name);
-  if (existing) {
-    if (!existing.is_active) await db.query('UPDATE suppliers SET is_active = 1 WHERE id = ? AND shop_id = ?', [existing.id, shopId]);
-    return { id: existing.id, name: existing.name };
-  }
-  const [result] = await db.query('INSERT INTO suppliers (shop_id, name) VALUES (?, ?)', [shopId, name]);
-  return { id: result.insertId, name };
-}
 
 router.get('/', async (req, res) => {
   try {
