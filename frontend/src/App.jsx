@@ -54,6 +54,7 @@ const VehicleServiceHistoryPage = lazy(() => import("./pages/VehicleServiceHisto
 const FollowUpPage = lazy(() => import("./pages/FollowUpPage"));
 const ClaimDocumentsPage = lazy(() => import("./pages/ClaimDocumentsPage"));
 const WarrantyRegisterPage = lazy(() => import("./pages/WarrantyRegisterPage"));
+const WarrantyNumbersPage = lazy(() => import("./pages/WarrantyNumbersPage"));
 const PriceListPage = lazy(() => import("./pages/PriceListPage"));
 const StockDeductionPage = lazy(() => import("./pages/StockDeductionPage"));
 const StockUsageReportPage = lazy(() => import("./pages/StockUsageReportPage"));
@@ -242,6 +243,14 @@ function AppRoutes() {
             element={
               <ProtectedRoute roles={["office"]}>
                 <WarrantyRegisterPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/warranty-numbers"
+            element={
+              <ProtectedRoute roles={["office"]}>
+                <WarrantyNumbersPage />
               </ProtectedRoute>
             }
           />

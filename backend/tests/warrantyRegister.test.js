@@ -258,6 +258,38 @@ describe('/api/warranty-register', () => {
     expect(typedAgain.body.error).toMatch(/ยกเลิก/);
   });
 
+  test('the numbers page lists every number with its car, and a manager can change a number written wrongly', async () => {
+    const numbers = (query = {}) => as(officeToken, request(app).get('/api/warranty-register/numbers')).query(query);
+    const change = (token, id, warrantyNo) => as(token, request(app).put(`/api/warranty-register/numbers/${id}`)).send({ warranty_no: warrantyNo });
+    const job = await makeJob([{ product_name: 'แร็ค OEM' }]);
+    const given = (await assign(officeToken, { job_id: job })).body;
+    const info = (await of(officeToken, { job_id: job })).body.data;
+
+    const listed = await numbers({ q: `WR-${suffix}` });
+    expect(listed.status).toBe(200);
+    const row = listed.body.data.rows.find((r) => r.id === info.number_id);
+    expect(row).toMatchObject({ warranty_no: given.warranty_no, status: 'waiting', job_id: job, license_plate: `WR-${suffix}`, customer_name: 'ทดสอบประกัน' });
+    expect(listed.body.data.counts.void).toBeGreaterThan(0);
+    expect((await numbers({ status: 'void' })).body.data.rows.every((r) => r.status === 'void')).toBe(true);
+    expect((await numbers({ status: 'nope' })).status).toBe(400);
+    expect((await as(techToken, request(app).get('/api/warranty-register/numbers'))).status).toBe(403);
+
+    // change: managers only, a whole number, not one given or voided already
+    const target = startNo + 700;
+    expect((await change(officeToken, info.number_id, target)).status).toBe(403);
+    expect((await change(managerToken, info.number_id, 0)).status).toBe(400);
+    expect((await change(managerToken, info.number_id, startNo)).status).toBe(409);
+    expect((await change(managerToken, 999999999, target)).status).toBe(404);
+    const changed = await change(managerToken, info.number_id, target);
+    expect(changed.status).toBe(200);
+    expect(changed.body.warranty_no).toBe(target);
+    expect((await of(officeToken, { job_id: job })).body.data.warranty_no).toBe(target);
+
+    // a voided number cannot be changed
+    expect((await as(managerToken, request(app).post(`/api/warranty-register/numbers/${info.number_id}/void`))).status).toBe(200);
+    expect((await change(managerToken, info.number_id, target + 1)).status).toBe(400);
+  });
+
   test('access: technicians are out, and another shop cannot reach this job', async () => {
     expect((await as(techToken, request(app).get('/api/warranty-register'))).status).toBe(403);
     expect((await of(officeToken, {})).status).toBe(400);

@@ -65,6 +65,7 @@ const NAV_CATEGORIES = [
       { to: "/price-list", label: "ราคาขาย" },
       { to: "/claim-documents", label: "ใบเคลม" },
       { to: "/warranty-register", label: "ทะเบียนประกัน" },
+      { to: "/warranty-numbers", label: "เลขประกันแร็ค (SPK/PKS)" },
       { to: "/vehicle-history", label: "ประวัติรถ" },
       { to: "/appointments", label: "ลูกค้าที่นัดหมาย", notFor: ["accountant"] },
       { to: "/quotations/declined-summary", label: "ลูกค้าที่ไม่ได้ทำ (สรุปเหตุผล)" },

@@ -7331,6 +7331,7 @@ a.dash-stat-card.dash-stat-link { text-decoration: none; color: inherit; display
 .wr-status-active { color: #047857; font-weight: 700; }
 .wr-status-soon { color: #b45309; font-weight: 700; }
 .wr-status-expired { color: #b91c1c; font-weight: 700; }
+.wr-number-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .wr-status-none { color: #6b7280; font-weight: 700; }
 .wr-card-number { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
 .wr-card-number span { font-size: 13px; color: #6b7280; }

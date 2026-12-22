@@ -267,6 +267,88 @@ router.post('/assign', async (req, res) => {
   }
 });
 
+const NUMBER_STATUSES = ['used', 'waiting', 'void', 'unused'];
+
+// เลขประกันแร็ค: every number of the branch on its own, newest first, with the car and the bill it is on.
+// status: used (on a receipt), waiting (on a job, no receipt yet), void, unused (on nothing, e.g. its job was removed)
+router.get('/numbers', async (req, res) => {
+  const q = String(req.query.q ?? '').trim().toLowerCase().slice(0, 100);
+  const statusFilter = String(req.query.status ?? '');
+  if (statusFilter && !NUMBER_STATUSES.includes(statusFilter)) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  try {
+    const [numbers, branchCode, numbering] = await Promise.all([
+      loadNumbers(req.shopId),
+      branchCodeOf(req.shopId),
+      nextNumber(pool, req.shopId),
+    ]);
+    const rows = numbers.map((n) => ({
+      id: n.id,
+      warranty_no: n.warranty_no,
+      warranty_label: numberLabel(branchCode, n.warranty_no),
+      status: n.voided_at ? 'void' : n.resolved_receipt_id ? 'used' : n.job_id ? 'waiting' : 'unused',
+      job_id: n.job_id,
+      job_no: n.job_no,
+      receipt_no: n.receipt_no,
+      date: n.job_date,
+      customer_name: n.customer_name,
+      phone: n.phone,
+      license_plate: n.license_plate,
+      brand: n.brand,
+      model: n.model,
+      created_by: n.created_by,
+      voided_at: n.voided_at,
+      voided_by: n.voided_by,
+    }));
+    const counts = { used: 0, waiting: 0, void: 0, unused: 0 };
+    rows.forEach((row) => { counts[row.status] += 1; });
+    let list = statusFilter ? rows.filter((row) => row.status === statusFilter) : rows;
+    if (q) {
+      list = list.filter((row) => [row.warranty_label, String(row.warranty_no), row.license_plate, row.customer_name, row.phone, row.job_no, row.receipt_no]
+        .some((text) => String(text ?? '').toLowerCase().includes(q)));
+    }
+    res.json({
+      success: true,
+      data: { rows: list.slice(0, MAX_ROWS), total: list.length, counts, branch_code: branchCode, next_no: numbering.next },
+    });
+  } catch (err) {
+    console.error('Error loading warranty numbers:', err);
+    res.status(500).json({ error: 'โหลดเลขประกันไม่สำเร็จ' });
+  }
+});
+
+// A number written wrongly: changed in place (the old number goes in the activity log). A voided number stays as it is,
+// and a number already given or voided cannot be taken.
+router.put('/numbers/:id', requireManager, async (req, res) => {
+  const id = parseId(req.params.id);
+  const warrantyNo = Number(req.body?.warranty_no);
+  if (!id) return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  if (!Number.isInteger(warrantyNo) || warrantyNo < 1 || warrantyNo > MAX_NO) {
+    return res.status(400).json({ error: 'เลขประกันต้องเป็นเลขจำนวนเต็มตั้งแต่ 1 ขึ้นไป' });
+  }
+  try {
+    const [[current]] = await pool.query(
+      'SELECT id, warranty_no, job_id, receipt_id, voided_at FROM warranty_numbers WHERE id = ? AND shop_id = ?',
+      [id, req.shopId]
+    );
+    if (!current) return res.status(404).json({ error: 'ไม่พบเลขนี้' });
+    if (current.voided_at) return res.status(400).json({ error: 'เลขนี้ถูกยกเลิกแล้ว แก้ไม่ได้' });
+    res.locals.activityBefore = current; // the old number, for the activity log
+    if (current.warranty_no === warrantyNo) return res.json({ success: true });
+    const [[taken]] = await pool.query(
+      'SELECT voided_at FROM warranty_numbers WHERE shop_id = ? AND warranty_no = ?',
+      [req.shopId, warrantyNo]
+    );
+    if (taken) return res.status(409).json({ error: taken.voided_at ? 'เลขนี้ถูกยกเลิกแล้ว ใช้ซ้ำไม่ได้' : 'เลขนี้ถูกใช้ไปแล้ว' });
+    await pool.execute('UPDATE warranty_numbers SET warranty_no = ? WHERE id = ? AND shop_id = ? AND voided_at IS NULL', [warrantyNo, id, req.shopId]);
+    const branchCode = await branchCodeOf(req.shopId);
+    res.json({ success: true, warranty_no: warrantyNo, warranty_label: numberLabel(branchCode, warrantyNo) });
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'เลขนี้ถูกใช้ไปแล้ว' });
+    console.error('Error changing warranty number:', err);
+    res.status(500).json({ error: 'แก้เลขประกันไม่สำเร็จ' });
+  }
+});
+
 // A number given by mistake: it stays on record as voided and is not used again
 router.post('/numbers/:id/void', requireManager, async (req, res) => {
   const id = parseId(req.params.id);
