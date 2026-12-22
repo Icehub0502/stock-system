@@ -52,6 +52,8 @@ const RULES = [
   [/กรอง(น้ำ|โซ|ดีเซล|เชื้อเพลิง|เกียร์)|^กองเกียร์|oilfilter/i, 'กรองน้ำมันเครื่อง'],
   // Any oil seal / O-ring / valve-cover rubber: one lip-seal drawing. Only when
   // the name starts with it, so "เพลาขับมือสอง ซีลเพลา" stays a drive shaft.
+  // A leak job round the car or the engine (owner 2026-12-22): the whole seal set, drive-shaft seals included.
+  [/^(งาน)?(เก็บ|ซ่อม)(รอย)?รั่ว|^(ชุด)?ซี[ลน](เก็บรั่ว|รอบเครื่อง|รอบคัน|ทั้งคัน)/, 'ชุดซีลเก็บรั่ว'],
   [/^(เปลี่ยน|ชุด)?(ซี[ลน]|โอริง|ยาง(ฝาวา|เบ้าหัวฉีด))/, 'ซีลเฟืองท้าย'],
 
   // Sway bar. The link bolt with its rubbers (สกรูกันโคลง) only when the line starts with it: in
@@ -150,6 +152,9 @@ const RULES = [
 // name before the "A + B" split, which would otherwise stop at the shock.
 const FITTING = '(เบ[้๊]?า|กันฝุ่น|กันกระแท|ยางรอง|ยางหู)';
 const KIT_RULES = [
+  // Link bolt and sway bar clamp bush in one line, either named first: both pieces (owner 2026-12-22)
+  [re(`^(ชุด|เปลี่ยน)?((สกรู|สลัก|น็อต)${SWAY}.*[+].*ยาง(รัด)?${SWAY}|(ยางรัด|ยาง)${SWAY}.*[+].*(สกรู|สลัก|น็อต)${SWAY}).*หลัง`), 'สกรูกันโคลง-ยางรัดหลัง'],
+  [re(`^(ชุด|เปลี่ยน)?((สกรู|สลัก|น็อต)${SWAY}.*[+].*ยาง(รัด)?${SWAY}|(ยางรัด|ยาง)${SWAY}.*[+].*(สกรู|สลัก|น็อต)${SWAY})`), 'สกรูกันโคลง-ยางรัดหน้า'],
   [re(`^${SHOCK}[^+]*หลัง.*(รวมอุป|[+].*${FITTING})`), 'โช้คอัพหลัง-รวมอุปกรณ์'],
   [re(`^${SHOCK}.*(รวมอุป|[+].*${FITTING})`), 'โช้คอัพหน้า-รวมอุปกรณ์'],
   // Dust boot and bump stop sold as one line: both pieces in one picture.

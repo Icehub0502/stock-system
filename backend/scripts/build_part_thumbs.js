@@ -75,6 +75,7 @@ const SVG_DRAWN = {
   'แป้นรองสปริง': 'spring-seat.svg',
   'ยางหูโช้ค': 'shock-bushes.svg',
   'สกรูกันโคลง': 'sway-link-bolt.svg',
+  'ชุดซีลเก็บรั่ว': 'seal-kit.svg',
 };
 
 // Kit pictures put together from the finished thumbs above (owner's request,
@@ -83,6 +84,13 @@ const SVG_DRAWN = {
 // [thumb name, left, top, width, height] on a white canvas of the given size;
 // the thumb is fitted inside its box keeping its shape.
 const COMPOSITES = {
+  // "สกรูกันโคลง + ยางรัดกันโคลง" in one line (owner 2026-12-22): the link bolts and the clamp bush together
+  'สกรูกันโคลง-ยางรัดหน้า': { size: [440, 220], pieces: [
+    ['สกรูกันโคลง', 0, 10, 260, 200], ['ยางรัดกันโคลงหน้า', 270, 25, 170, 170],
+  ] },
+  'สกรูกันโคลง-ยางรัดหลัง': { size: [440, 220], pieces: [
+    ['สกรูกันโคลง', 0, 10, 260, 200], ['ยางรัดกันโคลงหลัง', 270, 25, 170, 170],
+  ] },
   'โช้คอัพหน้า-รวมอุปกรณ์': { size: [520, 260], pieces: [
     ['โช้คอัพหน้า', 0, 20, 300, 220],
     ['เบ้าโช้ค', 310, 5, 100, 120], ['ลูกปืนเบ้าโช้ค', 415, 5, 100, 120],
