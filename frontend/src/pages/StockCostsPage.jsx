@@ -79,7 +79,7 @@ function FilledCostRow({ id, title, subtitle, cost, onSave }) {
   );
 }
 
-// Costs already typed (closed receive bills, and hand-typed costs for managers), searchable, each with an edit button
+// Costs already typed (closed receive bills, and costs typed on items), searchable, each with an edit button
 function FilledCostsPanel({ canSetItemCost, onChanged, refreshKey }) {
   const [search, setSearch] = useState('');
   const [data, setData] = useState(null);
@@ -150,7 +150,7 @@ function FilledCostsPanel({ canSetItemCost, onChanged, refreshKey }) {
 
 export default function StockCostsPage() {
   const { user } = useAuth();
-  const canSetItemCost = canChange(user, 'manager');
+  const canSetItemCost = canChange(user, 'office');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
@@ -195,7 +195,7 @@ export default function StockCostsPage() {
 
       <div className="dash-panel">
         <div className="dash-panel-title">สินค้าในสต๊อกที่ยังไม่มีต้นทุนเลย ({data.items.length})</div>
-        <p className="sc-muted">ของที่ซื้อมาก่อนเริ่มบันทึกต้นทุน ใส่ต้นทุนโดยประมาณไว้ก่อนได้ (เฉพาะผู้จัดการ) เมื่อรับเข้ารอบใหม่พร้อมราคา ระบบจะใช้ราคาจากบิลแทน</p>
+        <p className="sc-muted">ใส่ต้นทุนต่อชิ้นได้ที่นี่ หรือที่หน้าสต๊อกรวม (แก้รายการ) — ใช้เป็นต้นทุนของของที่รับเข้าโดยยังไม่ได้ใส่ราคา และเฉลี่ยรวมกับบิลที่มีราคา</p>
         {data.items.length === 0 ? <div className="empty-message">ทุกรายการมีต้นทุนแล้ว</div> : data.items.map((i) => (
           canSetItemCost ? (
             <CostRow key={i.id} id={i.id} title={`${i.category_name} · ${i.description || i.oem_code}`} subtitle={`เหลือ ${i.stock_qty} ชิ้น`} onSave={saveItem} />

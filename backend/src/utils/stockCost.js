@@ -1,12 +1,16 @@
-// What an item costs: the average of the lines received for it that have a cost, weighted by quantity.
-// Lines without a cost and cancelled receives are ignored; when no line has a cost the manual cost (typed by hand) is used, and when that is
-// missing too the item has no cost (null). Called whenever a received line gets its cost or a bill is closed.
+// What an item costs: the average of the lines received for it, weighted by quantity. A line without its own price is
+// valued at the cost typed on the item (manual_cost, สต๊อกรวม), and left out when the item has none either; cancelled
+// receives are ignored. With no line to count the typed cost is used, and when that is missing too the item has no cost
+// (null). Called whenever a received line gets its cost, a bill is closed, or the item's cost is typed.
 async function recomputeItemCost(conn, itemId, shopId) {
   const [[row]] = await conn.query(
-    `SELECT SUM(l.qty * l.unit_cost) AS total, SUM(l.qty) AS qty
-     FROM stock_receive_lines l JOIN receipt_sessions s ON s.id = l.receipt_session_id
-     WHERE l.item_id = ? AND s.shop_id = ? AND l.applied_at IS NOT NULL AND l.voided_at IS NULL AND l.unit_cost IS NOT NULL`,
-    [itemId, shopId]
+    `SELECT SUM(l.qty * COALESCE(l.unit_cost, i.manual_cost)) AS total, SUM(l.qty) AS qty
+     FROM stock_receive_lines l
+     JOIN receipt_sessions s ON s.id = l.receipt_session_id
+     JOIN stock_items i ON i.id = l.item_id
+     WHERE l.item_id = ? AND s.shop_id = ? AND i.shop_id = ? AND l.applied_at IS NOT NULL AND l.voided_at IS NULL
+       AND COALESCE(l.unit_cost, i.manual_cost) IS NOT NULL`,
+    [itemId, shopId, shopId]
   );
   const qty = Number(row.qty) || 0;
   if (qty > 0) {
@@ -24,4 +28,10 @@ function parseUnitCost(value) {
   return { value: Math.round(n * 100) / 100 };
 }
 
-module.exports = { recomputeItemCost, parseUnitCost };
+// The cost typed on the item in สต๊อกรวม (null clears it), then the item's cost worked out again
+async function setItemCost(conn, itemId, shopId, cost) {
+  await conn.query('UPDATE stock_items SET manual_cost = ? WHERE id = ? AND shop_id = ?', [cost, itemId, shopId]);
+  await recomputeItemCost(conn, itemId, shopId);
+}
+
+module.exports = { recomputeItemCost, parseUnitCost, setItemCost };

@@ -741,29 +741,8 @@ router.post('/sessions/:id/commit', async (req, res) => {
       await conn.rollback();
       return res.status(400).json({ error: 'ไม่มีรายการรอยืนยันในบิลนี้' });
     }
-    // every line carries its price from the paper bill before the stock goes up, so what each part cost is never lost;
-    // except a supplier whose paper bill comes late (suppliers.cost_later): its prices are filled in later on the costs page
-    const [[late]] = await conn.execute(
-      `SELECT s.cost_later FROM receipt_sessions r JOIN suppliers s ON s.id = r.supplier_id AND s.shop_id = r.shop_id
-       WHERE r.id = ? AND r.shop_id = ?`,
-      [sessionId, req.shopId]
-    );
-    const [noCost] = late?.cost_later ? [[]] : await conn.execute(
-      `SELECT l.id, COALESCE(p.oem_code, i.oem_code) AS code
-       FROM stock_receive_lines l
-       JOIN stock_items i ON i.id = l.item_id AND i.shop_id = ?
-       LEFT JOIN stock_item_positions p ON p.item_id = l.item_id AND p.position = l.position
-       WHERE l.receipt_session_id = ? AND l.applied_at IS NULL AND l.unit_cost IS NULL`,
-      [req.shopId, sessionId]
-    );
-    if (noCost.length > 0) {
-      await conn.rollback();
-      return res.status(400).json({
-        code: 'COST_MISSING',
-        line_ids: noCost.map((l) => l.id),
-        error: `กรุณาใส่ราคาทุนต่อชิ้นให้ครบก่อนบันทึก (ยังขาด ${noCost.length} รายการ: ${noCost.map((l) => l.code).slice(0, 5).join(', ')}${noCost.length > 5 ? ' …' : ''}) — ดูราคาจากบิลของร้าน`,
-      });
-    }
+    // a line may be closed without its price: it is valued at the cost on the item (สต๊อกรวม), and when the item has none
+    // either it is listed on the costs page and in สต๊อกรวม to be filled in later
     const itemIds = new Set();
     let totalQty = 0;
     for (const line of lines) {
@@ -930,6 +909,7 @@ router.get('/costs/missing', requireRole('office'), async (req, res) => {
        JOIN receipt_sessions s ON s.id = l.receipt_session_id
        JOIN stock_items i ON i.id = l.item_id JOIN stock_categories c ON c.id = i.category_id
        WHERE s.shop_id = ? AND i.shop_id = ? AND l.applied_at IS NOT NULL AND l.voided_at IS NULL AND l.unit_cost IS NULL
+         AND i.manual_cost IS NULL
        ORDER BY l.id DESC LIMIT 300`,
       [req.shopId, req.shopId]
     );
@@ -1023,8 +1003,9 @@ router.put('/costs/lines/:id', requireRole('office'), async (req, res) => {
   }
 });
 
-// Cost typed by hand for stock bought before costs were recorded (used until a bill line with a cost exists)
-router.put('/costs/items/:id', requireManager, async (req, res) => {
+// Cost typed on the item (also from สต๊อกรวม): the cost of its stock until bills with prices come in, and the value of
+// received lines that have no price of their own
+router.put('/costs/items/:id', requireRole('office'), async (req, res) => {
   const itemId = parseId(req.params.id);
   const cost = parseUnitCost(req.body?.manual_cost);
   if (!itemId || cost.error) return res.status(400).json({ error: cost.error || 'ข้อมูลไม่ถูกต้อง' });

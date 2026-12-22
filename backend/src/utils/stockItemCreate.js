@@ -4,6 +4,7 @@
 const { positionsFor } = require('./stockPositions');
 const { parseCountUnit } = require('./stockUnit');
 const { resolveItemSupplier } = require('./supplierLookup');
+const { parseUnitCost, setItemCost } = require('./stockCost');
 
 const MAX_QTY = 1000000;
 const MIN_YEAR = 1950;
@@ -112,6 +113,8 @@ function parseNewStockItem(body) {
   }
   const parsedFit = parseFitments(body.fitments);
   if (parsedFit.error) return { error: parsedFit.error };
+  const cost = parseUnitCost(body.cost);
+  if (cost.error) return { error: cost.error };
   return {
     item: {
       categoryId,
@@ -131,6 +134,7 @@ function parseNewStockItem(body) {
       location: cleanText(body.location, 30) || null,
       refCode: cleanText(body.ref_code, 100) || null,
       supplierName: cleanText(body.supplier_name, 200),
+      cost: cost.value, // cost per piece, null when not known yet
     },
   };
 }
@@ -177,6 +181,7 @@ async function insertStockItem(conn, { shopId, userId, item, createdInSessionId 
     itemId = result.insertId;
   }
   await replaceFitments(conn, itemId, item.fitments);
+  if (item.cost !== null && item.cost !== undefined) await setItemCost(conn, itemId, shopId, item.cost);
   for (const position of item.positions) {
     await conn.execute(
       'INSERT INTO stock_item_positions (item_id, position, qty, oem_code) VALUES (?, ?, ?, ?)',

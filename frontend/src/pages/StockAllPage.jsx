@@ -15,8 +15,10 @@ const emptyFitment = { brand: '', model: '', year_from: '', year_to: '' };
 const emptyForm = {
   category_id: '', oem_code: '', description: '', has_sides: false, has_axles: false, has_levels: false,
   stock_qty: 0, stocks: {}, codes: {}, min_stock: 1, count_unit: '', fitments: [], qty_reason: '', qty_note: '', location: '',
-  ref_code: '', supplier_name: '',
+  ref_code: '', supplier_name: '', cost: '',
 };
+// cost per piece as the form shows it: '' when not typed
+const costText = (value) => (value === null || value === undefined || value === '' ? '' : String(Number(value)));
 // why a manager changes a quantity by hand (backend QTY_REASONS); staff change stock through bills, deductions and counts
 const QTY_REASONS = [
   ['recount', 'นับใหม่แล้วไม่ตรง'],
@@ -279,6 +281,7 @@ export default function StockAllPage() {
       location: item.location || '',
       ref_code: item.ref_code || '',
       supplier_name: item.supplier_name || '',
+      cost: costText(item.manual_cost),
       fitments: item.fitments.map((f) => ({
         brand: f.brand, model: f.model, year_from: f.year_from ?? '', year_to: f.year_to ?? '',
       })),
@@ -320,6 +323,8 @@ export default function StockAllPage() {
         location: form.location,
         ref_code: form.ref_code,
         supplier_name: form.supplier_name,
+        // sent only when typed or changed, so saving other fields never touches the cost
+        cost: form.cost.trim() !== costText(editingItem?.manual_cost) ? form.cost.trim() : undefined,
         count_unit: form.has_sides ? undefined : form.count_unit || UNIT_KEY[unitOf(form.description)],
         // แถวที่ยังไม่กรอกยี่ห้อ/รุ่นเลย (กด "เพิ่มรุ่นรถ" ค้างไว้) ไม่ส่งไป
         fitments: form.fitments.filter((f) => f.brand.trim() || f.model.trim()),
@@ -559,6 +564,9 @@ export default function StockAllPage() {
                   {item.location && <div className="stock-all-location">📍 {item.location}</div>}
                   {item.ref_code && <div className="stock-all-location">อ้างอิง: {item.ref_code}</div>}
                   {item.supplier_name && <div className="stock-all-location">ผู้ขาย: {item.supplier_name}</div>}
+                  {item.avg_cost !== null && item.avg_cost !== undefined
+                    ? <div className="stock-all-location">ทุน: ฿{Number(item.avg_cost).toLocaleString('th-TH')}/{item.unit || 'ชิ้น'}</div>
+                    : <div className="stock-all-location stock-all-nocost">ยังไม่มีต้นทุน</div>}
                 </td>
                 <td data-label="รายละเอียด">{item.description || '—'}</td>
                 <td data-label="ใช้กับรถ">
@@ -780,6 +788,13 @@ export default function StockAllPage() {
               <datalist id="stock-all-suppliers">
                 {suppliers.map((name) => <option key={name} value={name} />)}
               </datalist>
+
+              <label>ต้นทุนต่อ{formUnit} (บาท) — ยังไม่ทราบ เว้นว่างไว้ก่อนได้</label>
+              <input type="number" inputMode="decimal" min="0" step="0.01" placeholder="เช่น 850" value={form.cost}
+                onChange={(e) => setForm({ ...form, cost: e.target.value })} />
+              {editingItem && editingItem.avg_cost !== null && costText(editingItem.avg_cost) !== form.cost.trim() && (
+                <p className="stock-all-cost-note">ต้นทุนเฉลี่ยรวมบิลรับเข้า ฿{Number(editingItem.avg_cost).toLocaleString('th-TH')}/{formUnit}</p>
+              )}
 
               <label>แจ้งเตือนเมื่อต่ำกว่าหรือเท่ากับ</label>
               <input type="number" min="0" step="1" value={form.min_stock}

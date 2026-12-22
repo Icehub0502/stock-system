@@ -56,6 +56,7 @@ afterAll(async () => {
   await pool.query('DELETE FROM receipt_sessions WHERE shop_id = ?', [shopA.shopId]);
   await pool.query('DELETE FROM stock_items WHERE shop_id = ?', [shopA.shopId]);
   await pool.query('DELETE FROM stock_categories WHERE id = ?', [categoryId]);
+  await pool.query('DELETE FROM stock_categories WHERE shop_id = ?', [shopA.shopId]);
   await dropShop(shopA.shopId);
   await dropShop(shopB.shopId);
   await pool.end();
@@ -124,34 +125,52 @@ describe('cost of what is received', () => {
     expect(await avgCost(item)).toBe(75);
   });
 
-  test('a bill cannot be confirmed with a line without its price', async () => {
+  test('a bill is confirmed without prices: its lines are listed to fill in, or valued at the cost typed on the item', async () => {
     const item = await newItem();
     const s = await newSession('YOSHI');
     await addLine(s, item, 4, undefined);
-    const refused = await commit(s);
-    expect(refused.status).toBe(400);
-    expect(refused.body.code).toBe('COST_MISSING');
-    expect(refused.body.error).toContain(`SC${unique}`);
-    expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [item]))[0][0].stock_qty).toBe(0);
+    expect((await commit(s)).status).toBe(200);
+    expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [item]))[0][0].stock_qty).toBe(4);
+    expect(await avgCost(item)).toBeNull();
+    const missing = async () => (await request(app).get('/api/stock-receive/costs/missing').set(as(shopA.token))).body.data.lines.map((l) => l.item_id);
+    expect(await missing()).toContain(item);
+
+    // the cost typed on the item (office staff may): the line without a price is valued at it and is no longer missing
+    expect((await request(app).put(`/api/stock-receive/costs/items/${item}`).set(as(shopA.token)).send({ manual_cost: 50 })).status).toBe(200);
+    expect(await avgCost(item)).toBe(50);
+    expect(await missing()).not.toContain(item);
+
+    // a bill with a price is averaged in, and changing the typed cost moves only the part without a price
+    const s2 = await newSession('YOSHI');
+    await addLine(s2, item, 4, 100);
+    await commit(s2);
+    expect(await avgCost(item)).toBe(75);
+    await request(app).put(`/api/stock-receive/costs/items/${item}`).set(as(shopA.token)).send({ manual_cost: 60 });
+    expect(await avgCost(item)).toBe(80);
   });
 
-  test('a supplier whose paper bill comes late: its bill is confirmed without prices, which are listed to fill in later', async () => {
-    const item = await newItem();
-    const s = await newSession('BBTECT');
-    expect((await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.token)).send({ cost_later: true })).status).toBe(403);
-    expect((await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.managerToken)).send({ cost_later: 'yes' })).status).toBe(400);
-    expect((await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.managerToken)).send({ cost_later: true })).status).toBe(200);
-    expect((await request(app).get('/api/suppliers').set(as(shopA.token))).body.data.find((x) => x.id === s.supplier_id).cost_later).toBe(true);
-    await addLine(s, item, 3, undefined);
-    expect((await commit(s)).status).toBe(200);
-    expect((await pool.query('SELECT stock_qty FROM stock_items WHERE id = ?', [item]))[0][0].stock_qty).toBe(3);
-    const missing = (await request(app).get('/api/stock-receive/costs/missing').set(as(shopA.token))).body;
-    expect(JSON.stringify(missing)).toContain(`SC${unique}`);
-    // switched off again: a price is needed as for any supplier
-    await request(app).put(`/api/suppliers/${s.supplier_id}`).set(as(shopA.managerToken)).send({ cost_later: false });
-    const s2 = await newSession('BBTECT');
-    await addLine(s2, await newItem(), 1, undefined);
-    expect((await commit(s2)).body.code).toBe('COST_MISSING');
+  test('the cost per piece is typed with the item in สต๊อกรวม: when adding it, changed, cleared, and shown in the list', async () => {
+    const [cat] = await pool.query('INSERT INTO stock_categories (shop_id, name) VALUES (?, ?)', [shopA.shopId, `CostCat ${unique}`]);
+    const code = `CC${unique}`;
+    const base = { category_id: cat.insertId, oem_code: code, description: 'cost item', min_stock: 1 };
+    expect((await request(app).post('/api/stock-items').set(as(shopA.token)).send({ ...base, cost: 'abc' })).status).toBe(400);
+    const created = await request(app).post('/api/stock-items').set(as(shopA.token)).send({ ...base, cost: 120 });
+    expect(created.status).toBe(201);
+    const [[row]] = await pool.query('SELECT id FROM stock_items WHERE shop_id = ? AND oem_code = ?', [shopA.shopId, code]);
+    expect(await avgCost(row.id)).toBe(120);
+    const listed = async () => (await request(app).get('/api/stock-items').set(as(shopA.token)).query({ search: code })).body;
+    expect(JSON.stringify(await listed())).toContain('"avg_cost":"120.00"');
+
+    expect((await request(app).put(`/api/stock-items/${row.id}`).set(as(shopA.token)).send({ ...base, cost: -1 })).status).toBe(400);
+    expect((await request(app).put(`/api/stock-items/${row.id}`).set(as(shopA.token)).send({ ...base, cost: 95.5 })).status).toBe(200);
+    expect(await avgCost(row.id)).toBe(95.5);
+    // saving other fields without the cost keeps it
+    expect((await request(app).put(`/api/stock-items/${row.id}`).set(as(shopA.token)).send({ ...base, description: 'renamed' })).status).toBe(200);
+    expect(await avgCost(row.id)).toBe(95.5);
+    expect((await request(app).put(`/api/stock-items/${row.id}`).set(as(shopA.token)).send({ ...base, cost: '' })).status).toBe(200);
+    expect(await avgCost(row.id)).toBeNull();
+    // another branch cannot touch it
+    expect((await request(app).put(`/api/stock-items/${row.id}`).set(as(shopB.token)).send({ ...base, cost: 1 })).status).toBe(404);
   });
 
   test('lines closed without a price (old bills) are listed, and filling them in later updates the average', async () => {
@@ -171,9 +190,9 @@ describe('cost of what is received', () => {
     expect((await request(app).put(`/api/stock-receive/costs/lines/${line.id}`).set(as(shopB.token)).send({ unit_cost: 1 })).status).toBe(404);
   });
 
-  test('stock bought before costs were recorded: a manager types a cost by hand, a bill with a price takes over', async () => {
+  test('stock bought before costs were recorded: a cost typed by hand, a bill with a price takes over', async () => {
     const item = await newItem();
-    expect((await request(app).put(`/api/stock-receive/costs/items/${item}`).set(as(shopA.token)).send({ manual_cost: 40 })).status).toBe(403);
+    expect((await request(app).put(`/api/stock-receive/costs/items/${item}`).set(as(shopA.token)).send({ manual_cost: 'x' })).status).toBe(400);
     expect((await request(app).put(`/api/stock-receive/costs/items/${item}`).set(as(shopA.managerToken)).send({ manual_cost: 40 })).status).toBe(200);
     expect(await avgCost(item)).toBe(40);
     expect((await request(app).put(`/api/stock-receive/costs/items/${item}`).set(as(shopB.managerToken)).send({ manual_cost: 5 })).status).toBe(404);
