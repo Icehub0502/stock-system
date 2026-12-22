@@ -47,7 +47,7 @@ const OFFICE_ITEMS = [
   { to: '/dashboard', label: 'หน้าหลัก', icon: 'home' },
   { to: '/stock-all', label: 'สต๊อก', icon: 'stock' },
   { to: '/receipt-list', label: 'ใบเสร็จ', icon: 'receipt' },
-  { to: '/scan', label: 'สแกน', icon: 'scan' },
+  { to: '/scan', label: 'นำเข้าสินค้า', icon: 'scan' },
 ];
 
 const SALES_ITEMS = [
@@ -71,7 +71,7 @@ const OWNER_ITEMS = [
 
 const STOCKMAN_ITEMS = [
   { to: '/dashboard', label: 'หน้าหลัก', icon: 'home' },
-  { to: '/scan', label: 'สแกน', icon: 'scan' },
+  { to: '/scan', label: 'นำเข้าสินค้า', icon: 'scan' },
   { to: '/stock-count', label: 'นับสต๊อก', icon: 'stock' },
   { to: '/stock-all', label: 'สต๊อก', icon: 'stock' },
 ];

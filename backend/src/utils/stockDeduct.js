@@ -2,9 +2,23 @@
 // pair), all or nothing, and never below zero. Shared by the stock deduction page and the parts of a claim.
 const { positionsFor, positionLabel } = require('./stockPositions');
 
+// A branch may switch paying parts out of the stock off for a while (app_settings 'stock_deduction_off' = '1'), e.g.
+// while its stock is being counted in from zero. Every way out of the stock goes through deductStock, so this one check
+// covers the deduction page, pick slips and the parts of a claim.
+const DEDUCTION_OFF_ERROR = 'สาขานี้ปิดการตัดสต๊อกไว้ชั่วคราว';
+
+async function isDeductionOff(db, shopId) {
+  const [[row]] = await db.query(
+    "SELECT value FROM app_settings WHERE shop_id = ? AND `key` = 'stock_deduction_off'",
+    [shopId]
+  );
+  return Boolean(row) && row.value === '1';
+}
+
 // lines: [{ position, qty }]. car: { jobId, plate, noVehicle }, the car the parts went into (resolved by
 // stockDeductions.routes.js). Returns { movementIds, items, total } or { status, error }.
 async function deductStock(conn, { itemId, lines, note = null, vehicleModel = null, movedAt = null, claimId = null, car = null, userId, shopId }) {
+  if (await isDeductionOff(conn, shopId)) return { status: 409, error: DEDUCTION_OFF_ERROR };
   const [[item]] = await conn.execute(
     `SELECT id, description, has_sides, has_axles, has_levels, stock_qty
      FROM stock_items WHERE id = ? AND shop_id = ? AND is_active = 1 FOR UPDATE`,
@@ -63,4 +77,4 @@ async function deductStock(conn, { itemId, lines, note = null, vehicleModel = nu
   return { movementIds, items, total };
 }
 
-module.exports = { deductStock };
+module.exports = { deductStock, isDeductionOff, DEDUCTION_OFF_ERROR };

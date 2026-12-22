@@ -7912,3 +7912,8 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .unit-picker-buttons button.is-on { background: #111111; border-color: #111111; color: #fff; }
 .unit-picker-buttons button:disabled { cursor: not-allowed; opacity: 0.6; }
 .unit-picker-note { margin: 6px 0 12px; font-size: 0.85rem; color: #4b5563; }
+
+/* deduction page: a manager switches paying out off / on for the branch */
+.stock-deduction-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
+.stock-deduction-switch.is-off { padding: 12px 14px; border: 1px solid #fca5a5; border-radius: 10px; background: #fef2f2; color: #991b1b; }
+.stock-deduction-switch p { margin: 0; }

@@ -7,6 +7,7 @@ import DeductionCarPicker from '../components/DeductionCarPicker';
 import { carLabel, carPayload, postDeduction } from '../utils/deductionCar';
 import { useAuth } from '../context/AuthContext';
 import { hasRole } from '../utils/roles';
+import useStockDeduction from '../hooks/useStockDeduction';
 
 // หน้าตัดสต๊อก — ตัดจาก "สต๊อกรวม" (stock_items) ผ่าน POST /api/stock-deductions
 // (เดิมตัดจากตารางเก่า racks/wing_arms ทำให้ยอดสต๊อกรวมไม่ลด)
@@ -45,6 +46,26 @@ function defaultLines(item) {
 
 export default function StockDeductionPage() {
   const { user } = useAuth();
+  const { enabled: deductionOn, save: saveDeduction } = useStockDeduction();
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState('');
+  const isManager = hasRole(user, 'manager') && user?.role !== 'accountant';
+  // a manager switches paying out off for the branch for a while (e.g. while its stock is counted in from zero)
+  async function switchDeduction(next) {
+    const question = next
+      ? 'เปิดการตัดสต๊อกของสาขานี้อีกครั้งใช่ไหม?'
+      : 'ปิดการตัดสต๊อกของสาขานี้ชั่วคราวใช่ไหม?\nทุกคนจะจ่ายของออกจากสต๊อกไม่ได้ (หน้าตัดสต๊อก โหมดจ่ายออก และใบเบิก) จนกว่าจะเปิดอีกครั้ง';
+    if (!window.confirm(question)) return;
+    setSwitching(true);
+    setSwitchError('');
+    try {
+      await saveDeduction(next);
+    } catch (err) {
+      setSwitchError(err.response?.data?.error || 'บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง');
+    } finally {
+      setSwitching(false);
+    }
+  }
   const [items, setItems] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -202,11 +223,36 @@ export default function StockDeductionPage() {
     }
   };
 
+  const switchBox = (
+    <div className={`stock-deduction-switch${deductionOn ? '' : ' is-off'}`}>
+      {!deductionOn && <p><strong>สาขานี้ปิดการตัดสต๊อกไว้ชั่วคราว</strong> — จ่ายของออกจากสต๊อกไม่ได้ทุกช่องทาง จนกว่าผู้จัดการจะเปิดอีกครั้ง</p>}
+      {isManager && (
+        <button type="button" className={deductionOn ? 'btn-secondary' : 'btn-primary'} disabled={switching}
+          onClick={() => switchDeduction(!deductionOn)}>
+          {switching ? 'กำลังบันทึก...' : deductionOn ? 'ปิดตัดสต๊อกชั่วคราว' : 'เปิดตัดสต๊อก'}
+        </button>
+      )}
+      {switchError && <p className="error-msg">{switchError}</p>}
+    </div>
+  );
+
+  if (!deductionOn) {
+    return (
+      <div className="office-dashboard container">
+        <div className="dashboard-header">
+          <h2>ตัดสต๊อก <span className="dashboard-header-sub">— ปิดอยู่</span></h2>
+        </div>
+        {switchBox}
+      </div>
+    );
+  }
+
   return (
     <div className="office-dashboard container">
       <div className="dashboard-header">
         <h2>ตัดสต๊อก <span className="dashboard-header-sub">— เบิกอะไหล่ออกจากสต๊อกรวม</span></h2>
       </div>
+      {isManager && switchBox}
 
       <div className="stock-all-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={activeTab === ALL_TAB}

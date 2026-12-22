@@ -214,7 +214,7 @@ export default function ReceiptSessionPage() {
         </div>
         {canMoveStock(user) && (
           <button type="button" className="btn-primary" onClick={() => navigate('/scan', { state: { startMode: 'IN' } })}>
-            + รับของเข้า (เปิดบิลใหม่)
+            + นำเข้าสินค้า (เปิดบิลใหม่)
           </button>
         )}
 
@@ -361,7 +361,7 @@ export default function ReceiptSessionPage() {
             {basketSummary(selected.session.id).codes > 0 && (
               <p className="scan-waiting-note">
                 มีของสแกนค้างในเครื่องนี้ {basketSummary(selected.session.id).codes} รหัส · {basketSummary(selected.session.id).qty} ชิ้น ยังไม่เข้าบิล
-                กด “สแกนของเข้าบิลนี้” เพื่อตรวจรายการ เครื่องอื่นจะไม่เห็นรายการนี้
+                กด “นำเข้าสินค้าเข้าบิลนี้” เพื่อตรวจรายการ เครื่องอื่นจะไม่เห็นรายการนี้
               </p>
             )}
 
@@ -444,7 +444,7 @@ export default function ReceiptSessionPage() {
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 {canMoveStock(user) && (
                 <button className="btn-primary" onClick={handleScanIntoBill}>
-                  <IconQR /> สแกนของเข้าบิลนี้
+                  <IconQR /> นำเข้าสินค้าเข้าบิลนี้
                 </button>
                 )}
                 <button className="btn-secondary" onClick={() => setSelected(null)}>ปิด</button>

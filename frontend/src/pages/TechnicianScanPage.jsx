@@ -10,6 +10,7 @@ import { ScanPositionChip as PositionChip } from '../components/PositionChip';
 import BatchScanOverlay from '../components/BatchScanOverlay';
 import BatchScanReview from '../components/BatchScanReview';
 import useScanBasket, { basketSessionIds, basketSummary } from '../hooks/useScanBasket';
+import useStockDeduction from '../hooks/useStockDeduction';
 import { NO_DECISIONS, cleanScannedCode, prepareScanSound } from '../utils/scanBatch';
 import DeductionCarPicker from '../components/DeductionCarPicker';
 import { carLabel, carPayload, postDeduction } from '../utils/deductionCar';
@@ -506,6 +507,7 @@ export default function TechnicianScanPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const isOffice = hasRole(user, 'office');
+  const { enabled: deductionOn } = useStockDeduction(); // off = the branch pays nothing out for now (no OUT mode)
   const [step, setStep]           = useState(STEP.MODE);
   const [mode, setMode]           = useState(null);           // 'IN' | 'OUT'
   const [car, setCar]             = useState(null);           // pay-out: the car the parts go into (utils/deductionCar.js), required
@@ -960,8 +962,8 @@ export default function TechnicianScanPage() {
           <header className="scan-head">
             <span className="scan-head-icon"><IconQR /></span>
             <div>
-              <h1 className="scan-title">สแกน QR Code</h1>
-              <p className="scan-subtitle">เลือกประเภทรายการก่อนเริ่ม</p>
+              <h1 className="scan-title">{isOffice ? 'นำเข้าสินค้า' : 'สแกน QR Code'}</h1>
+              <p className="scan-subtitle">{isOffice ? 'คีย์รหัสเข้าด้วยมือ หรือสแกนรับเข้า' : 'เลือกประเภทรายการก่อนเริ่ม'}</p>
             </div>
           </header>
 
@@ -977,21 +979,24 @@ export default function TechnicianScanPage() {
               <button type="button" className="scan-mode-card scan-mode-card--in" onClick={() => selectMode('IN')}>
                 <span className="scan-mode-icon"><IconArrowDown /></span>
                 <span className="scan-mode-text">
-                  <strong>รับเข้าสต๊อก</strong>
-                  <small>ของมาจากร้านอะไหล่ · ต้องใส่เลขบิล</small>
+                  <strong>นำเข้าสินค้า</strong>
+                  <small>ของมาจากร้านอะไหล่ · ใส่เลขบิล แล้วคีย์ด้วยมือหรือสแกนรับเข้า</small>
                 </span>
                 <span className="scan-mode-chevron" aria-hidden="true">›</span>
               </button>
             )}
-            <button type="button" className="scan-mode-card scan-mode-card--out" onClick={() => selectMode('OUT')}>
-              <span className="scan-mode-icon"><IconArrowUp /></span>
-              <span className="scan-mode-text">
-                <strong>จ่ายออกจากสต๊อก</strong>
-                <small>นำสินค้าออกใช้งาน</small>
-              </span>
-              <span className="scan-mode-chevron" aria-hidden="true">›</span>
-            </button>
+            {deductionOn && (
+              <button type="button" className="scan-mode-card scan-mode-card--out" onClick={() => selectMode('OUT')}>
+                <span className="scan-mode-icon"><IconArrowUp /></span>
+                <span className="scan-mode-text">
+                  <strong>จ่ายออกจากสต๊อก</strong>
+                  <small>นำสินค้าออกใช้งาน</small>
+                </span>
+                <span className="scan-mode-chevron" aria-hidden="true">›</span>
+              </button>
+            )}
           </div>
+          {!deductionOn && <p className="scan-subtitle">สาขานี้ปิดการจ่ายออก / ตัดสต๊อกไว้ชั่วคราว</p>}
         </div>
       )}
 
@@ -1002,7 +1007,7 @@ export default function TechnicianScanPage() {
             <button type="button" className="scan-icon-btn" onClick={resetAll} aria-label="ย้อนกลับ"><IconArrowLeft /></button>
             <div>
               <h1 className="scan-title">เปิดบิลรับสินค้า</h1>
-              <p className="scan-subtitle">กรอกเลขบิลก่อนเริ่มสแกน</p>
+              <p className="scan-subtitle">กรอกเลขบิลก่อนเริ่มนำเข้าสินค้า</p>
             </div>
           </header>
 
@@ -1070,7 +1075,7 @@ export default function TechnicianScanPage() {
               )}
 
               <p className="scan-hint">
-                สินค้าทุกชิ้นที่สแกนในรอบนี้จะถูกผูกกับบิลนี้ · ลืมคีย์ย้อนหลังได้โดยเลือกวันที่
+                สินค้าทุกชิ้นที่นำเข้าในรอบนี้จะถูกผูกกับบิลนี้ · ลืมคีย์ย้อนหลังได้โดยเลือกวันที่
               </p>
               <button
                 type="button"
@@ -1078,7 +1083,7 @@ export default function TechnicianScanPage() {
                 onClick={() => startSession()}
                 disabled={starting}
               >
-                {starting ? 'กำลังเปิดบิล...' : 'เริ่มสแกน'}
+                {starting ? 'กำลังเปิดบิล...' : 'เริ่มนำเข้าสินค้า'}
               </button>
             </div>
           </section>
@@ -1115,10 +1120,10 @@ export default function TechnicianScanPage() {
           <header className="scan-topbar">
             {isOffice && <button type="button" className="scan-icon-btn" onClick={() => confirmLeave(resetAll)} aria-label="ย้อนกลับ ออกจากหน้านี้"><IconArrowLeft /></button>}
             <div className="scan-topbar-text">
-              <strong>{isIN ? 'รับเข้าสต๊อก' : 'จ่ายออกจากสต๊อก'}</strong>
-              <small>{isIN ? 'สแกน QR หรือบาร์โค้ดเพื่อรับของเข้าบิลนี้' : 'สแกน QR หรือบาร์โค้ดเพื่อจ่ายของออก'}</small>
+              <strong>{isIN ? 'นำเข้าสินค้า' : 'จ่ายออกจากสต๊อก'}</strong>
+              <small>{isIN ? 'คีย์รหัสด้วยมือ หรือกด "สแกนรับเข้า" ด้านล่าง' : 'สแกน QR หรือบาร์โค้ดเพื่อจ่ายของออก'}</small>
             </div>
-            <span className={`scan-pill ${isIN ? 'scan-pill--in' : 'scan-pill--out'}`}>{isIN ? 'รับเข้า' : 'จ่ายออก'}</span>
+            <span className={`scan-pill ${isIN ? 'scan-pill--in' : 'scan-pill--out'}`}>{isIN ? 'นำเข้า' : 'จ่ายออก'}</span>
           </header>
 
           <section className="scan-bill">
@@ -1162,7 +1167,7 @@ export default function TechnicianScanPage() {
           )}
 
           {!needCar && <form className="scan-code-entry" onSubmit={handleCodeEntry}>
-            <label className="scan-label" htmlFor="scan-code-entry">พิมพ์รหัสอะไหล่ หรือกดสแกนด้านล่าง</label>
+            <label className="scan-label" htmlFor="scan-code-entry">{isIN ? 'คีย์รหัสอะไหล่ด้วยมือ (หรือกด "สแกนรับเข้า" ด้านล่าง)' : 'พิมพ์รหัสอะไหล่ หรือกดสแกนด้านล่าง'}</label>
             <div className="scan-code-entry-row">
               <input
                 id="scan-code-entry"
@@ -1207,7 +1212,7 @@ export default function TechnicianScanPage() {
             <div className="scan-dock-inner">
               <button type="button" className="scan-dock-btn scan-dock-btn--side" disabled={needCar} onClick={() => { setManualQuery(''); setManualOpen(true); }}>
                 <IconSearch />
-                <span>ค้นหาเอง</span>
+                <span>{isIN ? 'คีย์ด้วยมือ' : 'ค้นหาเอง'}</span>
               </button>
               <button
                 type="button"
@@ -1218,7 +1223,7 @@ export default function TechnicianScanPage() {
                 }}
               >
                 <IconQR />
-                <span>สแกน</span>
+                <span>{isIN ? 'สแกนรับเข้า' : 'สแกน'}</span>
                 {orders.length > 0 && <em className="scan-dock-badge">{orders.length}</em>}
               </button>
               <button

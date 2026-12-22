@@ -7,6 +7,7 @@ import { canMoveStock, hasRole, isOwnerView, isReadOnly, isStockman, ROLE_LABEL 
 import { BranchSwitcher } from "./BranchSwitcher";
 import { useBranchIdentity } from "../hooks/useDocHeader";
 import { PARTS_FLOW } from "../utils/features";
+import useStockDeduction from "../hooks/useStockDeduction";
 
 // the stockman sees only the stock pages of their work (the server refuses the rest)
 const STOCKMAN_PAGES = ["/stock-all", "/receipts", "/stock-count"];
@@ -22,7 +23,7 @@ const NAV_CATEGORIES = [
     label: "สต๊อกสินค้า",
     items: [
       { to: "/stock-all", label: "สต๊อกรวม" },
-      { to: "/stock-deduction", label: "ตัดสต๊อก", movesStock: true },
+      { to: "/stock-deduction", label: "ตัดสต๊อก", movesStock: true, deduction: true },
       { to: "/stock-count", label: "นับสต๊อก", movesStock: true },
       // the parts flow's switch: utils/features.js
       ...(PARTS_FLOW ? [
@@ -86,6 +87,7 @@ const NAV_CATEGORIES = [
 
 export default function NavBar() {
   const { user, logout } = useAuth();
+  const { enabled: deductionOn } = useStockDeduction();
   const { branchCode, shopCode } = useBranchIdentity();
   const navigate = useNavigate();
   const location = useLocation();
@@ -122,6 +124,10 @@ export default function NavBar() {
   }, [branchCode]);
 
   if (!user) return null;
+
+  // with paying out switched off for the branch, only a manager still sees the page (to switch it back on)
+  const showItem = (it) => !it.deduction || deductionOn || hasRole(user, "manager");
+  const itemLabel = (it) => (it.deduction && !deductionOn ? `${it.label} (ปิดอยู่)` : it.label);
 
   const handleLogout = () => {
     logout();
@@ -184,21 +190,21 @@ export default function NavBar() {
                 <span className="navbar-category-caret">▾</span>
               </button>
               <div className="navbar-category-menu">
-                {cat.items.filter((it) => (!it.min || hasRole(user, it.min)) && (!it.movesStock || canMoveStock(user)) && !it.notFor?.includes(user?.role)).map((it) => (
+                {cat.items.filter((it) => (!it.min || hasRole(user, it.min)) && (!it.movesStock || canMoveStock(user)) && !it.notFor?.includes(user?.role) && showItem(it)).map((it) => (
                   <Link
                     key={it.to}
                     to={it.to === "/board" && shopCode ? `/board?shop=${shopCode}` : it.to}
                     className={location.pathname === it.to ? "active" : ""}
                     onClick={close}
                   >
-                    {it.label}
+                    {itemLabel(it)}
                   </Link>
                 ))}
               </div>
             </div>
           ))}
 
-        {!isOwnerView(user) && canMoveStock(user) && <Link to="/scan" className="navbar-standalone-link" onClick={close}>สแกน QR</Link>}
+        {!isOwnerView(user) && canMoveStock(user) && <Link to="/scan" className="navbar-standalone-link" onClick={close}>{hasRole(user, "office") ? "นำเข้าสินค้า" : "สแกน QR"}</Link>}
         {hasRole(user, "manager") && !isOwnerView(user) && (
           <Link to="/manager" className={`navbar-standalone-link ${location.pathname === "/manager" ? "active" : ""}`} onClick={close}>หน้าผู้จัดการ</Link>
         )}

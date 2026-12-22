@@ -1,10 +1,10 @@
 const express = require('express');
 const pool = require('../db/pool');
-const { authenticate, roleRank } = require('../middleware/auth');
+const { authenticate, roleRank, requireManager } = require('../middleware/auth');
 const { emitStockEvent, emitStockTxEvent } = require('../realtime');
 const { positionLabel } = require('../utils/stockPositions');
 const { unitLabel } = require('../utils/stockUnit');
-const { deductStock } = require('../utils/stockDeduct');
+const { deductStock, isDeductionOff } = require('../utils/stockDeduct');
 const { resolveTransactionDate } = require('../utils/resolveTransactionDate');
 const { getPartsSettings, reservationConflict } = require('../utils/jobParts');
 
@@ -89,6 +89,32 @@ async function resolveCar(conn, body, note, shopId) {
 
 // The cars a part can be paid out to on a day: that day's job cards, and cars from the days before still in the
 // shop. Open to every role that can pay parts out (the scan page of a technician uses it).
+// Is paying parts out switched on for this branch? Off = the deduction page, the pay-out mode of the scan page and
+// pick slips are closed (utils/stockDeduct.js). Managers switch it.
+router.get('/settings', async (req, res) => {
+  try {
+    res.json({ success: true, data: { enabled: !(await isDeductionOff(pool, req.shopId)) } });
+  } catch (err) {
+    console.error('Error loading deduction settings:', err);
+    res.status(500).json({ error: 'โหลดการตั้งค่าไม่สำเร็จ' });
+  }
+});
+
+router.put('/settings', requireManager, async (req, res) => {
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  try {
+    await pool.execute(
+      'INSERT INTO app_settings (shop_id, `key`, value) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
+      [req.shopId, 'stock_deduction_off', enabled ? '0' : '1']
+    );
+    res.json({ success: true, data: { enabled } });
+  } catch (err) {
+    console.error('Error saving deduction settings:', err);
+    res.status(500).json({ error: 'บันทึกการตั้งค่าไม่สำเร็จ' });
+  }
+});
+
 router.get('/cars', async (req, res) => {
   const date = isRealDate(String(req.query.date || '')) ? String(req.query.date) : todayLocal();
   try {
