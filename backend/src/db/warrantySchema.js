@@ -39,6 +39,33 @@ async function migrateWarrantyRegister(conn) {
     await conn.query('ALTER TABLE shops ADD COLUMN warranty_start_no INT DEFAULT NULL');
     await conn.query("UPDATE shops SET warranty_start_no = 1 WHERE code = 'champpowerpks'");
   }
+
+  // Numbers brought in from the branch's old Excel sheet carry what the sheet said (rack code, item, customer/plate,
+  // note, date), since most of them belong to no job in this system. The sheet gave a few numbers to two cars; the
+  // second one is kept with dup_seq 1, so a number handed out here (always dup_seq 0) is still unique.
+  const sheetColumns = [
+    ['dup_seq', 'TINYINT UNSIGNED NOT NULL DEFAULT 0'],
+    ['rack_code', 'VARCHAR(100) DEFAULT NULL'],
+    ['item_text', 'VARCHAR(255) DEFAULT NULL'],
+    ['customer_text', 'VARCHAR(100) DEFAULT NULL'],
+    ['note', 'VARCHAR(255) DEFAULT NULL'],
+    ['sold_date', 'DATE DEFAULT NULL'],
+    ['source', 'VARCHAR(20) DEFAULT NULL'],
+  ];
+  for (const [column, definition] of sheetColumns) {
+    if (!(await columnExists(conn, 'warranty_numbers', column))) {
+      await conn.query(`ALTER TABLE warranty_numbers ADD COLUMN ${column} ${definition}`);
+    }
+  }
+  const [keyColumns] = await conn.query(
+    `SELECT COLUMN_NAME FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'warranty_numbers' AND INDEX_NAME = 'uq_warranty_no'`
+  );
+  if (!keyColumns.some((row) => row.COLUMN_NAME === 'dup_seq')) {
+    await conn.query(
+      `ALTER TABLE warranty_numbers DROP INDEX uq_warranty_no, ADD UNIQUE KEY uq_warranty_no (shop_id, warranty_no, dup_seq)`
+    );
+  }
 }
 
 module.exports = { migrateWarrantyRegister };
