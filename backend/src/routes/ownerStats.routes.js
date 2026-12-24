@@ -210,7 +210,7 @@ async function loadCloseRate(shopIds, from, to) {
     `SELECT COUNT(*) AS offered_count, COALESCE(SUM(total_amount), 0) AS offered_value,
             COALESCE(SUM(status = 'approved'), 0) AS approved_count,
             COALESCE(SUM(CASE WHEN status = 'approved' THEN total_amount ELSE 0 END), 0) AS approved_value
-     FROM quotations WHERE shop_id IN (?) AND quotation_date BETWEEN ? AND ?`,
+     FROM quotations WHERE shop_id IN (?) AND quotation_date BETWEEN ? AND ? AND status <> 'transferred'`,
     [shopIds, from, to]
   );
   const [reasons] = await pool.query(

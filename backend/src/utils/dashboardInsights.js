@@ -91,7 +91,7 @@ async function closeRate(shopId, from, to) {
     `SELECT COUNT(*) AS offered, COALESCE(SUM(status = 'approved'), 0) AS approved, COALESCE(SUM(status = 'declined'), 0) AS declined,
             COALESCE(SUM(CASE WHEN status = 'approved' THEN total_amount ELSE 0 END), 0) AS approved_value,
             COALESCE(SUM(CASE WHEN status = 'declined' THEN total_amount ELSE 0 END), 0) AS declined_value
-       FROM quotations WHERE shop_id = ? AND quotation_date BETWEEN ? AND ?`,
+       FROM quotations WHERE shop_id = ? AND quotation_date BETWEEN ? AND ? AND status <> 'transferred'`,
     [shopId, from, to]
   );
   const [reasons] = await pool.execute(

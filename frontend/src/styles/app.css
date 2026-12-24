@@ -7703,6 +7703,14 @@ td .apc-tag--deposit { margin-left: 0; font-size: 0.8rem; }
 .apc-muted { color: #9ca3af; }
 .apc-arrived--none { background: #fee2e2; color: #991b1b; }
 .apc-tag--overdue { background: #fee2e2; color: #991b1b; }
+.apc-tag--transfer { background: #e0f2fe; color: #075985; }
+.apc-tag--block { display: block; width: fit-content; margin: 4px 0 0; }
+.tb-branches { border: 0; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.tb-branches legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.tb-branch { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 14px; border: 1px solid #d1d5db; border-radius: 8px; cursor: pointer; }
+.tb-branch.is-selected { border-color: #2563eb; background: #eff6ff; font-weight: 600; }
+.tb-notes { margin: 0; padding-left: 18px; font-size: 0.85rem; color: #4b5563; }
+.tb-notes li { margin-bottom: 4px; }
 td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 #apc-day-title { scroll-margin-top: 72px; }
 .apc-date-th { display: block; margin-top: 4px; color: #4b5563; }
