@@ -379,6 +379,10 @@ async function addJobToQueue(req, res, attempt) {
         await conn.rollback();
         return res.status(400).json({ error: 'ไม่พบใบเสนอราคาที่จะผูก' });
       }
+      if (quote.status === 'transferred') {
+        await conn.rollback();
+        return res.status(400).json({ error: 'ใบนี้โอนไปสาขาอื่นแล้ว สร้างคิวที่สาขานั้นแทน' });
+      }
       // บล็อกเฉพาะกรณีที่ยังมีงาน "เปิดอยู่" ผูกใบนี้ค้างอยู่ — ใบที่ลูกค้ามัดจำแล้ว
       // ขับรถกลับไปก่อน (งานเดิมจบเป็น carout) หรือกด "นัดวันมาทำ" ไว้ (งานเดิมเป็น scheduled)
       // ต้องรับรถกลับเข้าคิวใหม่ได้เมื่อถึงวันนัด

@@ -435,7 +435,8 @@ export default function QuotationListPage() {
                         ฿{formatMoney(q.total_amount)}
                       </td>
                       <td data-label="สถานะ">
-                        <StatusBadge status={q.status} scheduledDate={q.scheduled_date} closedAt={q.closed_at} />
+                        <StatusBadge status={q.status} scheduledDate={q.scheduled_date} closedAt={q.closed_at}
+                          transferredTo={q.transferred_to_shop_name} transferredToNo={q.transferred_to_quotation_no} />
                         {q.customer_signature ? (
                           <span className="status-badge status-badge-success" style={{ marginTop: 4, display: 'inline-block' }}>✍️ เซ็นแล้ว</span>
                         ) : (
@@ -443,7 +444,7 @@ export default function QuotationListPage() {
                         )}
                       </td>
                       <td className="actions" data-label="จัดการ">
-                        {mayEdit && (
+                        {mayEdit && q.status !== 'transferred' && (
                           <button
                             className="btn-icon-small"
                             onClick={() => {
@@ -473,7 +474,7 @@ export default function QuotationListPage() {
                             ดึงกลับเข้าคิว
                           </button>
                         )}
-                        {mayEdit && q.status !== 'approved' && q.status !== 'declined' && (
+                        {mayEdit && !['approved', 'declined', 'transferred'].includes(q.status) && (
                           <>
                             <button
                               className="btn-icon-small"
@@ -498,7 +499,7 @@ export default function QuotationListPage() {
                             </button>
                           </>
                         )}
-                        {mayEdit && !q.closed_at && q.status !== 'approved' && !q.linked_job_id && (
+                        {mayEdit && !q.closed_at && q.status !== 'approved' && q.status !== 'transferred' && !q.linked_job_id && (
                           <button
                             className="btn-icon-small btn-primary"
                             onClick={() => setCreatingJobFor(q)}

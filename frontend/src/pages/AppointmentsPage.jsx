@@ -7,6 +7,7 @@ import QuotationPrintModal from "../components/QuotationPrintModal";
 import ScheduleDateDialog from "../components/ScheduleDateDialog";
 import StatusBadge from "../components/StatusBadge";
 import AddJobModal from "../components/AddJobModal";
+import TransferBranchDialog from "../components/TransferBranchDialog";
 import { todayStr } from "../utils/format";
 import useRealtimeEvent from "../hooks/useRealtimeEvent";
 import AppointmentCalendar, { monthRange, byTime } from "../components/AppointmentCalendar";
@@ -32,6 +33,9 @@ export default function AppointmentsPage() {
   const [editingQuotation, setEditingQuotation] = useState(null);
   const [schedulingQuotation, setSchedulingQuotation] = useState(null);
   const [creatingJobFor, setCreatingJobFor] = useState(null);
+  const [transferringQuotation, setTransferringQuotation] = useState(null);
+  // other branches of the same owner; empty = a single-branch shop, so no "โอนสาขา" button
+  const [branches, setBranches] = useState([]);
 
   // ตาราง (month calendar) is the default; the old list stays one tap away and the choice is remembered per device
   const [view, setView] = useState(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'calendar'));
@@ -91,6 +95,9 @@ export default function AppointmentsPage() {
 
   useEffect(() => {
     fetchQuotations();
+    client.get('/quotations/transfer-branches')
+      .then((res) => setBranches(res.data.data || []))
+      .catch(() => setBranches([]));
   }, []);
 
   // Realtime: same pattern as QuotationListPage — refresh in the background,
@@ -209,6 +216,23 @@ export default function AppointmentsPage() {
     symptom: q.symptom,
   });
 
+  const handleTransfer = async (shopId) => {
+    const q = transferringQuotation;
+    if (!q || !shopId) return;
+    setActioningId(q.id);
+    try {
+      const res = await client.post(`/quotations/${q.id}/transfer`, { shop_id: shopId });
+      setTransferringQuotation(null);
+      setQuotations((prev) => prev.filter((x) => x.id !== q.id));
+      fetchSummary();
+      alert(`โอนไป ${res.data.shop_name} แล้ว\nเลขที่ใบใหม่ ${res.data.quotation_no}`);
+    } catch (err) {
+      alert(err.response?.data?.error || "โอนสาขาไม่สำเร็จ");
+    } finally {
+      setActioningId(null);
+    }
+  };
+
   const handleJobCreated = (jobId) => {
     setCreatingJobFor(null);
     navigate(`/jobs/${jobId}`);
@@ -269,6 +293,11 @@ export default function AppointmentsPage() {
               <td className="col-customer-name" data-label="ชื่อลูกค้า">
                 {q.customer_name}
                 {q.booking_channel && <span className={`apc-tag apc-tag--${q.booking_channel}`}>{channelShort(q.booking_channel)}</span>}
+                {q.transferred_from_shop_name && (
+                  <span className="apc-tag apc-tag--transfer" title={`ใบเดิม ${q.transferred_from_quotation_no || ''}`}>
+                    โอนมาจาก {q.transferred_from_shop_name}
+                  </span>
+                )}
               </td>
               <td className="car-info" data-label="รุ่น/สี/ทะเบียน">
                 {q.brand || q.car_brand} {q.model || q.car_model} / {q.color || q.car_color} / {plateWithProvince(q.license_plate, q.province)}
@@ -278,6 +307,9 @@ export default function AppointmentsPage() {
                 {q.deposit_amount
                   ? <span className="apc-tag apc-tag--deposit">มัดจำแล้ว ฿{parseFloat(q.deposit_amount).toFixed(2)}{q.deposit_date ? ` (${new Date(q.deposit_date).toLocaleDateString('th-TH')})` : ''}</span>
                   : <span className="apc-muted">ยังไม่มัดจำ</span>}
+                {q.deposit_amount && q.transferred_from_shop_name && (
+                  <span className="apc-tag apc-tag--transfer apc-tag--block">รับมัดจำไว้ที่ {q.transferred_from_shop_name}</span>
+                )}
               </td>
               <td data-label="สถานะ">
                 <StatusBadge status={q.status} scheduledDate={q.scheduled_date} closedAt={q.closed_at} />
@@ -316,6 +348,15 @@ export default function AppointmentsPage() {
                     disabled={actioningId === q.id}
                   >
                     📞 โทรแจ้งแล้ว
+                  </button>
+                )}
+                {branches.length > 0 && !q.linked_job_id && (
+                  <button
+                    className="btn-icon-small"
+                    onClick={() => setTransferringQuotation(q)}
+                    disabled={actioningId === q.id}
+                  >
+                    🔀 โอนสาขา
                   </button>
                 )}
                 {q.linked_job_id ? (
@@ -436,6 +477,16 @@ export default function AppointmentsPage() {
           onConfirm={handleScheduleConfirm}
           onNoDate={handleNoDate}
           onCancel={() => setSchedulingQuotation(null)}
+        />
+      )}
+
+      {transferringQuotation && (
+        <TransferBranchDialog
+          quotation={transferringQuotation}
+          branches={branches}
+          loading={actioningId === transferringQuotation.id}
+          onConfirm={handleTransfer}
+          onCancel={() => setTransferringQuotation(null)}
         />
       )}
 

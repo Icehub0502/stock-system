@@ -4,7 +4,7 @@ import { todayStr } from '../utils/format';
 // Quotation status pill — shared between QuotationListPage and
 // AppointmentsPage so the two pages always agree on what each status
 // looks like.
-export default function StatusBadge({ status, scheduledDate, closedAt }) {
+export default function StatusBadge({ status, scheduledDate, closedAt, transferredTo, transferredToNo }) {
   // บิลที่ลูกค้าชำระเงินครบผ่านเทมเพลตไลน์แล้ว (closed_at ถูกตั้ง) ให้เห็นชัดกว่า
   // สถานะอื่นเสมอ ไม่ว่า status จะเป็นอะไรอยู่ก็ตาม เพราะนี่คือคำตอบของ "จ่ายหรือยัง"
   // ที่หน้างานอยากรู้จริง ๆ ไม่ใช่แค่ "อนุมัติหรือยัง"
@@ -28,6 +28,13 @@ export default function StatusBadge({ status, scheduledDate, closedAt }) {
   }
   if (status === 'no_date') {
     return <span className="status-badge status-badge-danger">⚠️ ไม่ระบุวันนัดหมาย</span>;
+  }
+  if (status === 'transferred') {
+    return (
+      <span className="status-badge status-badge-neutral">
+        🔀 โอนไป {transferredTo || 'สาขาอื่น'} แล้ว{transferredToNo ? ` (${transferredToNo})` : ''}
+      </span>
+    );
   }
   if (status === 'declined') {
     return <span className="status-badge status-badge-neutral">🚫 ลูกค้าไม่ได้ทำ</span>;

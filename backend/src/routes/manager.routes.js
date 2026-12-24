@@ -109,7 +109,7 @@ router.get('/today', async (req, res) => {
        LEFT JOIN customers c ON c.id = q.customer_id
        LEFT JOIN vehicles v ON v.id = q.vehicle_id
        WHERE q.shop_id = ? AND q.deposit_amount > 0 AND q.closed_at IS NULL
-         AND q.status <> 'declined' AND q.converted_receipt_id IS NULL AND q.quotation_date >= ?
+         AND q.status NOT IN ('declined', 'transferred') AND q.converted_receipt_id IS NULL AND q.quotation_date >= ?
        ORDER BY q.deposit_date DESC, q.id DESC LIMIT 50`,
       [shopId, since]
     );

@@ -13,6 +13,7 @@ const { recordQuotationPrices } = require('../utils/modelPrices');
 const { undoApproval } = require('../utils/undoApproval');
 const { BOOKING_CHANNELS } = require('../db/appointmentSchema');
 const { syncAppointmentLog } = require('../utils/appointmentLog');
+const { logAudit } = require('../utils/audit');
 
 // 'HH:MM' → 'HH:MM', empty/missing → null, anything else → false (caller answers 400)
 function parseAppointmentTime(value) {
@@ -46,6 +47,21 @@ router.use(authenticate);
 // (หน้าเว็บ /quotations เองก็ล็อกไว้แค่ office อยู่แล้ว ช่างไม่มีหน้าจอที่เรียก
 // endpoint พวกนี้เลย กันไม่ให้ยิง API ตรง ๆ ข้ามการล็อกฝั่ง UI ไปแก้ไข/ลบ/อนุมัติได้)
 router.use(requireRole('office'));
+
+// A quotation moved to another branch is history only: no edit / schedule / approve / decline on it here
+// (the work goes on with the new quotation in the other branch). Printing it again is still allowed.
+router.use('/:id', async (req, res, next) => {
+  if (!['PUT', 'PATCH'].includes(req.method) || !/^\d+$/.test(req.params.id) || req.path === '/mark-printed') return next();
+  try {
+    const [[row]] = await pool.query('SELECT status FROM quotations WHERE id = ? AND shop_id = ?', [req.params.id, req.shopId]);
+    if (row && row.status === 'transferred') {
+      return res.status(409).json({ error: 'ใบนี้โอนไปสาขาอื่นแล้ว แก้ไขที่ใบใหม่ของสาขานั้นแทน' });
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+});
 
 // Generate quotation number (IV260630001)
 // conn: รับ connection ของ transaction ที่กำลังสร้างใบเสนอราคาอยู่ (ถ้ามี) — ใช้
@@ -330,6 +346,8 @@ router.get('/', async (req, res) => {
               q.converted_receipt_id, q.queue_no, q.symptom, q.printed_at, q.requested_queue_no,
               q.closed_at, q.deposit_amount, q.deposit_date, q.staff_name, q.decline_reason,
               q.decline_note, (q.customer_signature IS NOT NULL) AS customer_signature,
+              q.transferred_at, ts.name AS transferred_to_shop_name, tq.quotation_no AS transferred_to_quotation_no,
+              fs.name AS transferred_from_shop_name, fq.quotation_no AS transferred_from_quotation_no,
               c.customer_name, c.customer_code, c.phone,
               v.brand, v.model, v.color, v.license_plate, v.province,
               -- เฉพาะงานที่ "ยังเปิดอยู่" เท่านั้น — ใบที่ลูกค้ามัดจำแล้วขับรถกลับไป
@@ -342,6 +360,11 @@ router.get('/', async (req, res) => {
        FROM quotations q
        LEFT JOIN customers c ON q.customer_id = c.id
        LEFT JOIN vehicles v ON q.vehicle_id = v.id
+       -- branch transfer: the other branch's name and quotation number (a sibling branch of the same group)
+       LEFT JOIN shops ts ON ts.id = q.transferred_to_shop_id
+       LEFT JOIN quotations tq ON tq.id = q.transferred_to_quotation_id AND tq.shop_id = q.transferred_to_shop_id
+       LEFT JOIN shops fs ON fs.id = q.transferred_from_shop_id
+       LEFT JOIN quotations fq ON fq.id = q.transferred_from_quotation_id AND fq.shop_id = q.transferred_from_shop_id
        WHERE q.shop_id = ?
        ORDER BY q.created_at DESC
        LIMIT 5000`,
@@ -394,6 +417,197 @@ router.get('/calendar/summary', async (req, res) => {
   } catch (err) {
     console.error('Error fetching calendar summary:', err);
     res.status(500).json({ error: 'เกิดข้อผิดพลาดในการดึงข้อมูล' });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Branch transfer (หน้านัดหมาย → "โอนสาขา"): a car booked at one branch goes to another branch of the same owner.
+// The target branch gets a new quotation (its own number, customer and car rows found by phone / plate or created),
+// with the items, appointment and deposit copied. The old quotation is kept as history with status 'transferred'.
+const TRANSFERABLE_STATUSES = ['scheduled', 'parts_ready', 'no_date'];
+
+// the other active branches of the caller's branch group
+async function siblingBranches(conn, shopId) {
+  const [rows] = await conn.query(
+    `SELECT s.id, s.name FROM shops s
+      WHERE s.status = 'active' AND s.id <> ? AND s.group_id = (SELECT group_id FROM shops WHERE id = ?)
+      ORDER BY s.id`,
+    [shopId, shopId]
+  );
+  return rows;
+}
+
+router.get('/transfer-branches', async (req, res) => {
+  try {
+    res.json({ success: true, data: await siblingBranches(pool, req.shopId) });
+  } catch (err) {
+    console.error('Error loading transfer branches:', err);
+    res.status(500).json({ error: 'โหลดรายชื่อสาขาไม่สำเร็จ' });
+  }
+});
+
+router.post('/:id/transfer', async (req, res) => {
+  const id = Number(req.params.id);
+  const targetShopId = Number((req.body || {}).shop_id);
+  if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(targetShopId) || targetShopId <= 0) {
+    return res.status(400).json({ error: 'ข้อมูลไม่ถูกต้อง' });
+  }
+
+  let conn;
+  try {
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+
+    const target = (await siblingBranches(conn, req.shopId)).find((s) => s.id === targetShopId);
+    if (!target) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบสาขานี้' });
+    }
+
+    const [[q]] = await conn.query(
+      `SELECT id, quotation_no, DATE_FORMAT(quotation_date, '%Y-%m-%d') AS quotation_date, customer_id, vehicle_id,
+              car_brand, car_model, car_color, license_plate, mileage, remark, product_summary, total_amount, status,
+              DATE_FORMAT(scheduled_date, '%Y-%m-%d') AS scheduled_date, scheduled_time, booking_channel, symptom,
+              deposit_amount, DATE_FORMAT(deposit_date, '%Y-%m-%d') AS deposit_date, closed_at, converted_receipt_id
+         FROM quotations WHERE id = ? AND shop_id = ? FOR UPDATE`,
+      [id, req.shopId]
+    );
+    if (!q) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'ไม่พบใบเสนอราคา' });
+    }
+    if (q.closed_at || q.converted_receipt_id || !TRANSFERABLE_STATUSES.includes(q.status)) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'โอนได้เฉพาะนัดที่ยังรออยู่ (ยังไม่อนุมัติ ยังไม่ปิดบิล)' });
+    }
+    const [[openJob]] = await conn.query(
+      `SELECT id FROM jobs WHERE shop_id = ? AND quotation_id = ?
+          AND status NOT IN (${QUOTATION_RELEASED_STATUSES.map(() => '?').join(',')}) LIMIT 1`,
+      [req.shopId, id, ...QUOTATION_RELEASED_STATUSES]
+    );
+    if (openJob) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'รถคันนี้เข้าคิวแล้ว โอนสาขาไม่ได้' });
+    }
+
+    // customer in the target branch: same phone = same customer, otherwise a new one
+    const [[customer]] = await conn.query(
+      'SELECT customer_name, phone, line_id, found_via, found_via_note FROM customers WHERE id = ? AND shop_id = ?',
+      [q.customer_id, req.shopId]
+    );
+    let targetCustomerId = null;
+    if (customer) {
+      const phone = normalizePhone(customer.phone);
+      const [[samePhone]] = phone
+        ? await conn.query('SELECT id FROM customers WHERE shop_id = ? AND phone = ? ORDER BY id LIMIT 1', [targetShopId, phone])
+        : [[]];
+      if (samePhone) {
+        targetCustomerId = samePhone.id;
+      } else {
+        const code = await generateCustomerCode(conn, targetShopId);
+        const [ins] = await conn.query(
+          `INSERT INTO customers (shop_id, customer_code, customer_name, phone, line_id, found_via, found_via_note)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [targetShopId, code, customer.customer_name, phone || null, customer.line_id, customer.found_via, customer.found_via_note]
+        );
+        targetCustomerId = ins.insertId;
+      }
+    }
+
+    // car in the target branch: the customer's car with the same plate, otherwise a new one
+    let targetVehicleId = null;
+    const [[vehicle]] = q.vehicle_id
+      ? await conn.query(
+        `SELECT brand, model, color, license_plate, province, year, mileage, vehicle_model_id, engine_size, transmission
+           FROM vehicles WHERE id = ? AND shop_id = ?`,
+        [q.vehicle_id, req.shopId]
+      )
+      : [[]];
+    if (vehicle && targetCustomerId) {
+      const [[samePlate]] = vehicle.license_plate
+        ? await conn.query(
+          'SELECT id FROM vehicles WHERE shop_id = ? AND customer_id = ? AND license_plate = ? ORDER BY id LIMIT 1',
+          [targetShopId, targetCustomerId, vehicle.license_plate]
+        )
+        : [[]];
+      if (samePlate) {
+        targetVehicleId = samePlate.id;
+      } else {
+        const [ins] = await conn.query(
+          `INSERT INTO vehicles (shop_id, customer_id, brand, model, color, license_plate, province, year, mileage,
+                                 vehicle_model_id, engine_size, transmission)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [targetShopId, targetCustomerId, vehicle.brand, vehicle.model, vehicle.color, vehicle.license_plate, vehicle.province,
+            vehicle.year, vehicle.mileage || 0, vehicle.vehicle_model_id, vehicle.engine_size, vehicle.transmission]
+        );
+        targetVehicleId = ins.insertId;
+      }
+    }
+
+    const newNo = await generateQuotationNo(conn, targetShopId);
+    const [newQ] = await conn.query(
+      `INSERT INTO quotations (shop_id, quotation_no, quotation_date, customer_id, vehicle_id, car_brand, car_model, car_color,
+                               license_plate, mileage, remark, product_summary, total_amount, status, scheduled_date,
+                               scheduled_time, booking_channel, symptom, deposit_amount, deposit_date,
+                               transferred_from_shop_id, transferred_from_quotation_id, transferred_at, transferred_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)`,
+      [targetShopId, newNo, q.quotation_date, targetCustomerId, targetVehicleId, q.car_brand, q.car_model, q.car_color,
+        q.license_plate, q.mileage || 0, q.remark, q.product_summary, q.total_amount, q.status, q.scheduled_date,
+        q.scheduled_time, q.booking_channel, q.symptom, q.deposit_amount, q.deposit_date,
+        req.shopId, id, req.user.id]
+    );
+    const newId = newQ.insertId;
+
+    // items: product rows belong to each branch, so the copy keeps the name and price without the product link
+    const [items] = await conn.query(
+      `SELECT i.product_name, i.quantity, i.unit_price, i.warranty_name, i.warranty_year, i.warranty_month, i.warranty_km
+         FROM quotation_items i JOIN quotations q ON q.id = i.quotation_id
+        WHERE i.quotation_id = ? AND q.shop_id = ? ORDER BY i.id`,
+      [id, req.shopId]
+    );
+    for (const it of items) {
+      await conn.query(
+        `INSERT INTO quotation_items (quotation_id, product_name, quantity, unit_price, warranty_name, warranty_year,
+                                      warranty_month, warranty_km)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [newId, it.product_name, it.quantity, it.unit_price, it.warranty_name, it.warranty_year, it.warranty_month, it.warranty_km]
+      );
+    }
+
+    await conn.query(
+      `UPDATE quotations SET status = 'transferred', transferred_to_shop_id = ?, transferred_to_quotation_id = ?,
+              transferred_at = NOW(), transferred_by = ?
+        WHERE id = ? AND shop_id = ?`,
+      [targetShopId, newId, req.user.id, id, req.shopId]
+    );
+
+    await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: id, userId: req.user.id, reason: 'transferred' });
+    await syncAppointmentLog(conn, { shopId: targetShopId, quotationId: newId, userId: req.user.id });
+
+    await conn.commit();
+
+    await logAudit(req, 'quotation_transfer', {
+      shopId: req.shopId,
+      detail: { from_quotation_id: id, to_shop_id: targetShopId, to_quotation_id: newId },
+    });
+    emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: id, status: 'transferred', actorId: req.user.id });
+    emitQuotationEvent('quotation:created', { shopId: targetShopId, quotationId: newId, status: q.status, actorId: req.user.id });
+
+    res.json({
+      success: true,
+      message: `โอนไป ${target.name} แล้ว เลขที่ใหม่ ${newNo}`,
+      quotation_id: newId,
+      quotation_no: newNo,
+      shop_name: target.name,
+    });
+  } catch (err) {
+    if (conn) {
+      try { await conn.rollback(); } catch (rollbackErr) { console.error('Rollback error:', rollbackErr); }
+    }
+    console.error('Error transferring quotation:', err);
+    res.status(500).json({ error: 'โอนสาขาไม่สำเร็จ' });
+  } finally {
+    if (conn) conn.release();
   }
 });
 
