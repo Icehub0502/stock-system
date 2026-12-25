@@ -39,6 +39,7 @@ async function loadChargeReceipt(conn, chargeReceiptId, shopId) {
 // Returns { receiptId, receiptNo, total, paymentMethod } or { status, error } (the caller rolls back and answers).
 // It takes a car sequence number like every receipt: at start-up db/init.js treats a receipt without one as an old bill
 // and numbers it, which fails on a duplicate and stops the server from starting.
+// The caller's transaction must start with lockDocumentNumbers(conn, shopId, 'receipt') (utils/documentNumberLock.js).
 async function issueClaimReceipt(conn, shopId, claimId, { paymentMethod = null } = {}) {
   // required here, not at the top: quotations.routes.js requires lineWebhook.routes.js, which requires this file
   const { generateReceiptNo, generateCarSequenceNo } = require('../routes/quotations.routes');

@@ -5,6 +5,8 @@ const pool = require('../db/pool');
 const { authenticate, requireDev } = require('../middleware/auth');
 const { emitQuotationEvent } = require('../realtime');
 const { syncAppointmentLog } = require('../utils/appointmentLog');
+const { lockDocumentNumbers } = require('../utils/documentNumberLock');
+const { retryRoute } = require('../utils/deadlockRetry');
 const { generateQuotationNo, generateCustomerCode } = require('./quotations.routes');
 const { sendText, GraphError } = require('../utils/fbGraph');
 const {
@@ -315,7 +317,7 @@ function parseConfirm(body) {
   return { value: { customerName, phone, brand, model, plate, province, date, time } };
 }
 
-router.post('/drafts/:id/confirm', async (req, res) => {
+router.post('/drafts/:id/confirm', retryRoute('POST /fb-inbox/drafts/:id/confirm', async (req, res, canRetry) => {
   const id = positiveId(req.params.id);
   if (!id) return res.status(400).json({ error: 'รหัสข้อมูลนัดไม่ถูกต้อง' });
   const parsed = parseConfirm(req.body);
@@ -326,6 +328,8 @@ router.post('/drafts/:id/confirm', async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'quotation');
     const [drafts] = await conn.query(
       'SELECT id, conversation_id, status FROM fb_booking_drafts WHERE id = ? AND shop_id = ? FOR UPDATE',
       [id, req.shopId]
@@ -406,11 +410,12 @@ router.post('/drafts/:id/confirm', async (req, res) => {
     });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
+    if (canRetry(err)) throw err;
     fail(res, err, 'สร้างนัดไม่สำเร็จ กรุณาลองใหม่');
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 router.post('/drafts/:id/dismiss', async (req, res) => {
   const id = positiveId(req.params.id);

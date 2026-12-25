@@ -14,6 +14,8 @@ const { closeWaitingJobs } = require('../utils/jobQuotationSync');
 const { ALIGN_BAY, isValidBay } = require('../utils/workBays');
 const { generateJobNo } = require('../utils/generateJobNo');
 const { lockJobDay, isDeadlock, deadlockBackoff } = require('../utils/jobDayLock');
+const { lockDocumentNumbers } = require('../utils/documentNumberLock');
+const { retryRoute } = require('../utils/deadlockRetry');
 const { foundViaProblem } = require('../utils/foundVia');
 const { emitJobEvent, emitQuotationEvent, emitReceiptEvent } = require('../realtime');
 const { saveDataUrlToFile, deleteUploadedFile } = require('../utils/photoStorage');
@@ -1179,6 +1181,7 @@ async function recordPromotedPrices(shopId, job, quotationId) {
   });
 }
 
+// The caller's transaction must start with lockDocumentNumbers(conn, shopId, 'quotation') (utils/documentNumberLock.js).
 async function promoteDraftToQuotation(conn, shopId, job, { status, scheduledDate, declineReason, declineNote, depositAmount, depositDate, allowEmptyItems = false } = {}) {
   const draft = parseDraft(job.quote_draft);
   const validItems = buildValidItems(draft.items || []);
@@ -1238,11 +1241,13 @@ function assertPromotable(job, res) {
 }
 
 // ── อนุมัติ: โปรโมท quote_draft เป็นใบเสนอราคาจริง + สร้างใบเสร็จ ในทีเดียว ──
-router.post('/:id/quotation/approve', async (req, res) => {
+router.post('/:id/quotation/approve', retryRoute('POST /jobs/:id/quotation/approve', async (req, res, canRetry) => {
   let conn;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'quotation', 'receipt');
 
     const [[job]] = await conn.query('SELECT * FROM jobs WHERE id = ? AND shop_id = ? FOR UPDATE', [req.params.id, req.shopId]);
     if (!job) { await conn.rollback(); return res.status(404).json({ error: 'ไม่พบงานนี้' }); }
@@ -1252,6 +1257,7 @@ router.post('/:id/quotation/approve', async (req, res) => {
     try {
       promoted = await promoteDraftToQuotation(conn, req.shopId, job, { status: 'approved' });
     } catch (err) {
+      if (canRetry(err)) throw err;
       await conn.rollback();
       return res.status(err.statusCode || 500).json({ error: err.message });
     }
@@ -1283,6 +1289,10 @@ router.post('/:id/quotation/approve', async (req, res) => {
     await conn.execute('INSERT INTO job_status_history (job_id, status, changed_by) VALUES (?,?,?)', [job.id, 'approved', req.user.id]);
 
     await conn.commit();
+    // give the connection back before the advisory price recording, which takes its own from the pool: holding
+    // this one while waiting for another hung the server when 10 saves came at once (all 10 connections waiting)
+    conn.release();
+    conn = null;
 
     await recordPromotedPrices(req.shopId, job, quotation_id);
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: quotation_id, status: 'approved', actorId: req.user.id });
@@ -1292,15 +1302,16 @@ router.post('/:id/quotation/approve', async (req, res) => {
     res.json({ success: true, quotation_id, receipt_id: receiptId });
   } catch (err) {
     if (conn) await conn.rollback();
+    if (canRetry(err)) throw err;
     console.error(err);
     res.status(500).json({ error: 'อนุมัติไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 // ── นัดวันมาทำ: โปรโมท quote_draft เป็นใบเสนอราคาจริง สถานะ scheduled ──
-router.post('/:id/quotation/schedule', async (req, res) => {
+router.post('/:id/quotation/schedule', retryRoute('POST /jobs/:id/quotation/schedule', async (req, res, canRetry) => {
   const { scheduled_date } = req.body || {};
   if (!scheduled_date) return res.status(400).json({ error: 'กรุณาระบุวันที่' });
 
@@ -1308,6 +1319,8 @@ router.post('/:id/quotation/schedule', async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'quotation');
 
     const [[job]] = await conn.query('SELECT * FROM jobs WHERE id = ? AND shop_id = ? FOR UPDATE', [req.params.id, req.shopId]);
     if (!job) { await conn.rollback(); return res.status(404).json({ error: 'ไม่พบงานนี้' }); }
@@ -1317,6 +1330,7 @@ router.post('/:id/quotation/schedule', async (req, res) => {
     try {
       promoted = await promoteDraftToQuotation(conn, req.shopId, job, { status: 'scheduled', scheduledDate: scheduled_date });
     } catch (err) {
+      if (canRetry(err)) throw err;
       await conn.rollback();
       return res.status(err.statusCode || 500).json({ error: err.message });
     }
@@ -1326,6 +1340,10 @@ router.post('/:id/quotation/schedule', async (req, res) => {
     await syncAppointmentLog(conn, { shopId: req.shopId, quotationId: promoted.quotation_id, userId: req.user.id });
 
     await conn.commit();
+    // give the connection back before the advisory price recording, which takes its own from the pool: holding
+    // this one while waiting for another hung the server when 10 saves came at once (all 10 connections waiting)
+    conn.release();
+    conn = null;
 
     await recordPromotedPrices(req.shopId, job, promoted.quotation_id);
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: promoted.quotation_id, status: 'scheduled', actorId: req.user.id });
@@ -1334,19 +1352,20 @@ router.post('/:id/quotation/schedule', async (req, res) => {
     res.json({ success: true, quotation_id: promoted.quotation_id });
   } catch (err) {
     if (conn) await conn.rollback();
+    if (canRetry(err)) throw err;
     console.error(err);
     res.status(500).json({ error: 'บันทึกวันนัดหมายไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 // ── มัดจำ: โปรโมท quote_draft เป็นใบเสนอราคาจริง สถานะ no_date + บันทึกยอดมัดจำ ──
 // ลูกค้าวางมัดจำแล้วขับรถกลับบ้านไปก่อน (รออะไหล่เข้า) ยังไม่รู้วันที่จะกลับมาทำจริง —
 // จึงเป็น 'no_date' ไม่ใช่ 'scheduled' (ถ้ารู้วันแน่นอนแล้วให้กด "นัดวันมาทำ" แทน)
 // ฝั่งงานตั้งเป็น 'carout' (เอารถลง) รถออกจากอู่ไปแล้ว หลุดจากคิววันนี้/จอบอร์ด —
 // พอถึงวันนัดค่อยกด "สร้างคิว" จากหน้ามัดจำเพื่อรับรถกลับเข้าคิวใหม่
-router.post('/:id/quotation/deposit', async (req, res) => {
+router.post('/:id/quotation/deposit', retryRoute('POST /jobs/:id/quotation/deposit', async (req, res, canRetry) => {
   const { deposit_amount, deposit_date } = req.body || {};
   const amount = Number(deposit_amount);
   if (!(amount > 0)) return res.status(400).json({ error: 'กรุณากรอกยอดมัดจำให้ถูกต้อง' });
@@ -1355,6 +1374,8 @@ router.post('/:id/quotation/deposit', async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'quotation');
 
     const [[job]] = await conn.query('SELECT * FROM jobs WHERE id = ? AND shop_id = ? FOR UPDATE', [req.params.id, req.shopId]);
     if (!job) { await conn.rollback(); return res.status(404).json({ error: 'ไม่พบงานนี้' }); }
@@ -1368,6 +1389,7 @@ router.post('/:id/quotation/deposit', async (req, res) => {
         depositDate: deposit_date || todayStr(),
       });
     } catch (err) {
+      if (canRetry(err)) throw err;
       await conn.rollback();
       return res.status(err.statusCode || 500).json({ error: err.message });
     }
@@ -1376,6 +1398,10 @@ router.post('/:id/quotation/deposit', async (req, res) => {
     await conn.execute('INSERT INTO job_status_history (job_id, status, changed_by) VALUES (?,?,?)', [job.id, 'carout', req.user.id]);
 
     await conn.commit();
+    // give the connection back before the advisory price recording, which takes its own from the pool: holding
+    // this one while waiting for another hung the server when 10 saves came at once (all 10 connections waiting)
+    conn.release();
+    conn = null;
 
     await recordPromotedPrices(req.shopId, job, promoted.quotation_id);
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: promoted.quotation_id, status: 'no_date', actorId: req.user.id });
@@ -1384,12 +1410,13 @@ router.post('/:id/quotation/deposit', async (req, res) => {
     res.json({ success: true, quotation_id: promoted.quotation_id });
   } catch (err) {
     if (conn) await conn.rollback();
+    if (canRetry(err)) throw err;
     console.error(err);
     res.status(500).json({ error: 'บันทึกมัดจำไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 // ── ไม่ทำ: โปรโมท quote_draft เป็นใบเสนอราคาจริง สถานะ declined ──
 // เหตุผลตรวจกับตาราง decline_reasons (ตั้งค่าได้จากหน้าตั้งค่า) เหมือน
@@ -1398,7 +1425,7 @@ router.post('/:id/quotation/deposit', async (req, res) => {
 // ทำให้ปุ่ม "ไม่ทำ"/"ลูกค้าไม่ทำ" ที่ทุกหน้าใช้ DeclineReasonModal ร่วมกัน (ส่ง id ตัวเลข
 // จากตาราง) พังทันทีถ้างานยังเป็นแค่ร่าง (ยังไม่โปรโมทเป็นใบเสนอราคาจริง) — บั๊กจริงที่
 // เจอตอนเพิ่มปุ่มนี้ที่หน้าบอร์ด
-router.post('/:id/quotation/decline', async (req, res) => {
+router.post('/:id/quotation/decline', retryRoute('POST /jobs/:id/quotation/decline', async (req, res, canRetry) => {
   const { reason, note } = req.body || {};
   const [validReasonRows] = await pool.query('SELECT id FROM decline_reasons WHERE shop_id = ?', [req.shopId]);
   const validReasonIds = validReasonRows.map((r) => String(r.id));
@@ -1413,6 +1440,8 @@ router.post('/:id/quotation/decline', async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'quotation');
 
     const [[job]] = await conn.query('SELECT * FROM jobs WHERE id = ? AND shop_id = ? FOR UPDATE', [req.params.id, req.shopId]);
     if (!job) { await conn.rollback(); return res.status(404).json({ error: 'ไม่พบงานนี้' }); }
@@ -1427,6 +1456,7 @@ router.post('/:id/quotation/decline', async (req, res) => {
         allowEmptyItems: true,
       });
     } catch (err) {
+      if (canRetry(err)) throw err;
       await conn.rollback();
       return res.status(err.statusCode || 500).json({ error: err.message });
     }
@@ -1435,6 +1465,10 @@ router.post('/:id/quotation/decline', async (req, res) => {
     await conn.execute('INSERT INTO job_status_history (job_id, status, changed_by) VALUES (?,?,?)', [job.id, 'rejected', req.user.id]);
 
     await conn.commit();
+    // give the connection back before the advisory price recording, which takes its own from the pool: holding
+    // this one while waiting for another hung the server when 10 saves came at once (all 10 connections waiting)
+    conn.release();
+    conn = null;
 
     await recordPromotedPrices(req.shopId, job, promoted.quotation_id);
     emitQuotationEvent('quotation:updated', { shopId: req.shopId, quotationId: promoted.quotation_id, status: 'declined', actorId: req.user.id });
@@ -1443,11 +1477,12 @@ router.post('/:id/quotation/decline', async (req, res) => {
     res.json({ success: true, quotation_id: promoted.quotation_id });
   } catch (err) {
     if (conn) await conn.rollback();
+    if (canRetry(err)) throw err;
     console.error(err);
     res.status(500).json({ error: 'บันทึกไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 module.exports = router;
