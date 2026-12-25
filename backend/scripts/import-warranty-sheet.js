@@ -6,7 +6,7 @@
 // Sheet (first sheet, header on row 2): ที่ | รหัสขาย (SPK-001 / SPK1182) | รหัสประกอบ | วันที่ | รายการ | ลูกค้า | หมายเหตุ | (H: more notes)
 // - A row without a number ("x" or empty) is not a number and is skipped (listed in the report).
 // - A number the sheet gave to two cars is kept twice: the second row gets dup_seq 1.
-// - A row whose code or date says "ข้าม" is loaded as a voided number, so it is never handed out.
+// - A row whose code or date says "ข้าม", or whose item starts with it, is loaded as a voided number, so it is never handed out.
 // - A number that was on a job here keeps that job when the sheet's car is the job's car (same plate letters/digits):
 //   the job's repair notice and receipt still show it. Other old numbers are dropped; the report lists them.
 // - The branch then counts on from the sheet: shops.warranty_start_no = highest number + 1.
@@ -74,7 +74,9 @@ function readSheet(file) {
     const warrantyNo = Number(match[1]);
     const dupSeq = seen.get(warrantyNo) || 0;
     seen.set(warrantyNo, dupSeq + 1);
-    const skip = [row[2], row[3]].some((v) => typeof v === 'string' && v.includes('ข้าม'));
+    // "ข้าม" in the code or date cell, or an item that starts with it ("ข้าม SPK นี้เพราะคืนเงินลูกค้าแล้ว")
+    const skip = [row[2], row[3]].some((v) => typeof v === 'string' && v.includes('ข้าม'))
+      || (typeof row[4] === 'string' && /^\s*ข้าม/.test(row[4]));
     const { date, raw } = skip ? { date: null } : parseSheetDate(row[3]);
     const notes = [clean(row[6], 255), ...row.slice(7).map((v) => clean(v, 100)), raw ? `วันที่ในไฟล์: ${raw}` : null].filter(Boolean);
     records.push({
