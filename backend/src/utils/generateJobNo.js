@@ -1,5 +1,5 @@
 // JB-YYMMDD-NNN — เลขรันต่อวัน (รีเซ็ตทุกวัน) ต่างจาก quotation_no ที่รันต่อวันเหมือน
-// กันแต่คนละชุด ล็อกด้วย FOR UPDATE ในทรานแซกชันเหมือน generateQuotationNo/
+// กันแต่คนละชุด ล็อกด้วย FOR UPDATE ในทรานแซกชันเหมือน
 // generateCustomerCode เพื่อกันสองคนกดรับรถพร้อมกันแล้วได้เลขชนกัน
 //
 // อยู่แยกไฟล์ (ไม่ใช่ export จาก jobs.routes.js) เพราะ lineWebhook.routes.js ต้องใช้

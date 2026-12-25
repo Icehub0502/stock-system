@@ -19,6 +19,8 @@ const { emitQuotationEvent, emitReceiptEvent, emitJobEvent } = require('../realt
 const { syncAppointmentLog } = require('../utils/appointmentLog');
 const { generateJobNo } = require('../utils/generateJobNo');
 const { lockJobDay } = require('../utils/jobDayLock');
+const { lockDocumentNumbers } = require('../utils/documentNumberLock');
+const { retryOnDeadlock } = require('../utils/deadlockRetry');
 const { syncJobOnQuotationStatusChange, closeWaitingJobs } = require('../utils/jobQuotationSync');
 const { LINE_MESSAGE_DEFAULTS } = require('../utils/lineMessageDefaults');
 const {
@@ -252,16 +254,15 @@ async function captureGroupId(groupId) {
 
 // ── ตัวสร้างเลขเอกสาร: mirror จาก quotations.routes.js (ตามแบบแผนเดิมของ
 // โปรเจกต์ที่ generateReceiptNo/generateRepairNoticeCode ก็ mirror ข้ามไฟล์กัน) ──
+// The transaction must start with lockDocumentNumbers(), as in quotations.routes.js: that row, not a FOR UPDATE here, keeps
+// two messages from getting the same quotation or receipt number (utils/documentNumberLock.js).
 async function generateQuotationNo(conn, shopId = LINE_SHOP_ID) {
   const today = new Date();
   const dateStr = String(today.getDate()).padStart(2, '0')
                 + String(today.getMonth() + 1).padStart(2, '0')
                 + String(today.getFullYear()).slice(-2);
-  // FOR UPDATE ล็อกแถวที่อ่านไว้จนกว่า transaction นี้จะ commit — กัน 2 ข้อความ
-  // ไลน์ที่มาถึงพร้อมกันอ่าน MAX เดิมแล้วได้เลขใบเสนอราคาซ้ำกัน (แบบเดียวกับที่
-  // ล็อก queue_no ไว้ด้านบนใน createQuotationFromQueue)
   const [rows] = await conn.execute(
-    'SELECT MAX(CAST(SUBSTRING(quotation_no, -3) AS UNSIGNED)) as maxNo FROM quotations WHERE shop_id = ? AND quotation_no LIKE ? FOR UPDATE',
+    'SELECT MAX(CAST(SUBSTRING(quotation_no, -3) AS UNSIGNED)) as maxNo FROM quotations WHERE shop_id = ? AND quotation_no LIKE ?',
     [shopId, `IV${dateStr}%`]
   );
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
@@ -269,7 +270,7 @@ async function generateQuotationNo(conn, shopId = LINE_SHOP_ID) {
 }
 
 async function generateCustomerCode(conn, shopId = LINE_SHOP_ID) {
-  // เหตุผลเดียวกับ generateQuotationNo ด้านบน
+  // FOR UPDATE ล็อกแถวที่อ่านไว้จนกว่า transaction จะ commit กัน 2 ข้อความพร้อมกันได้รหัสซ้ำกัน
   const [rows] = await conn.execute(
     "SELECT MAX(CAST(SUBSTRING(customer_code, 5) AS UNSIGNED)) AS maxCode FROM customers WHERE shop_id = ? AND customer_code LIKE 'CMM-%' FOR UPDATE",
     [shopId]
@@ -290,9 +291,8 @@ function formatReceiptDate(date) {
 
 async function generateReceiptNo(conn, shopId = LINE_SHOP_ID) {
   const dateStr = formatReceiptDate(new Date());
-  // FOR UPDATE เหตุผลเดียวกับตัวสร้างเลขเอกสารด้านบน
   const [rows] = await conn.execute(
-    'SELECT MAX(CAST(SUBSTRING(receipt_no, -3) AS UNSIGNED)) AS maxNo FROM receipts WHERE shop_id = ? AND receipt_no LIKE ? FOR UPDATE',
+    'SELECT MAX(CAST(SUBSTRING(receipt_no, -3) AS UNSIGNED)) AS maxNo FROM receipts WHERE shop_id = ? AND receipt_no LIKE ?',
     [shopId, `RC${dateStr}%`]
   );
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
@@ -302,7 +302,7 @@ async function generateReceiptNo(conn, shopId = LINE_SHOP_ID) {
 // Mirrors quotations.routes.js's generateCarSequenceNo() — เหตุผลเดียวกับ
 // generateReceiptNo ด้านบน
 async function generateCarSequenceNo(conn, shopId = LINE_SHOP_ID) {
-  const [rows] = await conn.execute('SELECT MAX(car_sequence_no) AS maxNo FROM receipts WHERE shop_id = ? FOR UPDATE', [shopId]);
+  const [rows] = await conn.execute('SELECT MAX(car_sequence_no) AS maxNo FROM receipts WHERE shop_id = ?', [shopId]);
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
   return shopId === 1 && nextNumber < 1396 ? 1396 : nextNumber;
 }
@@ -315,7 +315,7 @@ function todayStr() {
 // ── เทมเพลตตอบกลับเมื่อพนักงานพิมพ์ "คิว" เดี่ยว ๆ (ดู router.post('/webhook')) ──
 
 // พรีวิวเลขคิวถัดไปของวันนี้เฉย ๆ ไม่ได้ "จอง" เลขไว้ — จงใจไม่ใช้ transaction/FOR
-// UPDATE เหมือน generateQuotationNo เพราะยังไม่มีการ insert อะไรจริง (แค่ทายเลขให้
+// UPDATE เพราะยังไม่มีการ insert อะไรจริง (แค่ทายเลขให้
 // พนักงานเห็นในเทมเพลต) พิมพ์ "คิว" สองครั้งติดกันอาจได้เลขเดิมซ้ำได้ — ไม่เป็นไร
 // เพราะตอนส่งเทมเพลตจริงเข้ามา กลไกชนคิว/เปลี่ยนเลขอัตโนมัติที่มีอยู่แล้ว
 // (createQuotationFromQueue ด้านล่าง) จะจัดการให้เอง ไม่ต้องสร้างระบบจองคิวใหม่
@@ -505,6 +505,10 @@ async function resolveQuotationItemRows(conn, item) {
 //     ใบเดิม (ไม่ใช่เปิดใบใหม่) จะไม่ถูกติดตามเพื่อลบ กันไม่ให้เรียกคืนข้อความล่าสุด
 //     แล้วทำลายข้อมูลจากข้อความก่อนหน้าที่ยังอ้างอิงใบเดียวกันอยู่ไปด้วย
 async function createQuotationFromQueue(parsed) {
+  return retryOnDeadlock('LINE createQuotationFromQueue', () => createQuotationFromQueueOnce(parsed));
+}
+
+async function createQuotationFromQueueOnce(parsed) {
   let conn;
   try {
     conn = await pool.getConnection();
@@ -516,6 +520,9 @@ async function createQuotationFromQueue(parsed) {
     // This message may number a job of that day (generateJobNo below): take the shop's day lock before any other
     // row, like POST /api/jobs does, so the bot and the add-queue form never deadlock each other (utils/jobDayLock.js)
     await lockJobDay(conn, LINE_SHOP_ID, quotationDate);
+    // then the numbers it may hand out: a quotation, and a receipt when the message closes the bill
+    // (always in this order, see utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, LINE_SHOP_ID, 'quotation', ...(parsed.paid_confirmed ? ['receipt'] : []));
 
     // ลูกค้า: parsed.phone ผ่าน formatPhone มาแล้วเสมอ (รูปแบบ XXX-XXX-XXXX คงที่ —
     // ดู formatPhone ใน parseLineQueueMessage.js) จึงเทียบตรง ๆ กับคอลัมน์ phone ได้
@@ -1114,12 +1121,18 @@ async function deleteQuotationForMessage(info) {
 //
 // shopId: สาขาที่ปิดบิล (บอท 1 = ร้านที่ 1) exactDate: หาเฉพาะบิลของวันที่ในข้อความ ไม่ค้นย้อนหลัง และเลขคิวของบิลที่มีการ์ด
 // คิวถือเลขบนการ์ดเป็นหลัก เพราะเลขที่พนักงานเห็นคือเลขบนการ์ด ซึ่งแก้ได้โดยเลขในบิลไม่เปลี่ยนตาม (ดู lineWebhookBot3.routes.js)
-async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate = false, lockAmount = false } = {}) {
+async function closeQuotationByQueue(parsed, options) {
+  return retryOnDeadlock('LINE closeQuotationByQueue', () => closeQuotationByQueueOnce(parsed, options));
+}
+
+async function closeQuotationByQueueOnce(parsed, { shopId = LINE_SHOP_ID, exactDate = false, lockAmount = false } = {}) {
   let conn;
   let syncedJob = null;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, shopId, 'receipt');
 
     // ใช้วันที่ที่พิมพ์มาในข้อความเป็นหลัก (parsed.quotation_date — ดู
     // parseLineQueueMessage.js) ถ้าไม่มีบรรทัดวันที่เลยค่อย fallback เป็นวันนี้ — กัน
@@ -1321,12 +1334,18 @@ async function closeQuotationByQueue(parsed, { shopId = LINE_SHOP_ID, exactDate 
 // (computeReceiptAmount, as for a bill), and the case is marked paid (claims.paid_at), so the same message sent again
 // finds nothing. A case with nothing to charge keeps "ไม่คิดเงิน".
 // Returns the same shape as closeQuotationByQueue, the case number standing for the bill number.
-async function closeClaimByQueue(parsed, { shopId = LINE_SHOP_ID, lockAmount = false } = {}) {
+async function closeClaimByQueue(parsed, options) {
+  return retryOnDeadlock('LINE closeClaimByQueue', () => closeClaimByQueueOnce(parsed, options));
+}
+
+async function closeClaimByQueueOnce(parsed, { shopId = LINE_SHOP_ID, lockAmount = false } = {}) {
   const jobDate = parsed.quotation_date || todayStr();
   let conn;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, shopId, 'receipt');
     let [rows] = await conn.execute(
       `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, v.license_plate
        FROM jobs j

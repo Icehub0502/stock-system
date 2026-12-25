@@ -8,6 +8,8 @@ const { deductStock } = require('../utils/stockDeduct');
 const { positionLabel } = require('../utils/stockPositions');
 const { getShopPaymentMethods } = require('../utils/paymentMethods');
 const { ITEM_COLUMNS, issueClaimReceipt, loadChargeReceipt } = require('../utils/claimReceipt');
+const { lockDocumentNumbers } = require('../utils/documentNumberLock');
+const { retryRoute } = require('../utils/deadlockRetry');
 
 const router = express.Router();
 router.use(authenticate);
@@ -817,7 +819,7 @@ router.post('/:id/parts/deduct', async (req, res) => {
 // POST /claims/:id/charge-receipt { payment_method? } : the customer's receipt for this case (see utils/claimReceipt.js).
 // The payment method is optional, like a bill approved on the web: when it is not given, the LINE bot 3 fills it in
 // when staff close the case's bill there ("คิว N … ชำระเงินเรียบร้อย", closeClaimByQueue). One given must be the shop's.
-router.post('/:id/charge-receipt', async (req, res) => {
+router.post('/:id/charge-receipt', retryRoute('POST /claims/:id/charge-receipt', async (req, res, canRetry) => {
   const requested = req.body?.payment_method;
   let conn;
   try {
@@ -829,6 +831,8 @@ router.post('/:id/charge-receipt', async (req, res) => {
     }
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'receipt');
     const issued = await issueClaimReceipt(conn, req.shopId, req.params.id, { paymentMethod });
     if (issued.status) {
       await conn.rollback();
@@ -841,12 +845,13 @@ router.post('/:id/charge-receipt', async (req, res) => {
     });
   } catch (err) {
     if (conn) await conn.rollback().catch(() => {});
+    if (canRetry(err)) throw err;
     console.error('Error issuing the claim charge receipt:', err);
     res.status(500).json({ error: 'ออกใบเสร็จไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 // POST /claims/:id/follow-ups/:followUpId/report : what the customer said on the call
 //   ok            the car is fine; a further call is optional

@@ -14,6 +14,8 @@ const { undoApproval } = require('../utils/undoApproval');
 const { BOOKING_CHANNELS } = require('../db/appointmentSchema');
 const { syncAppointmentLog } = require('../utils/appointmentLog');
 const { logAudit } = require('../utils/audit');
+const { lockDocumentNumbers } = require('../utils/documentNumberLock');
+const { retryRoute } = require('../utils/deadlockRetry');
 
 // 'HH:MM' → 'HH:MM', empty/missing → null, anything else → false (caller answers 400)
 function parseAppointmentTime(value) {
@@ -64,12 +66,9 @@ router.use('/:id', async (req, res, next) => {
 });
 
 // Generate quotation number (IV260630001)
-// conn: รับ connection ของ transaction ที่กำลังสร้างใบเสนอราคาอยู่ (ถ้ามี) — ใช้
-// FOR UPDATE ล็อกแถวที่อ่านไว้จนกว่า transaction นั้นจะ commit กัน 2 คำขอพร้อมกัน
-// อ่าน MAX เดิมแล้วได้เลขซ้ำกัน (ดูจุดเดียวกันใน generateReceiptNo/
-// generateCustomerCode ด้านล่าง และ generateQuotationNo
-// ใน lineWebhook.routes.js) ไม่มี conn ส่งมา (เช่น route /next-no ที่แค่พรีวิว
-// เลขไว้ดู ไม่ได้ insert จริง) ใช้ pool เฉย ๆ ไม่ต้องล็อกอะไร
+// The transaction must start with lockDocumentNumbers(conn, shopId, 'quotation') (utils/documentNumberLock.js): that row is what
+// keeps two requests from reading the same MAX, so there is no FOR UPDATE here (it deadlocked). Without a conn of its own
+// (the pool: route /next-no) it is only a preview.
 async function generateQuotationNo(conn, shopId) {
   const today = new Date();
   const dateStr = String(today.getDate()).padStart(2, '0')
@@ -77,7 +76,7 @@ async function generateQuotationNo(conn, shopId) {
                 + String(today.getFullYear()).slice(-2);
 
   const [rows] = await conn.execute(
-    'SELECT MAX(CAST(SUBSTRING(quotation_no, -3) AS UNSIGNED)) as maxNo FROM quotations WHERE shop_id = ? AND quotation_no LIKE ? FOR UPDATE',
+    'SELECT MAX(CAST(SUBSTRING(quotation_no, -3) AS UNSIGNED)) as maxNo FROM quotations WHERE shop_id = ? AND quotation_no LIKE ?',
     [shopId, `IV${dateStr}%`]
   );
 
@@ -95,12 +94,12 @@ function formatReceiptDate(date) {
 
 // Mirrors receipts.routes.js's generateReceiptNo() — the quotation-approval
 // flow inserts directly into receipts and needs the same numbering scheme.
+// The transaction must start with lockDocumentNumbers(conn, shopId, 'receipt') (utils/documentNumberLock.js), for this
+// number and for generateCarSequenceNo below: no FOR UPDATE here, as in generateQuotationNo.
 async function generateReceiptNo(conn, shopId) {
   const dateStr = formatReceiptDate(new Date());
-  // FOR UPDATE ล็อกแถว receipt_no วันนี้ไว้จนกว่า transaction ผู้เรียกจะ commit —
-  // กันคำขออนุมัติใบเสนอราคา 2 ใบพร้อมกันอ่าน MAX เดิมแล้วได้เลขบิลซ้ำกัน
   const [rows] = await conn.execute(
-    'SELECT MAX(CAST(SUBSTRING(receipt_no, -3) AS UNSIGNED)) AS maxNo FROM receipts WHERE shop_id = ? AND receipt_no LIKE ? FOR UPDATE',
+    'SELECT MAX(CAST(SUBSTRING(receipt_no, -3) AS UNSIGNED)) AS maxNo FROM receipts WHERE shop_id = ? AND receipt_no LIKE ?',
     [shopId, `RC${dateStr}%`]
   );
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
@@ -109,18 +108,16 @@ async function generateReceiptNo(conn, shopId) {
 
 // เลขคันสะสมทั้งชีวิตร้าน — นับรวมทุกบิลไม่ว่าจะสร้างจากช่องทางไหน (อนุมัติใบเสนอ
 // ราคา, บอทไลน์, สร้างบิลมือ) ดูที่มาของเลขเริ่มต้น 1396 ใน db/init.js's backfill
-// migration — ล็อกทั้งตาราง receipts ไว้จนกว่า transaction จะ commit (ไม่ได้กรองด้วย
-// WHERE เหมือน generateReceiptNo เพราะเลขนี้นับรวมข้ามวัน) แต่ร้านนี้มีบิลไม่มาก จึงยัง
-// ไม่กระทบ performance
+// migration (ไม่ได้กรองด้วยวันที่เหมือน generateReceiptNo เพราะเลขนี้นับรวมข้ามวัน)
 async function generateCarSequenceNo(conn, shopId) {
-  const [rows] = await conn.execute('SELECT MAX(car_sequence_no) AS maxNo FROM receipts WHERE shop_id = ? FOR UPDATE', [shopId]);
+  const [rows] = await conn.execute('SELECT MAX(car_sequence_no) AS maxNo FROM receipts WHERE shop_id = ?', [shopId]);
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
   // 1396 คือเลขเริ่มของร้านแรก (แชมป์พาวเวอร์ — ตามประวัติที่มีมาก่อนระบบ) ร้านอื่นนับจาก 1
   return shopId === 1 && nextNumber < 1396 ? 1396 : nextNumber;
 }
 
 async function generateCustomerCode(conn, shopId) {
-  // FOR UPDATE เหตุผลเดียวกับ generateReceiptNo/generateQuotationNo ด้านบน
+  // FOR UPDATE ล็อกแถวที่อ่านไว้จนกว่า transaction จะ commit กัน 2 คำขอพร้อมกันได้รหัสซ้ำกัน
   const [rows] = await conn.execute(
     "SELECT MAX(CAST(SUBSTRING(customer_code, 5) AS UNSIGNED)) AS maxCode FROM customers WHERE shop_id = ? AND customer_code LIKE 'CMM-%' FOR UPDATE",
     [shopId]
@@ -167,7 +164,7 @@ function findInvalidItems(items) {
 }
 
 // POST - Create new quotation
-router.post('/', async (req, res) => {
+router.post('/', retryRoute('POST /quotations', async (req, res, canRetry) => {
   const { customer_id, newCustomer, vehicle_id, newVehicle, quotation_date, mileage, remark, queue_no, symptom, items, deposit_amount, deposit_date } = req.body;
 
   const toNumber = (value) => {
@@ -202,6 +199,8 @@ router.post('/', async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'quotation');
 
     // รายการที่อ้าง product_id ต้องเป็นสินค้าของร้านนี้เท่านั้น
     if (!(await ownsAll(conn, 'products', validItems.map((i) => i.product_id), req.shopId))) {
@@ -297,6 +296,10 @@ router.post('/', async (req, res) => {
     }
 
     await conn.commit();
+    // give the connection back before the advisory price recording, which takes its own from the pool: holding
+    // this one while waiting for another hung the server when 10 saves came at once (all 10 connections waiting)
+    conn.release();
+    conn = null;
 
     // prices staff typed + the car's generation, for the standard price list (advisory: never blocks saving)
     await recordQuotationPrices({ shopId: req.shopId, quotationId: quotation_id, vehicleId: selectedVehicleId, vehicleModelId: req.body.vehicle_model_id, items: validItems });
@@ -313,12 +316,13 @@ router.post('/', async (req, res) => {
     if (conn) {
       try { await conn.rollback(); } catch (rollbackErr) { console.error('Rollback error:', rollbackErr); }
     }
+    if (canRetry(err)) throw err;
     console.error('Error creating quotation:', err);
     res.status(500).json({ error: 'เกิดข้อผิดพลาดในการสร้างใบเสนอราคา' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 // GET - Get all quotations with customer + vehicle info
 router.get('/', async (req, res) => {
@@ -456,13 +460,13 @@ router.post('/:id/transfer', async (req, res) => {
   let conn;
   try {
     conn = await pool.getConnection();
-    await conn.beginTransaction();
-
+    // the branch is checked before the transaction: the number lock below must be its first statement
     const target = (await siblingBranches(conn, req.shopId)).find((s) => s.id === targetShopId);
-    if (!target) {
-      await conn.rollback();
-      return res.status(404).json({ error: 'ไม่พบสาขานี้' });
-    }
+    if (!target) return res.status(404).json({ error: 'ไม่พบสาขานี้' });
+
+    await conn.beginTransaction();
+    // a new quotation number of the target branch: one transaction at a time (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, targetShopId, 'quotation');
 
     const [[q]] = await conn.query(
       `SELECT id, quotation_no, DATE_FORMAT(quotation_date, '%Y-%m-%d') AS quotation_date, customer_id, vehicle_id,
@@ -839,6 +843,10 @@ router.put('/:id', async (req, res) => {
     }
 
     await conn.commit();
+    // give the connection back before the advisory price recording, which takes its own from the pool: holding
+    // this one while waiting for another hung the server when 10 saves came at once (all 10 connections waiting)
+    conn.release();
+    conn = null;
 
     await recordQuotationPrices({ shopId: req.shopId, quotationId: Number(id), vehicleId: selectedVehicleId, vehicleModelId: req.body.vehicle_model_id, items: validItems });
 
@@ -866,13 +874,16 @@ router.put('/:id', async (req, res) => {
 // PATCH - Approve a quotation: silently create a receipt from its
 // customer/vehicle/items, per the user's explicit choice to not
 // auto-navigate to the new receipt.
-router.patch('/:id/approve', async (req, res) => {
+router.patch('/:id/approve', retryRoute('PATCH /quotations/:id/approve', async (req, res, canRetry) => {
   const { id } = req.params;
 
   let conn;
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'receipt');
+    // (the status check below therefore sees an approval that finished a moment ago: two clicks give one receipt)
 
     const [quotationRows] = await conn.execute('SELECT * FROM quotations WHERE id = ? AND shop_id = ?', [id, req.shopId]);
     if (quotationRows.length === 0) {
@@ -952,12 +963,13 @@ router.patch('/:id/approve', async (req, res) => {
     if (conn) {
       try { await conn.rollback(); } catch (rollbackErr) { console.error('Rollback error:', rollbackErr); }
     }
+    if (canRetry(err)) throw err;
     console.error('Error approving quotation:', err);
     res.status(500).json({ error: 'อนุมัติใบเสนอราคาไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 // PATCH - รับชำระเงิน/ปิดบิลจากหน้าเว็บโดยตรง — เดิมมีแค่ 2 ทางที่ตั้งค่า closed_at
 // ได้ (ทั้งคู่มาจากไลน์: วลี "ชำระเงินเรียบร้อย" หรือข้อความปิดบิลสั้น) ทำให้ออฟฟิศที่

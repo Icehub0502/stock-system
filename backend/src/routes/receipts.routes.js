@@ -9,6 +9,8 @@ const { applyReceiptSplits, allowedMethodsForReceipt } = require('../utils/payme
 const { emitReceiptEvent, emitQuotationEvent } = require('../realtime');
 const { ownsAll } = require('../utils/tenant');
 const { loadReceiptsByDate } = require('../utils/receiptsByDate');
+const { lockDocumentNumbers } = require('../utils/documentNumberLock');
+const { retryRoute } = require('../utils/deadlockRetry');
 
 // ทำให้ตรงรูปแบบเดียวกับที่ customers.routes.js ใช้ กันเบอร์ที่พิมพ์ไม่มีขีดตรงนี้
 // ไปหลุดจากการค้นหาของบอทไลน์ (lineWebhook.routes.js เทียบแบบ phone = ? ตรง ๆ)
@@ -45,15 +47,14 @@ function formatDate(date) {
   return `${yy}${mm}${dd}`;
 }
 
-// conn: รับ connection ของ transaction ที่กำลังสร้าง/แก้ไขบิลอยู่ (ถ้ามี) — ใช้
-// FOR UPDATE ล็อกแถวที่อ่านไว้จนกว่า transaction นั้นจะ commit กัน 2 คำขอพร้อมกัน
-// อ่าน MAX เดิมแล้วได้เลขบิลซ้ำกัน ไม่มี conn ส่งมา (route /next-no ที่แค่พรีวิว
-// เลขไว้ดู ไม่ได้ insert จริง) ใช้ pool เฉย ๆ ไม่ต้องล็อกอะไร
+// The transaction must start with lockDocumentNumbers(conn, shopId, 'receipt') (utils/documentNumberLock.js): that row is what
+// keeps two requests from reading the same MAX, so there is no FOR UPDATE here (it deadlocked). Without a conn of its own
+// (the pool: route /next-no) it is only a preview.
 async function generateReceiptNo(conn, shopId) {
   const today = new Date();
   const dateStr = formatDate(today);
   const [rows] = await conn.execute(
-    'SELECT MAX(CAST(SUBSTRING(receipt_no, -3) AS UNSIGNED)) AS maxNo FROM receipts WHERE shop_id = ? AND receipt_no LIKE ? FOR UPDATE',
+    'SELECT MAX(CAST(SUBSTRING(receipt_no, -3) AS UNSIGNED)) AS maxNo FROM receipts WHERE shop_id = ? AND receipt_no LIKE ?',
     [shopId, `RC${dateStr}%`]
   );
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
@@ -63,12 +64,12 @@ async function generateReceiptNo(conn, shopId) {
 // เลขคันสะสมทั้งชีวิตร้าน — มิเรอร์กับ quotations.routes.js's generateCarSequenceNo()
 // (ดูคอมเมนต์ที่นั่นสำหรับที่มาของเลขเริ่มต้น 1396 และ backfill migration ใน db/init.js)
 async function generateCarSequenceNo(conn, shopId) {
-  const [rows] = await conn.execute('SELECT MAX(car_sequence_no) AS maxNo FROM receipts WHERE shop_id = ? FOR UPDATE', [shopId]);
+  const [rows] = await conn.execute('SELECT MAX(car_sequence_no) AS maxNo FROM receipts WHERE shop_id = ?', [shopId]);
   const nextNumber = (rows[0]?.maxNo || 0) + 1;
   return shopId === 1 && nextNumber < 1396 ? 1396 : nextNumber;
 }
 
-// เหตุผลเดียวกับ generateReceiptNo ด้านบน
+// FOR UPDATE ล็อกแถวที่อ่านไว้จนกว่า transaction จะ commit กัน 2 คำขอพร้อมกันได้รหัสซ้ำกัน
 async function generateCustomerCode(conn, shopId) {
   const [rows] = await conn.execute(
     "SELECT MAX(CAST(SUBSTRING(customer_code, 5) AS UNSIGNED)) AS maxCode FROM customers WHERE shop_id = ? AND customer_code LIKE 'CMM-%' FOR UPDATE",
@@ -629,7 +630,7 @@ async function resolveReceiptParties(conn, shopId, { customer_id, newCustomer, v
   return { customerId, vehicleId };
 }
 
-router.post('/', async (req, res) => {
+router.post('/', retryRoute('POST /receipts', async (req, res, canRetry) => {
   const { customer_id, newCustomer, vehicle_id, receipt_date, mileage, remark, payment_method, technician_name, items, newVehicle } = req.body;
 
   if ((!customer_id && (!newCustomer || !newCustomer.customer_name)) || !receipt_date) {
@@ -643,6 +644,8 @@ router.post('/', async (req, res) => {
   try {
     conn = await pool.getConnection();
     await conn.beginTransaction();
+    // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
+    await lockDocumentNumbers(conn, req.shopId, 'receipt');
 
     const parties = await resolveReceiptParties(conn, req.shopId, { customer_id, newCustomer, vehicle_id, newVehicle, mileage, items: normalizedItems });
     if (parties.status) {
@@ -690,12 +693,13 @@ router.post('/', async (req, res) => {
     if (conn) {
       try { await conn.rollback(); } catch (rollbackErr) { console.error('Rollback error:', rollbackErr); }
     }
+    if (canRetry(err)) throw err;
     console.error('Error creating receipt:', err);
     res.status(500).json({ success: false, error: 'สร้างบิลไม่สำเร็จ' });
   } finally {
     if (conn) conn.release();
   }
-});
+}));
 
 router.put('/:id', requireManager, async (req, res) => {
   const receiptId = Number(req.params.id);
