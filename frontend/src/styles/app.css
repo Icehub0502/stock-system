@@ -6201,6 +6201,9 @@ body:has(.modal-backdrop) .page-fade-in {
 .stock-all-filters-label { font-size: 13px; color: #6b7280; }
 .stock-all-chip { border: 1px solid #d1d5db; background: #fff; border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
 .stock-all-chip--active { background: #fef3c7; border-color: #f59e0b; font-weight: 600; }
+.stock-all-supplier { border: 1px solid #d1d5db; background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; max-width: 100%; }
+.stock-all-supplier--active { background: #fef3c7; border-color: #f59e0b; font-weight: 600; }
+.stock-all-supplier-summary { font-size: 13px; color: #374151; }
 .stock-all-qty-control { display: inline-flex; align-items: center; gap: 8px; }
 .stock-all-step {
   width: 32px; height: 32px; border-radius: 8px; border: 1px solid #d1d5db;
