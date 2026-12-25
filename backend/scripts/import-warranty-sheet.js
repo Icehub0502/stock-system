@@ -17,6 +17,7 @@ const path = require('path');
 
 const XLSX = require(require.resolve('xlsx', { paths: [path.join(__dirname, '../../frontend')] }));
 
+const NEWER_RANGE = 200;
 const NUMBER_RE = /^[A-Z]{3}-?(\d+)$/i;
 const THAI_CONSONANTS = '\u0E01-\u0E2E';
 
@@ -175,13 +176,16 @@ async function run(db, file, shopCode, apply) {
       [shop.id]
     );
     const maxNo = Math.max(...records.map((r) => r.warrantyNo));
-    // Numbers the system gave after the sheet's last one stay as they are, on their jobs
-    const newer = oldRows.filter((o) => o.warranty_no > maxNo);
-    const { kept, dropped } = matchOldJobs(records, oldRows.filter((o) => o.warranty_no <= maxNo));
+    // Numbers the system gave after the sheet's last one stay as they are, on their jobs. A number far past the
+    // sheet (11145 typed for 1145) is a typo: it goes through the matching like the rest and must not move the counter.
+    const isNewer = (o) => o.warranty_no > maxNo && o.warranty_no <= maxNo + NEWER_RANGE;
+    const newer = oldRows.filter(isNewer);
+    const { kept, dropped } = matchOldJobs(records, oldRows.filter((o) => !isNewer(o)));
     const nextNo = Math.max(maxNo, ...newer.map((o) => o.warranty_no)) + 1;
 
     if (apply) {
-      await conn.query('DELETE FROM warranty_numbers WHERE shop_id = ? AND warranty_no <= ?', [shop.id, maxNo]);
+      await conn.query('DELETE FROM warranty_numbers WHERE shop_id = ? AND NOT (warranty_no > ? AND warranty_no <= ?)',
+        [shop.id, maxNo, maxNo + NEWER_RANGE]);
       for (const r of records) {
         await conn.execute(
           `INSERT INTO warranty_numbers
