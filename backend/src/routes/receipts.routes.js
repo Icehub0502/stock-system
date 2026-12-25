@@ -880,15 +880,17 @@ router.delete('/:id', requireManager, async (req, res) => {
     // เก็บ id ของใบเสนอราคาที่ผูกกับใบเสร็จนี้ไว้ก่อน UPDATE ด้านล่างจะล้าง
     // converted_receipt_id ทิ้ง — ใช้ยิง event แจ้งฝั่งใบเสนอราคาหลัง commit
     const [[linked]] = await conn.query(
-      'SELECT id, status FROM quotations WHERE converted_receipt_id = ? AND shop_id = ? LIMIT 1',
+      'SELECT id, status, closed_at FROM quotations WHERE converted_receipt_id = ? AND shop_id = ? LIMIT 1',
       [req.params.id, req.shopId]
     );
 
     // ถ้าใบเสร็จนี้ถูกแปลงมาจากใบเสนอราคา ต้องคืนสถานะใบเสนอราคากลับเป็น pending
     // ก่อนลบใบเสร็จ ไม่งั้น FK จะแค่ set converted_receipt_id เป็น NULL แต่ status
     // ยังเป็น 'approved' ค้างอยู่ ทำให้ดูเหมือนอนุมัติแล้วแต่ไม่มีใบเสร็จจริง
+    // closed_at goes too: a bill with no receipt is not paid. Left behind, the quotation showed "paid" with no receipt
+    // (IV221226005: approved, closed, then its receipt deleted)
     await conn.execute(
-      "UPDATE quotations SET status = 'pending', converted_receipt_id = NULL WHERE converted_receipt_id = ? AND shop_id = ?",
+      "UPDATE quotations SET status = 'pending', converted_receipt_id = NULL, closed_at = NULL WHERE converted_receipt_id = ? AND shop_id = ?",
       [req.params.id, req.shopId]
     );
 
@@ -899,7 +901,12 @@ router.delete('/:id', requireManager, async (req, res) => {
       shopId: req.shopId,
       user: req.user,
       extraEffects: linked
-        ? [{ table: 'quotations', id: linked.id, set: { status: linked.status, converted_receipt_id: Number(req.params.id) }, expect: { status: 'pending', converted_receipt_id: null } }]
+        ? [{
+          table: 'quotations',
+          id: linked.id,
+          set: { status: linked.status, converted_receipt_id: Number(req.params.id), closed_at: linked.closed_at },
+          expect: { status: 'pending', converted_receipt_id: null },
+        }]
         : [],
     });
     if (!result.deleted) {
