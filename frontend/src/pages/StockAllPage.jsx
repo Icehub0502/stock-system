@@ -206,10 +206,12 @@ export default function StockAllPage() {
   const supplierOptions = useMemo(() => {
     const counts = new Map();
     items.forEach((i) => { const key = supplierKey(i); counts.set(key, (counts.get(key) || 0) + 1); });
+    // the chosen supplier stays listed (0) after its last item moved to another one: the box and the table then agree
+    if (supplierFilter && !counts.has(supplierFilter)) counts.set(supplierFilter, 0);
     return [...counts.entries()]
       .sort(([a], [b]) => (a === NO_SUPPLIER) - (b === NO_SUPPLIER) || a.localeCompare(b, 'th'))
       .map(([key, count]) => ({ key, count, label: key === NO_SUPPLIER ? 'ไม่ระบุผู้ขาย' : key }));
-  }, [items]);
+  }, [items, supplierFilter]);
 
   // what is left of the chosen supplier's parts (within the tab/search/filters in use)
   const supplierSummary = useMemo(() => {
