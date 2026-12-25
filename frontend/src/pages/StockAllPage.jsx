@@ -41,6 +41,10 @@ function effectiveQty(item) {
   return item.positions.length > 0 ? Math.min(...item.positions.map((p) => p.qty)) : item.stock_qty;
 }
 
+// supplier filter value for items with no supplier typed
+const NO_SUPPLIER = '__none__';
+const supplierKey = (item) => (item.supplier_name || '').trim() || NO_SUPPLIER;
+
 function formatFitment(f) {
   const years = f.year_from && f.year_to
     ? (f.year_from === f.year_to ? `${f.year_from}` : `${f.year_from}-${f.year_to}`)
@@ -104,6 +108,7 @@ export default function StockAllPage() {
   const location = useLocation();
   // the dashboard's low-stock card opens this page already filtered
   const [stockFilter, setStockFilter] = useState(() => (location.state?.stockFilter === 'low' ? 'low' : '')); // '' | 'low' | 'out'
+  const [supplierFilter, setSupplierFilter] = useState(''); // '' = every supplier
   const [errorMsg, setErrorMsg] = useState('');
   const [loadError, setLoadError] = useState(''); // list loading only: a background refresh never clears a form error
 
@@ -192,9 +197,26 @@ export default function StockAllPage() {
       const qty = effectiveQty(i);
       if (stockFilter === 'out' && qty !== 0) return false;
       if (stockFilter === 'low' && !(qty > 0 && qty <= i.min_stock)) return false;
+      if (supplierFilter && supplierKey(i) !== supplierFilter) return false;
       return true;
     });
-  }, [items, activeTab, searchTerm, stockFilter]);
+  }, [items, activeTab, searchTerm, stockFilter, supplierFilter]);
+
+  // suppliers found on the items, with how many items each (named ones A–Z, "no supplier" last)
+  const supplierOptions = useMemo(() => {
+    const counts = new Map();
+    items.forEach((i) => { const key = supplierKey(i); counts.set(key, (counts.get(key) || 0) + 1); });
+    return [...counts.entries()]
+      .sort(([a], [b]) => (a === NO_SUPPLIER) - (b === NO_SUPPLIER) || a.localeCompare(b, 'th'))
+      .map(([key, count]) => ({ key, count, label: key === NO_SUPPLIER ? 'ไม่ระบุผู้ขาย' : key }));
+  }, [items]);
+
+  // what is left of the chosen supplier's parts (within the tab/search/filters in use)
+  const supplierSummary = useMemo(() => {
+    if (!supplierFilter) return null;
+    const out = visibleItems.filter((i) => effectiveQty(i) === 0).length;
+    return { total: visibleItems.length, inStock: visibleItems.length - out, out };
+  }, [supplierFilter, visibleItems]);
 
   const brandOptions = useMemo(
     () => [...new Set(items.flatMap((i) => i.fitments.map((f) => f.brand)))].sort(),
@@ -524,6 +546,16 @@ export default function StockAllPage() {
           onClick={() => setStockFilter(stockFilter === 'low' ? '' : 'low')}>⚠️ ใกล้หมด</button>
         <button type="button" className={`stock-all-chip${stockFilter === 'out' ? ' stock-all-chip--active' : ''}`}
           onClick={() => setStockFilter(stockFilter === 'out' ? '' : 'out')}>❌ หมด</button>
+        <select className={`stock-all-supplier${supplierFilter ? ' stock-all-supplier--active' : ''}`}
+          value={supplierFilter} onChange={(e) => setSupplierFilter(e.target.value)} aria-label="กรองตามผู้ขาย">
+          <option value="">🏪 ผู้ขาย: ทั้งหมด</option>
+          {supplierOptions.map((s) => <option key={s.key} value={s.key}>{s.label} ({s.count})</option>)}
+        </select>
+        {supplierSummary && (
+          <span className="stock-all-supplier-summary">
+            {supplierSummary.total} รายการ · มีของ {supplierSummary.inStock} · หมด {supplierSummary.out}
+          </span>
+        )}
       </div>
 
       {(loadError || errorMsg) && !showForm && <p className="error-text">{loadError || errorMsg}</p>}
