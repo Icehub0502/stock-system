@@ -10,7 +10,8 @@
 // - A number that was on a job here keeps that job when the sheet's car is the job's car (same plate, or one letter apart
 //   on the same number), or when the sheet left that number's row blank:
 //   the job's repair notice and receipt still show it. Other old numbers are dropped; the report lists them.
-// - The branch then counts on from the sheet: shops.warranty_start_no = highest number + 1.
+// - Numbers the system gave after the sheet's highest one are left as they are.
+// - The branch then counts on: shops.warranty_start_no = highest number (sheet or newer) + 1.
 // One transaction: any error rolls everything back. Take a database backup before --apply.
 const path = require('path');
 
@@ -173,11 +174,14 @@ async function run(db, file, shopCode, apply) {
        ORDER BY n.warranty_no`,
       [shop.id]
     );
-    const { kept, dropped } = matchOldJobs(records, oldRows);
     const maxNo = Math.max(...records.map((r) => r.warrantyNo));
+    // Numbers the system gave after the sheet's last one stay as they are, on their jobs
+    const newer = oldRows.filter((o) => o.warranty_no > maxNo);
+    const { kept, dropped } = matchOldJobs(records, oldRows.filter((o) => o.warranty_no <= maxNo));
+    const nextNo = Math.max(maxNo, ...newer.map((o) => o.warranty_no)) + 1;
 
     if (apply) {
-      await conn.query('DELETE FROM warranty_numbers WHERE shop_id = ?', [shop.id]);
+      await conn.query('DELETE FROM warranty_numbers WHERE shop_id = ? AND warranty_no <= ?', [shop.id, maxNo]);
       for (const r of records) {
         await conn.execute(
           `INSERT INTO warranty_numbers
@@ -189,7 +193,7 @@ async function run(db, file, shopCode, apply) {
             r.rackCode, r.itemText, r.customerText, r.note, r.soldDate]
         );
       }
-      await conn.execute('UPDATE shops SET warranty_start_no = ? WHERE id = ?', [maxNo + 1, shop.id]);
+      await conn.execute('UPDATE shops SET warranty_start_no = ? WHERE id = ?', [nextNo, shop.id]);
       await conn.commit();
     } else {
       await conn.rollback();
@@ -208,7 +212,8 @@ async function run(db, file, shopCode, apply) {
       jobsKept: kept.length,
       jobsKeptOnOtherNumber: kept.filter((k) => k.old !== k.now),
       oldDropped: dropped.map((d) => ({ no: d.warranty_no, job: d.job_id, voided: Boolean(d.voided_at) })),
-      nextNumber: maxNo + 1,
+      keptAfterSheet: newer.map((o) => ({ no: o.warranty_no, job: o.job_id, voided: Boolean(o.voided_at) })),
+      nextNumber: nextNo,
     };
   } catch (err) {
     await conn.rollback().catch(() => {});
