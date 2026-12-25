@@ -157,6 +157,40 @@ describe('receipt: restoring brings back the items and re-links the quotation', 
     await pool.query('DELETE FROM quotation_items WHERE quotation_id = ?', [q.body.quotation_id]);
     await pool.query('DELETE FROM quotations WHERE id = ?', [q.body.quotation_id]);
   });
+
+  // IV221226005: approved, bill closed, then the receipt deleted — the quotation kept closed_at with no receipt
+  test('deleting the receipt of a closed bill reopens the bill; restoring closes it again', async () => {
+    const q = await request(app).post('/api/quotations').set(as(token)).send({
+      newCustomer: { customer_name: 'TrashClosed', phone: '' },
+      newVehicle: { brand: 'Toyota', model: 'Vios', license_plate: 'TRASH-C' },
+      quotation_date: today,
+      items: [{ product_name: 'ลูกหมาก', quantity: 1, unit_price: 800 }],
+    });
+    expect(q.status).toBe(201);
+    const approve = await request(app).patch(`/api/quotations/${q.body.quotation_id}/approve`).set(as(token));
+    expect(approve.status).toBe(200);
+    const receiptId = approve.body.receipt_id;
+    const close = await request(app).patch(`/api/quotations/${q.body.quotation_id}/close`).set(as(token)).send({ payment_method: 'cash' });
+    expect(close.status).toBe(200);
+    const [[closed]] = await pool.query('SELECT closed_at FROM quotations WHERE id = ?', [q.body.quotation_id]);
+    expect(closed.closed_at).not.toBeNull();
+
+    expect((await request(app).delete(`/api/receipts/${receiptId}`).set(as(token))).status).toBe(200);
+    const [[mid]] = await pool.query('SELECT status, converted_receipt_id, closed_at FROM quotations WHERE id = ?', [q.body.quotation_id]);
+    expect(mid).toEqual({ status: 'pending', converted_receipt_id: null, closed_at: null });
+
+    const trash = await trashOf('receipts', receiptId);
+    expect((await request(app).post(`/api/dev/trash/${trash.id}/restore`).set(as(devToken))).status).toBe(200);
+    const [[after]] = await pool.query('SELECT status, converted_receipt_id, closed_at FROM quotations WHERE id = ?', [q.body.quotation_id]);
+    expect(after).toEqual({ status: 'approved', converted_receipt_id: receiptId, closed_at: closed.closed_at });
+
+    await pool.query('UPDATE quotations SET converted_receipt_id = NULL WHERE id = ?', [q.body.quotation_id]);
+    await pool.query('DELETE FROM receipt_payments WHERE receipt_id = ?', [receiptId]);
+    await pool.query('DELETE FROM receipt_items WHERE receipt_id = ?', [receiptId]);
+    await pool.query('DELETE FROM receipts WHERE id = ?', [receiptId]);
+    await pool.query('DELETE FROM quotation_items WHERE quotation_id = ?', [q.body.quotation_id]);
+    await pool.query('DELETE FROM quotations WHERE id = ?', [q.body.quotation_id]);
+  });
 });
 
 describe('job: photos stay on disk while the copy exists', () => {
