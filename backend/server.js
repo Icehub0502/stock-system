@@ -15,6 +15,9 @@ async function main() {
   // trash clean-up (stays a no-op until the administrator turns it on)
   require('./src/utils/trashCleanup').startTrashCleanupTimer();
 
+  // job photo files past the keep period (stays a no-op until job_photo_keep_days is set)
+  require('./src/utils/photoRetention').startPhotoRetentionTimer();
+
   const app = createApp();
 
   const PORT_HTTP = process.env.PORT || process.env.PORT_HTTP || 4000;

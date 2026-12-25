@@ -7927,3 +7927,13 @@ td .apc-tag--overdue { display: block; width: fit-content; margin: 4px 0 0; }
 .stock-deduction-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; }
 .stock-deduction-switch.is-off { padding: 12px 14px; border: 1px solid #fca5a5; border-radius: 10px; background: #fef2f2; color: #991b1b; }
 .stock-deduction-switch p { margin: 0; }
+
+/* job photos whose files were removed after the keep period */
+.job-photo-purged {
+  font-size: 13px;
+  color: #6b7280;
+  background: #f3f4f6;
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 4px 0 8px;
+}

@@ -79,7 +79,7 @@ router.get('/', trackLimiter, async (req, res) => {
     );
 
     const [photos] = await pool.execute(
-      "SELECT photo_data, photo_type FROM job_photos WHERE job_id = ? ORDER BY photo_type, sort_order",
+      "SELECT photo_data, photo_type FROM job_photos WHERE job_id = ? AND purged_at IS NULL ORDER BY photo_type, sort_order",
       [job.id]
     );
 

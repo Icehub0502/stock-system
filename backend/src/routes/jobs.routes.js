@@ -81,7 +81,7 @@ router.get('/', async (req, res) => {
              q.deposit_amount, q.deposit_date,
              cl.id AS case_id, cl.claim_no AS case_no, cl.case_type,
              (SELECT SUM(ci.quantity * ci.unit_price) FROM claim_items ci WHERE ci.claim_id = cl.id) AS case_charge,
-             (SELECT COALESCE(p.photo_thumb_data, p.photo_data) FROM job_photos p WHERE p.job_id = j.id AND p.photo_type = 'intake' ORDER BY p.sort_order LIMIT 1) AS photo_thumb,
+             (SELECT COALESCE(p.photo_thumb_data, p.photo_data) FROM job_photos p WHERE p.job_id = j.id AND p.photo_type = 'intake' AND p.purged_at IS NULL ORDER BY p.sort_order LIMIT 1) AS photo_thumb,
              (vs.staff_signed_at IS NOT NULL AND vs.customer_signed_at IS NOT NULL) AS valuables_signed,
              (vs.staff_signed_at IS NOT NULL) AS valuables_staff_signed
       FROM jobs j
@@ -208,12 +208,16 @@ router.get('/:id', async (req, res) => {
       ORDER BY h.changed_at, h.id
     `, [req.shopId, req.params.id]);
 
-    const [photos] = await pool.execute(
-      'SELECT id, photo_data, sort_order, photo_type FROM job_photos WHERE job_id = ? ORDER BY photo_type, sort_order',
+    const [photoRows] = await pool.execute(
+      'SELECT id, photo_data, sort_order, photo_type, purged_at FROM job_photos WHERE job_id = ? ORDER BY photo_type, sort_order',
       [req.params.id]
     );
+    // photos past the keep period (utils/photoRetention.js) are only counted: their files are gone
+    const photos = photoRows.filter((p) => !p.purged_at).map(({ purged_at, ...p }) => p);
+    const purgedOf = (part) => photoRows.filter((p) => p.purged_at && (p.photo_type === 'part') === part).length;
+    const photos_purged = { intake: purgedOf(false), part: purgedOf(true) };
 
-    res.json({ success: true, data: { ...rows[0], quote_draft: parseDraft(rows[0].quote_draft), history, photos } });
+    res.json({ success: true, data: { ...rows[0], quote_draft: parseDraft(rows[0].quote_draft), history, photos, photos_purged } });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'โหลดข้อมูลงานไม่สำเร็จ' });
@@ -875,7 +879,7 @@ router.patch('/:id/photos/:photoId/move', async (req, res) => {
     if (!job) { await conn.rollback(); return res.status(404).json({ error: 'ไม่พบงานนี้' }); }
 
     const [rows] = await conn.query(
-      "SELECT id, sort_order FROM job_photos WHERE job_id = ? AND photo_type = 'intake' ORDER BY sort_order",
+      "SELECT id, sort_order FROM job_photos WHERE job_id = ? AND photo_type = 'intake' AND purged_at IS NULL ORDER BY sort_order",
       [job.id]
     );
     const idx = rows.findIndex((r) => r.id === Number(req.params.photoId));
@@ -1016,7 +1020,7 @@ router.patch('/:id/part-photos/:photoId/move', async (req, res) => {
     if (!assertPartPhotosAllowed(job, res)) { await conn.rollback(); return; }
 
     const [rows] = await conn.query(
-      "SELECT id, sort_order FROM job_photos WHERE job_id = ? AND photo_type = 'part' ORDER BY sort_order",
+      "SELECT id, sort_order FROM job_photos WHERE job_id = ? AND photo_type = 'part' AND purged_at IS NULL ORDER BY sort_order",
       [job.id]
     );
     const idx = rows.findIndex((r) => r.id === Number(req.params.photoId));
