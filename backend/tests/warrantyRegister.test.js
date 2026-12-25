@@ -334,6 +334,34 @@ describe('/api/warranty-register', () => {
     expect(parseSheetDate('ไม่รู้')).toEqual({ date: null, raw: 'ไม่รู้' });
   });
 
+  test('reading the sheet: a row marked "ข้าม" in the code, date or item cell is a voided number', () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const XLSX = require(require.resolve('xlsx', { paths: [path.join(__dirname, '../../frontend')] }));
+    const { readSheet } = require('../scripts/import-warranty-sheet');
+    const sheet = XLSX.utils.aoa_to_sheet([
+      ['title'],
+      ['ที่', 'รหัสขาย', 'รหัสประกอบ', 'วันที่', 'รายการ', 'ลูกค้า', 'หมายเหตุ'],
+      [1, 'SPK1', 'R-1', 46281, 'Vios แร็คOEM', 'กข1234'],
+      [2, 'SPK2', 'ข้าม SPK นี้', 'ข้าม SPK นี้'],
+      [3, 'SPK3', null, 46281, 'ข้าม SPK นี้เพราะคืนเงินลูกค้าแล้ว'],
+      [4, 'SPK4', null, 46281, 'เคลมแร็ค ไม่ข้าม'],
+    ]);
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, sheet, 'Sheet1');
+    const file = path.join(os.tmpdir(), `warranty-sheet-${process.pid}.xlsx`);
+    XLSX.writeFile(book, file);
+    try {
+      const { records } = readSheet(file);
+      expect(records.map((r) => [r.warrantyNo, r.voided])).toEqual([[1, false], [2, true], [3, true], [4, false]]);
+      expect(records[2].soldDate).toBe(null);
+      expect(records[2].itemText).toContain('คืนเงิน');
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
   test('access: technicians are out, and another shop cannot reach this job', async () => {
     expect((await as(techToken, request(app).get('/api/warranty-register'))).status).toBe(403);
     expect((await of(officeToken, {})).status).toBe(400);
