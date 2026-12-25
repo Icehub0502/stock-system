@@ -930,6 +930,14 @@ async function initDatabase() {
     ADD COLUMN photo_thumb_data LONGTEXT DEFAULT NULL
   `).catch(ignoreIfAlreadyApplied);
 
+  // purged_at: the photo's file was removed after the keep period (utils/photoRetention.js). The row stays, so a job
+  // still says how many photos it had; every list of photos leaves these rows out.
+  await conn.query(`
+    ALTER TABLE job_photos
+    ADD COLUMN purged_at DATETIME DEFAULT NULL
+  `).catch(ignoreIfAlreadyApplied);
+  await conn.query('ALTER TABLE job_photos ADD KEY idx_job_photo_created (created_at)').catch(ignoreIfAlreadyApplied);
+
   // quote_draft: ร่างรายการ/ราคา/ลายเซ็นก่อนตัดสินใจ (อนุมัติ/นัดวันมาทำ/ไม่ทำ) —
   // ยังไม่ใช่ใบเสนอราคาจริง เก็บเป็น JSON บนงานเอง กันไม่ให้ทุกครั้งที่พนักงานติ๊ก
   // เลือกอะไหล่ในหน้ารายละเอียดงานสร้างแถวจริงใน quotations ทันที (เจ้าของร้านขอ —

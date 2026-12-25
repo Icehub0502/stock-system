@@ -32,7 +32,7 @@ async function buildVisitHistory(filterColumn, filterId, shopId) {
   let photosByJob = {};
   if (jobIds.length > 0) {
     const [photoRows] = await pool.query(
-      'SELECT job_id, id, photo_data, photo_type, sort_order FROM job_photos WHERE job_id IN (?) ORDER BY job_id, photo_type, sort_order',
+      'SELECT job_id, id, photo_data, photo_type, sort_order FROM job_photos WHERE job_id IN (?) AND purged_at IS NULL ORDER BY job_id, photo_type, sort_order',
       [jobIds]
     );
     photosByJob = photoRows.reduce((acc, p) => {

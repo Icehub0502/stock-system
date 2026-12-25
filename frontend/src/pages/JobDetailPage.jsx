@@ -1396,6 +1396,9 @@ export default function JobDetailPage() {
           เพิ่มรูปรถได้ทุกเมื่อ — เช่นงานที่รับคิวมาจากไลน์ยังไม่มีรูปตอนสร้าง หรือถ่ายตอนรับรถไม่ครบ
         </p>
         {intakePhotosError && <p className="error-text">{intakePhotosError}</p>}
+        {job.photos_purged?.intake > 0 && (
+          <p className="job-photo-purged">ลบรูปแล้ว {job.photos_purged.intake} รูป (เกิน 3 เดือน)</p>
+        )}
         {(intakePhotos.length > 0 || sendingPhotos.length > 0) && (
           <div className="job-photo-picker">
             {intakePhotos.map((p, idx) => (
@@ -1439,6 +1442,9 @@ export default function JobDetailPage() {
               : 'ถ่ายรูปอะไหล่ของใหม่ตามรายการที่เปลี่ยน ให้ลูกค้าดูได้ว่าเปลี่ยนของจริงตามที่เสนอราคาไว้'}
           </p>
           {partPhotosError && <p className="error-text">{partPhotosError}</p>}
+          {job.photos_purged?.part > 0 && (
+            <p className="job-photo-purged">ลบรูปแล้ว {job.photos_purged.part} รูป (เกิน 3 เดือน)</p>
+          )}
           {partPhotos.length > 0 && (
             <div className="job-photo-picker">
               {partPhotos.map((p, idx) => (
