@@ -323,7 +323,7 @@ describe('/api/warranty-register', () => {
 
   test('reading the sheet: plates, short Buddhist-era years and typed dates', () => {
     const { plateKey, parseSheetDate } = require('../scripts/import-warranty-sheet');
-    expect(plateKey('4 ขฐ 1992')).toBe('4ขฐ1992');
+    expect(plateKey('9 ทฐ 1234')).toBe('9ทฐ1234');
     expect(plateKey('กข-1234 กรุงเทพมหานคร')).toBe('กข1234');
     expect(plateKey('ช่างต้น')).toBe(null);
     expect(parseSheetDate(46281).date).toBe('2026-09-16');
@@ -360,6 +360,34 @@ describe('/api/warranty-register', () => {
     } finally {
       fs.unlinkSync(file);
     }
+  });
+
+  test('loading the sheet: jobs keep their own number first, a one-letter plate typo, and rows the sheet left blank', () => {
+    const { matchOldJobs } = require('../scripts/import-warranty-sheet');
+    const row = (warrantyNo, plate, itemText = 'แร็ค') => ({ warrantyNo, plate, itemText, customerText: plate, voided: false });
+    const records = [
+      row(1083, '9ทด1111'), // sheet typed one letter differently
+      row(1153, 'ทส5555'),
+      row(1164, '8ทค222'),
+      row(1200, null, null), // left blank in the sheet
+      row(1030, '7ทบ333'),
+    ];
+    const old = (warranty_no, job_id, license_plate, voided_at = null) => ({ warranty_no, job_id, license_plate, voided_at, created_by: 1 });
+    const { kept, dropped } = matchOldJobs(records, [
+      old(1030, 10, 'ทม4444'), // another car: dropped
+      old(1083, 11, '9ทต1111'),
+      old(1153, 12, '8ทค222'), // an earlier job of the same car must not take 1164 from the job that has it
+      old(1164, 13, '8ทค222'),
+      old(1200, 14, '5ทน666'),
+    ]);
+    expect(kept).toEqual(expect.arrayContaining([
+      { old: 1083, now: 1083, jobId: 11 },
+      { old: 1164, now: 1164, jobId: 13 },
+      { old: 1200, now: 1200, jobId: 14 },
+    ]));
+    expect(kept).toHaveLength(3);
+    expect(dropped.map((d) => d.warranty_no).sort()).toEqual([1030, 1153]);
+    expect(records.find((r) => r.warrantyNo === 1164).jobId).toBe(13);
   });
 
   test('access: technicians are out, and another shop cannot reach this job', async () => {

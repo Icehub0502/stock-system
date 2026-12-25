@@ -7,7 +7,8 @@
 // - A row without a number ("x" or empty) is not a number and is skipped (listed in the report).
 // - A number the sheet gave to two cars is kept twice: the second row gets dup_seq 1.
 // - A row whose code or date says "ข้าม", or whose item starts with it, is loaded as a voided number, so it is never handed out.
-// - A number that was on a job here keeps that job when the sheet's car is the job's car (same plate letters/digits):
+// - A number that was on a job here keeps that job when the sheet's car is the job's car (same plate, or one letter apart
+//   on the same number), or when the sheet left that number's row blank:
 //   the job's repair notice and receipt still show it. Other old numbers are dropped; the report lists them.
 // - The branch then counts on from the sheet: shops.warranty_start_no = highest number + 1.
 // One transaction: any error rolls everything back. Take a database backup before --apply.
@@ -95,18 +96,51 @@ function readSheet(file) {
   return { records, skipped };
 }
 
-// Which sheet row takes each old number's job: same plate, the same number first, else the closest number
+// Same plate, or one letter typed differently (9ทต1111 / 9ทด1111): same length and digits, at most one character apart
+function samePlate(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length !== b.length || a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) diff += 1;
+  return diff <= 1;
+}
+
+// Which sheet row takes each old number's job. First pass: the sheet row with the same number, when it is the same car
+// (or a near-identical plate), or the row is still blank (a number staff gave in the system and left empty in the sheet).
+// Second pass: same plate elsewhere in the sheet, the closest number.
 function matchOldJobs(records, oldRows) {
   const byPlate = new Map();
+  const byNo = new Map();
   records.forEach((r) => {
-    if (!r.plate || r.voided) return;
+    if (r.voided) return;
+    if (!byNo.has(r.warrantyNo)) byNo.set(r.warrantyNo, []);
+    byNo.get(r.warrantyNo).push(r);
+    if (!r.plate) return;
     if (!byPlate.has(r.plate)) byPlate.set(r.plate, []);
     byPlate.get(r.plate).push(r);
   });
   const kept = [];
   const dropped = [];
+  const take = (old, target) => {
+    target.jobId = old.job_id || null;
+    target.receiptId = old.job_id ? null : old.receipt_id;
+    target.createdBy = old.created_by;
+    kept.push({ old: old.warranty_no, now: target.warrantyNo, jobId: old.job_id });
+  };
+  const free = (r) => !r.jobId && !r.receiptId;
+  const linked = oldRows.filter((old) => (old.job_id || old.receipt_id) && !old.voided_at);
+  const rest = [];
+  for (const old of linked) {
+    const key = plateKey(old.license_plate);
+    const same = (byNo.get(old.warranty_no) || []).find((r) => free(r)
+      && (samePlate(r.plate, key) || (!r.itemText && !r.customerText)));
+    if (same) take(old, same);
+    else rest.push(old);
+  }
   for (const old of oldRows) {
     if (!old.job_id && !old.receipt_id) continue;
+    if (!old.voided_at && !rest.includes(old)) continue; // placed in the first pass
     const key = plateKey(old.license_plate);
     const candidates = (key && byPlate.get(key) || []).filter((r) => !r.jobId && !r.receiptId);
     if (old.voided_at || candidates.length === 0) {
@@ -114,11 +148,7 @@ function matchOldJobs(records, oldRows) {
       continue;
     }
     candidates.sort((a, b) => Math.abs(a.warrantyNo - old.warranty_no) - Math.abs(b.warrantyNo - old.warranty_no));
-    const target = candidates[0];
-    target.jobId = old.job_id || null;
-    target.receiptId = old.job_id ? null : old.receipt_id;
-    target.createdBy = old.created_by;
-    kept.push({ old: old.warranty_no, now: target.warrantyNo, jobId: old.job_id });
+    take(old, candidates[0]);
   }
   return { kept, dropped };
 }
@@ -188,7 +218,7 @@ async function run(db, file, shopCode, apply) {
   }
 }
 
-module.exports = { readSheet, plateKey, parseSheetDate, run };
+module.exports = { readSheet, plateKey, parseSheetDate, matchOldJobs, run };
 
 if (require.main === module) {
   const args = process.argv.slice(2);
