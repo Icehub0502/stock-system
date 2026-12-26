@@ -12,7 +12,19 @@ async function loadReceiptsByDate(shopId, date) {
                FROM receipt_items ri WHERE ri.receipt_id = r.id) AS item_summary,
             -- the claim case this is the customer's receipt of (the daily summary shows those rows in yellow)
             (SELECT cl.claim_no FROM claims cl
-               WHERE cl.charge_receipt_id = r.id AND cl.shop_id = r.shop_id LIMIT 1) AS claim_no
+               WHERE cl.charge_receipt_id = r.id AND cl.shop_id = r.shop_id LIMIT 1) AS claim_no,
+            -- the number on the queue card (the daily summary sorts by it): the card of the bill's day, else the latest
+            -- card of its bill or claim case, else the number on the bill
+            COALESCE(
+              (SELECT j.queue_no FROM quotations q JOIN jobs j ON j.quotation_id = q.id AND j.shop_id = q.shop_id
+                 WHERE q.converted_receipt_id = r.id AND q.shop_id = r.shop_id
+                 ORDER BY (j.job_date = r.receipt_date) DESC, j.id DESC LIMIT 1),
+              (SELECT j.queue_no FROM claims cl JOIN jobs j ON j.claim_id = cl.id AND j.shop_id = cl.shop_id
+                 WHERE cl.charge_receipt_id = r.id AND cl.shop_id = r.shop_id
+                 ORDER BY (j.job_date = r.receipt_date) DESC, j.id DESC LIMIT 1),
+              (SELECT q.queue_no FROM quotations q
+                 WHERE q.converted_receipt_id = r.id AND q.shop_id = r.shop_id LIMIT 1)
+            ) AS queue_no
      FROM receipts r
      JOIN customers c ON r.customer_id = c.id
      LEFT JOIN vehicles v ON r.vehicle_id = v.id

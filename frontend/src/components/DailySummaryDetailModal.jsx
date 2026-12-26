@@ -32,6 +32,18 @@ function paymentChips(r) {
   return [];
 }
 
+// Queue order (owner 2026-12-26): by the number on the queue card, bills without one last in their usual order
+const queueNumber = (r) => (/^\d+$/.test(String(r.queue_no ?? '').trim()) ? Number(r.queue_no) : Infinity);
+function byQueue(list) {
+  return list.map((r, i) => ({ r, i }))
+    .sort((a, b) => queueNumber(a.r) - queueNumber(b.r) || a.i - b.i)
+    .map(({ r }) => r);
+}
+
+// Rows to fill in (owner 2026-12-26): no payment recorded yet (a free claim counts as settled), no technician yet
+const isUnpaid = (r) => paymentChips(r).length === 0;
+const hasNoTechnician = (r) => !String(r.technician_name || '').trim();
+
 export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved }) {
   const [receipts, setReceipts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -44,6 +56,7 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
   const [payEditing, setPayEditing] = useState(null);
   const [paySelection, setPaySelection] = useState({});
   const [payError, setPayError] = useState("");
+  const [sortMode, setSortMode] = useState('queue'); // 'queue' | 'bill' (newest bill first, the old order)
   const captureRef = useRef(null);
 
   const fetchDetail = useCallback(async ({ silent = false } = {}) => {
@@ -91,6 +104,10 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
   });
 
   if (!date) return null;
+
+  const shown = sortMode === 'queue' ? byQueue(receipts) : receipts;
+  const unpaidCount = receipts.filter(isUnpaid).length;
+  const noTechCount = receipts.filter(hasNoTechnician).length;
 
   const updateLocal = (receiptId, changes) => {
     setReceipts((prev) => prev.map((r) => (r.id === receiptId ? { ...r, ...changes } : r)));
@@ -224,9 +241,10 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
 
   const handleExportExcel = async () => {
     const XLSX = await import('xlsx');
-    const header = ['ลำดับ', 'เลขที่บิล', 'รหัสลูกค้า', 'ชื่อลูกค้า', 'ยี่ห้อ/รุ่นรถ', 'ทะเบียน', 'รายละเอียด', 'ช่องทางการชำระ', 'จำนวนเงิน', 'ช่างซ่อม', 'หมายเหตุ'];
-    const rows = receipts.map((r, idx) => [
+    const header = ['ลำดับ', 'คิว', 'เลขที่บิล', 'รหัสลูกค้า', 'ชื่อลูกค้า', 'ยี่ห้อ/รุ่นรถ', 'ทะเบียน', 'รายละเอียด', 'ช่องทางการชำระ', 'จำนวนเงิน', 'ช่างซ่อม', 'หมายเหตุ'];
+    const rows = shown.map((r, idx) => [
       idx + 1,
+      r.queue_no || '-',
       r.receipt_no,
       r.customer_code || '-',
       r.customer_name,
@@ -238,10 +256,10 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
       r.technician_name || '-',
       r.remark || '-',
     ]);
-    const totalRow = ['', '', '', '', '', '', '', 'รวม', receipts.reduce((sum, r) => sum + Number(r.total_amount || 0), 0), '', ''];
+    const totalRow = ['', '', '', '', '', '', '', '', 'รวม', receipts.reduce((sum, r) => sum + Number(r.total_amount || 0), 0), '', ''];
     const sheet = XLSX.utils.aoa_to_sheet([header, ...rows, totalRow]);
     sheet['!cols'] = [
-      { wch: 6 }, { wch: 14 }, { wch: 12 }, { wch: 20 }, { wch: 18 },
+      { wch: 6 }, { wch: 6 }, { wch: 14 }, { wch: 12 }, { wch: 20 }, { wch: 18 },
       { wch: 12 }, { wch: 40 }, { wch: 28 }, { wch: 14 }, { wch: 16 }, { wch: 24 },
     ];
     const workbook = XLSX.utils.book_new();
@@ -369,6 +387,13 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                 )}
               </div>
               <div className="ds-toolbar-group">
+                <label className="ds-sort">
+                  เรียงตาม
+                  <select value={sortMode} onChange={(e) => setSortMode(e.target.value)}>
+                    <option value="queue">ลำดับคิว</option>
+                    <option value="bill">บิลล่าสุดก่อน</option>
+                  </select>
+                </label>
                 <button className="btn btn-secondary" onClick={handleExportImage} disabled={exportingImage}>
                   🖼️ {exportingImage ? 'กำลังบันทึก...' : 'บันทึกเป็นรูปภาพ'}
                 </button>
@@ -398,6 +423,13 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
 
               <PaymentBreakdown title="ยอดแยกตามช่องทางชำระ" items={summarizeByMethod(receipts)} />
 
+              {(unpaidCount > 0 || noTechCount > 0) && (
+                <div className="ds-legend">
+                  {unpaidCount > 0 && <span className="ds-legend-item ds-legend-unpaid">ยังไม่มียอดจ่าย {unpaidCount} บิล</span>}
+                  {noTechCount > 0 && <span className="ds-legend-item ds-legend-notech">ยังไม่ใส่ชื่อช่าง {noTechCount} บิล</span>}
+                </div>
+              )}
+
               <div className="ds-table-wrap">
                 <table className="ds-table">
                   <thead>
@@ -406,6 +438,7 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                         <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} title="เลือกทั้งหมด" />
                       </th>
                       <th className="ds-col-no">#</th>
+                      <th className="ds-col-queue">คิว</th>
                       <th>บิล</th>
                       <th>ลูกค้า</th>
                       <th>รถ</th>
@@ -418,18 +451,22 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                     </tr>
                   </thead>
                   <tbody>
-                    {receipts.map((r, idx) => {
+                    {shown.map((r, idx) => {
                       const chips = paymentChips(r);
                       // the customer receipt of a claim case is a yellow row; a free one has no payment or amount to edit
                       // here (changing it would turn a free claim into money taken), only on the receipt itself
                       const freeClaim = Boolean(r.claim_no) && r.payment_method === NO_CHARGE_METHOD;
-                      const rowClass = [selectedIds.has(r.id) && 'is-selected-row', r.claim_no && 'ds-claim-row'].filter(Boolean).join(' ');
+                      const rowClass = [
+                        selectedIds.has(r.id) && 'is-selected-row', r.claim_no && 'ds-claim-row',
+                        !freeClaim && isUnpaid(r) && 'ds-row-unpaid', hasNoTechnician(r) && 'ds-row-notech',
+                      ].filter(Boolean).join(' ');
                       return (
                         <tr key={r.id} className={rowClass}>
                           <td className="daily-summary-checkbox-cell ds-col-check">
                             <input type="checkbox" checked={selectedIds.has(r.id)} onChange={() => toggleSelected(r.id)} />
                           </td>
                           <td className="ds-col-no" data-label="ลำดับ">{idx + 1}</td>
+                          <td className="ds-col-queue" data-label="คิว">{r.queue_no || '-'}</td>
                           <td data-label="บิล">
                             <div className="ds-main">{r.receipt_no}</div>
                             <div className="ds-subtext">คันที่ {r.car_sequence_no ?? '-'}</div>
