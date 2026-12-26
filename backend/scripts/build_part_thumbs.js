@@ -76,6 +76,7 @@ const SVG_DRAWN = {
   'ยางหูโช้ค': 'shock-bushes.svg',
   'สกรูกันโคลง': 'sway-link-bolt.svg',
   'ชุดซีลเก็บรั่ว': 'seal-kit.svg',
+  'เฟืองคอพวงมาลัย': 'steering-coupling.svg',
 };
 
 // Kit pictures put together from the finished thumbs above (owner's request,
