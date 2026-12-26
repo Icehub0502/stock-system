@@ -78,7 +78,10 @@ function buildFieldMap(quotation, totalAmount, depositAmount) {
 // เพี้ยนกันจนบอทอ่านไม่รู้จักบรรทัดที่เทมเพลตเปลี่ยนไปแล้วแต่ปุ่มนี้ไม่รู้) —
 // `template` เป็น string ดิบจากเทมเพลตนั้น (บรรทัดแบบ "คิว {{queue_no}}" / "{{date}}"
 // / "ชื่อ:" / "รายการ:" / เครื่องหมายคั่น เช่น "<--สิ้นสุดรายการ-->")
-export function buildLineQuoteText(quotation, template) {
+// `extraLines` (optional): { 'template label': ['line', ...] } — info the template has no label for (engine/gearbox,
+// province), written right after that label's line, or before "รายการ:" when the template lacks the label. Their
+// labels must not be ones the LINE bot reads (parseLineQueueMessage skips unknown lines), so pasting changes nothing there.
+export function buildLineQuoteText(quotation, template, extraLines = {}) {
   const items = quotation.items || [];
   const itemLines = items.map((it) => {
     const name = it.product_name || it.product_name_snapshot || '';
@@ -103,6 +106,7 @@ export function buildLineQuoteText(quotation, template) {
 
   const fieldMap = buildFieldMap(quotation, totalAmount, depositAmount);
 
+  const pending = new Map(Object.entries(extraLines).filter(([, add]) => add?.length));
   const lines = [];
   template.split('\n').forEach((rawLine) => {
     if (rawLine.includes('{{queue_no}}')) {
@@ -114,12 +118,18 @@ export function buildLineQuoteText(quotation, template) {
       return;
     }
     if (rawLine === 'รายการ:') {
+      pending.forEach((add) => lines.push(...add)); // labels the template lacks
+      pending.clear();
       lines.push(rawLine, ...itemLines);
       return;
     }
     const labelMatch = rawLine.match(/^([^:{}]+):$/);
     if (labelMatch && Object.prototype.hasOwnProperty.call(fieldMap, labelMatch[1])) {
       lines.push(`${rawLine}${fieldMap[labelMatch[1]]}`);
+      if (pending.has(labelMatch[1])) {
+        lines.push(...pending.get(labelMatch[1]));
+        pending.delete(labelMatch[1]);
+      }
       return;
     }
     // บรรทัดอื่น ๆ (บรรทัดว่าง, "<--สิ้นสุดรายการ-->", "ช่องทางการชำระ...:" ที่ให้
@@ -127,5 +137,6 @@ export function buildLineQuoteText(quotation, template) {
     lines.push(rawLine);
   });
 
+  pending.forEach((add) => lines.push(...add));
   return lines.join('\n');
 }
