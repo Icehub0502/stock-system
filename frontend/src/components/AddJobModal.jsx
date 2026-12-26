@@ -318,7 +318,7 @@ function CarForm({
           <label>รุ่นรถ</label>
           <ComboInput
             value={car.model}
-            options={models.map((m) => ({ value: m.display_name, pending: m.pending }))}
+            options={models.map((m) => ({ value: m.display_name, hint: m.hint, pending: m.pending }))}
             disabled={!car.brand.trim()}
             placeholder={car.brand.trim() ? 'พิมพ์ค้นหารุ่นรถ' : 'เลือกยี่ห้อก่อน'}
             onChange={(model) => onChange({ model })}

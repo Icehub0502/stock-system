@@ -22,13 +22,13 @@ export default function CarModelPicker({ brandHint, choices, onPick }) {
 
   useEffect(() => {
     if (choices.length > 0) {
-      setModels(choices.map((m) => ({ id: m.id, brand: m.brand, display_name: m.display_name })));
+      setModels(choices.map((m) => ({ id: m.id, brand: m.brand, display_name: m.display_name, hint: m.hint })));
       return;
     }
     const known = brands.find((b) => b.toLowerCase() === brand.trim().toLowerCase());
     if (!known) { setModels([]); return; }
     client.get('/vehicle-models/models', { params: { brand: known } })
-      .then((res) => setModels((res.data.data || []).filter((m) => !m.pending).map((m) => ({ id: m.id, brand: known, display_name: m.display_name }))))
+      .then((res) => setModels((res.data.data || []).filter((m) => !m.pending).map((m) => ({ id: m.id, brand: known, display_name: m.display_name, hint: m.hint }))))
       .catch(() => setModels([]));
   }, [brand, brands, choices]);
 
@@ -62,7 +62,7 @@ export default function CarModelPicker({ brandHint, choices, onPick }) {
           <label>รุ่น (ปี)</label>
           <ComboInput
             value={text}
-            options={models.map((m) => ({ value: m.display_name }))}
+            options={models.map((m) => ({ value: m.display_name, hint: m.hint }))}
             disabled={models.length === 0}
             allowCustom={false}
             placeholder={models.length === 0 ? 'เลือกยี่ห้อก่อน' : "พิมพ์ค้นหา เช่น vios 07"}

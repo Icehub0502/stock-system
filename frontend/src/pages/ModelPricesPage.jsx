@@ -49,7 +49,7 @@ function useBrandModels(brandText) {
   useEffect(() => {
     if (!brand) { setModels([]); return; }
     client.get('/vehicle-models/models', { params: { brand } })
-      .then((res) => setModels((res.data.data || []).filter((m) => !m.pending).map((m) => ({ id: m.id, display_name: m.display_name }))))
+      .then((res) => setModels((res.data.data || []).filter((m) => !m.pending).map((m) => ({ id: m.id, display_name: m.display_name, hint: m.hint }))))
       .catch(() => setModels([]));
   }, [brand]);
   return { brands, brand, models };
@@ -99,7 +99,7 @@ function PricesTab() {
         </div>
         <div className="form-group">
           <label>รุ่น (ปี)</label>
-          <ComboInput value={modelText} options={models.map((m) => ({ value: m.display_name }))} allowCustom={false}
+          <ComboInput value={modelText} options={models.map((m) => ({ value: m.display_name, hint: m.hint }))} allowCustom={false}
             disabled={!brand} placeholder={brand ? 'ทุกรุ่น พิมพ์ค้นหา' : 'เลือกยี่ห้อก่อน'} onChange={setModelText} />
         </div>
         <div className="form-group qpp-filter-search">
@@ -207,7 +207,7 @@ function PriceForm({ initial, onClose, onSaved }) {
           <div className="form-group">
             <label>รุ่น (ปี)</label>
             {editing ? <input type="text" value={form.modelText} disabled /> : (
-              <ComboInput value={form.modelText} options={models.map((m) => ({ value: m.display_name }))} allowCustom={false}
+              <ComboInput value={form.modelText} options={models.map((m) => ({ value: m.display_name, hint: m.hint }))} allowCustom={false}
                 disabled={models.length === 0} placeholder={models.length === 0 ? 'เลือกยี่ห้อก่อน' : 'พิมพ์ค้นหา เช่น vios 13'}
                 onChange={(v) => setForm({ ...form, modelText: v })} />
             )}

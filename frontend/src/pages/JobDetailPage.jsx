@@ -1053,7 +1053,7 @@ export default function JobDetailPage() {
             <label>รุ่นรถ</label>
             <ComboInput
               value={form.model}
-              options={models.map((m) => ({ value: m.display_name, pending: m.pending }))}
+              options={models.map((m) => ({ value: m.display_name, hint: m.hint, pending: m.pending }))}
               disabled={!form.brand.trim()}
               placeholder={form.brand.trim() ? 'พิมพ์ค้นหารุ่นรถ' : 'เลือกยี่ห้อก่อน'}
               onChange={(model) => setForm((f) => ({ ...f, model }))}

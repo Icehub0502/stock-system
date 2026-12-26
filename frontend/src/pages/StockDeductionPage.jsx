@@ -389,7 +389,7 @@ export default function StockDeductionPage() {
                   <label>รุ่นรถ</label>
                   <select value={model} onChange={(e) => setModel(e.target.value)}>
                     <option value="">-- เลือกรุ่น --</option>
-                    {models.map((m) => <option key={m.display_name} value={m.display_name}>{m.display_name}</option>)}
+                    {models.map((m) => <option key={m.display_name} value={m.display_name}>{m.hint ? `${m.display_name} — ${m.hint}` : m.display_name}</option>)}
                   </select>
                 </>
               )}

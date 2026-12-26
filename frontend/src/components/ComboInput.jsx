@@ -11,7 +11,8 @@ const MAX_SHOWN = 60;
  * Search-as-you-type field for picking from a list while still allowing a value that is not in it.
  * The value is always the plain text in the box, so forms keep working with a string exactly as before.
  *
- * options: [{ value, label?, pending? }]   pending = typed in by staff, waiting for the administrator
+ * options: [{ value, label?, hint?, pending? }]   pending = typed in by staff, waiting for the administrator
+ *   hint = a second line under the entry, searched too (a car model's body code and what technicians call it)
  * - typing filters the list (contains match, case / spaces / punctuation ignored)
  * - choosing an entry fills the box; leaving the box with text that matches an entry in another spelling
  *   switches it to the listed spelling
@@ -39,7 +40,7 @@ export default function ComboInput({
   const filtered = useMemo(() => {
     // every word typed must appear in the entry ("vios g2" or "crv 2007" finds "CRV G3 (ปี 2006-2011)"; a dash typed or not counts the same)
     const words = String(value || '').toLowerCase().split(/\s+/).map(normalizeName).filter(Boolean);
-    const list = words.length ? options.filter((o) => { const name = normalizeName(o.label || o.value); return words.every((w) => name.includes(w)); }) : options;
+    const list = words.length ? options.filter((o) => { const name = `${normalizeName(o.label || o.value)}|${normalizeName(o.hint)}`; return words.every((w) => name.includes(w)); }) : options;
     return list.slice(0, MAX_SHOWN);
   }, [options, value]);
   const exact = typed ? options.find((o) => normalizeName(o.value) === typed) : null;
@@ -99,7 +100,10 @@ export default function ComboInput({
               onMouseDown={(e) => { e.preventDefault(); choose(o); }}
               onMouseEnter={() => setActive(i)}
             >
-              <span>{o.label || o.value}</span>
+              <span className="combo-text">
+                <span>{o.label || o.value}</span>
+                {o.hint && <small className="combo-hint">{o.hint}</small>}
+              </span>
               {o.pending && <span className="combo-badge">รอตรวจ</span>}
             </li>
           ))}

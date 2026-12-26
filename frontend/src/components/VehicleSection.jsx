@@ -13,7 +13,7 @@ function BrandModelFields({ newVehicle, onFieldChange }) {
   useEffect(() => {
     if (!known) { setModels([]); return; }
     client.get('/vehicle-models/models', { params: { brand: known } })
-      .then((res) => setModels((res.data.data || []).map((m) => ({ value: m.display_name, pending: m.pending }))))
+      .then((res) => setModels((res.data.data || []).map((m) => ({ value: m.display_name, hint: m.hint, pending: m.pending }))))
       .catch(() => setModels([]));
   }, [known]);
 

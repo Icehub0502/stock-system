@@ -93,6 +93,10 @@ async function migrateCatalog(conn) {
   await addColumn(conn, 'vehicle_models', 'submitted_shop_id', 'INT DEFAULT NULL');
   await addColumn(conn, 'vehicle_models', 'submitted_by', 'VARCHAR(100) DEFAULT NULL');
   await addColumn(conn, 'vehicle_models', 'submitted_at', 'DATETIME DEFAULT NULL');
+  // code: the international body / chassis code ("FD", "AE100/AE101"); note: what technicians call the car or a remark
+  // ("นางฟ้า", "สามห่วง"). Shown next to the model in the pickers and searchable, so either name finds it.
+  await addColumn(conn, 'vehicle_models', 'code', 'VARCHAR(100) DEFAULT NULL');
+  await addColumn(conn, 'vehicle_models', 'note', 'VARCHAR(500) DEFAULT NULL');
   if (!(await indexExists(conn, 'vehicle_models', 'idx_vehicle_model_status'))) {
     await conn.query('ALTER TABLE vehicle_models ADD INDEX idx_vehicle_model_status (status, submitted_shop_id)');
   }

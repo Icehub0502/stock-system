@@ -40,7 +40,7 @@ router.get('/models', async (req, res) => {
   if (!brand) return res.status(400).json({ error: 'กรุณาระบุยี่ห้อ' });
   try {
     const [rows] = await pool.execute(
-      `SELECT id, model, year_range, status FROM vehicle_models WHERE brand = ? AND ${VISIBLE} ORDER BY model ASC, year_range ASC, id ASC`,
+      `SELECT id, model, year_range, status, code, note FROM vehicle_models WHERE brand = ? AND ${VISIBLE} ORDER BY model ASC, year_range ASC, id ASC`,
       [brand, req.shopId]
     );
     const data = rows.map((r) => ({
@@ -49,6 +49,8 @@ router.get('/models', async (req, res) => {
       year_range: r.year_range,
       label: r.year_range ? `${r.model} (${r.year_range})` : r.model,
       display_name: displayModelName(r.model, r.year_range),
+      // body code and what technicians call it, shown beside the name ("FD · นางฟ้า")
+      hint: [r.code, r.note].filter(Boolean).join(' · ') || null,
       pending: r.status === 'pending',
     }));
     res.json({ success: true, data });

@@ -6844,6 +6844,8 @@ td.stock-all-actions button { padding: 8px 14px; font-size: 0.85em; min-height: 
 .combo-custom { border-top: 1px solid #e5e7eb; color: #92400e; background: #fffbeb; }
 .combo-custom.active { background: #fef3c7; }
 .combo-empty { padding: 9px 12px; color: #6b7280; font-size: 14px; }
+.combo-text { display: flex; flex-direction: column; min-width: 0; }
+.combo-hint { font-size: 12px; color: #6b7280; line-height: 1.35; }
 .combo-badge { font-size: 11px; color: #92400e; background: #fef3c7; border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
 .qpp-source { margin-top: 4px; font-size: 12px; color: #6b7280; }
 .qpp-source-custom { color: #92400e; }
