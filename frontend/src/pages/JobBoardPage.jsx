@@ -315,7 +315,13 @@ export default function JobBoardPage() {
         symptom: detail.symptom,
         items: [],
       };
-      const text = buildLineQuoteText(pseudoQuotation, templateRes.data.template);
+      // engine/gearbox and province have no template label: extra lines the bot skips (the plate line stays the
+      // bare plate, which the bot uses to find the car)
+      const spec = vehicleSpecText(detail);
+      const text = buildLineQuoteText(pseudoQuotation, templateRes.data.template, {
+        'รุ่นรถ': spec ? [spec] : [], // "เครื่อง 2.5 · เกียร์ธรรมดา"
+        'ทะเบียนรถ': detail.province ? [`จังหวัด: ${detail.province}`] : [],
+      });
       const ok = await copyTextToClipboard(text);
       if (!ok) {
         alert('คัดลอกข้อความไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
