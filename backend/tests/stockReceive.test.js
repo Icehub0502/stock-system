@@ -151,6 +151,28 @@ describe('/api/stock-receive — รับเข้าสต๊อกรวม�
     expect((await asTech(request(app).patch(`/api/stock-receive/lines/${lineId}`)).send({ qty: 9 })).status).toBe(404);
   });
 
+  test('confirming a bill makes its supplier the supplier of each item on it; the latest bill wins', async () => {
+    const itemId = await createItem({ oem_code: `SUP-${suffix}`, stock_qty: 0 });
+    const names = [`ร้านเอ-${suffix}`, `ร้านบี-${suffix}`];
+    const billFrom = async (name) => {
+      const res = await asOffice(request(app).post('/api/transactions/receipt-session'))
+        .send({ invoice_no: `INV-SUP-${Math.random().toString(36).slice(2, 8)}`, supplier_name: name });
+      sessionIds.push(res.body.id);
+      expect((await addLine(asOffice, { item_id: itemId, qty: 1, receipt_session_id: res.body.id })).status).toBe(201);
+      expect((await commit(asOffice, res.body.id)).status).toBe(200);
+    };
+    const supplierOf = async () => (await pool.query(
+      'SELECT s.name FROM stock_items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE i.id = ?', [itemId]
+    ))[0][0].name;
+    await billFrom(names[0]);
+    expect(await supplierOf()).toBe(names[0]);
+    await billFrom(names[1]);
+    expect(await supplierOf()).toBe(names[1]);
+    await pool.query('UPDATE stock_items SET supplier_id = NULL WHERE id = ?', [itemId]);
+    await pool.query('UPDATE receipt_sessions SET supplier_id = NULL WHERE id IN (?)', [sessionIds]);
+    await pool.query('DELETE FROM suppliers WHERE name IN (?)', [names]);
+  });
+
   test('สแกนชิ้น/ตำแหน่งเดิมซ้ำในบิลเดียวกัน = รวมจำนวนในแถวเดิม และลบรายการรอยืนยันได้', async () => {
     const itemId = await createItem({ oem_code: `M-${suffix}`, stock_qty: 0 });
     const sessionId = await openSession();

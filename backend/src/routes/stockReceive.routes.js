@@ -755,6 +755,12 @@ router.post('/sessions/:id/commit', async (req, res) => {
       totalQty += line.qty;
     }
     for (const itemId of itemIds) await recomputeItemCost(conn, itemId, req.shopId);
+    // the supplier of the bill becomes the supplier of every item on it (owner 2026-12-26): the item is listed under
+    // the shop it was last bought from in สต๊อกรวม's supplier filter
+    const [[bill]] = await conn.execute('SELECT supplier_id FROM receipt_sessions WHERE id = ? AND shop_id = ?', [sessionId, req.shopId]);
+    if (bill?.supplier_id) {
+      await conn.query('UPDATE stock_items SET supplier_id = ? WHERE shop_id = ? AND id IN (?)', [bill.supplier_id, req.shopId, [...itemIds]]);
+    }
     // parts ordered for a car (อะไหล่ของรถ) are kept for that car as they arrive
     const forCars = (await getPartsSettings(conn, req.shopId)).enabled
       ? await markArrived(conn, req.shopId, lines.map((l) => ({ itemId: l.item_id, position: l.position, qty: l.qty })))
