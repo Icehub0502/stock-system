@@ -29,7 +29,7 @@ const {
 } = require('../utils/paymentMethods');
 const { issueClaimReceipt, loadChargeReceipt } = require('../utils/claimReceipt');
 const { resolveLockedPayment } = require('../utils/billAmount');
-const { movedCarFilter } = require('../utils/movedCarMatch');
+const { carOnDayFilter, sameCarAsMessage } = require('../utils/movedCarMatch');
 const { DEFAULT_SHOP_ID } = require('../middleware/auth');
 
 // บอทไลน์ยังผูกกับร้านที่ 1 ร้านเดียว (token ของบอทอยู่ใน .env ไม่ใช่ต่อร้าน) — ทุก query ในไฟล์นี้
@@ -1169,8 +1169,10 @@ async function closeQuotationByQueueOnce(parsed, { shopId = LINE_SHOP_ID, exactD
          ORDER BY q.id DESC`,
         [shopId, quotationDate, parsed.queue_no, quotationDate, parsed.queue_no, parsed.queue_no, quotationDate]
       );
-      // nothing on that card: a car moved to another day, closed with the message of the day it came in
-      const moved = rows.length === 0 ? movedCarFilter(parsed, quotationDate) : null;
+      // a card of another car (the message's plate, else phone, says so): that number is not this car's today
+      rows = rows.filter((r) => sameCarAsMessage(parsed, r) !== false);
+      // nothing on that card: the car by its plate or phone, on a card of that day under another number or moved
+      const moved = rows.length === 0 ? carOnDayFilter(parsed, quotationDate) : null;
       if (moved) {
         [rows] = await conn.execute(
           `${baseSelect}
@@ -1347,7 +1349,7 @@ async function closeClaimByQueueOnce(parsed, { shopId = LINE_SHOP_ID, lockAmount
     // before any other row: one transaction at a time numbers documents (utils/documentNumberLock.js)
     await lockDocumentNumbers(conn, shopId, 'receipt');
     let [rows] = await conn.execute(
-      `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, v.license_plate
+      `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, c.phone, v.license_plate
        FROM jobs j
        JOIN claims cl ON cl.id = j.claim_id AND cl.shop_id = j.shop_id
        LEFT JOIN customers c ON c.id = cl.customer_id
@@ -1356,11 +1358,13 @@ async function closeClaimByQueueOnce(parsed, { shopId = LINE_SHOP_ID, lockAmount
        ORDER BY j.id DESC`,
       [shopId, jobDate, parsed.queue_no]
     );
-    // nothing on that card: a car moved to another day, closed with the message of the day it came in
-    const moved = rows.length === 0 ? movedCarFilter(parsed, jobDate) : null;
+    // a card of another car (the message's plate, else phone, says so): that number is not this car's today
+    rows = rows.filter((r) => sameCarAsMessage(parsed, r) !== false);
+    // nothing on that card: the car by its plate or phone, on a card of that day under another number or moved
+    const moved = rows.length === 0 ? carOnDayFilter(parsed, jobDate) : null;
     if (moved) {
       [rows] = await conn.execute(
-        `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, v.license_plate
+        `SELECT cl.id, cl.claim_no, cl.charge_receipt_id, c.customer_name, c.phone, v.license_plate
          FROM jobs j
          JOIN claims cl ON cl.id = j.claim_id AND cl.shop_id = j.shop_id
          LEFT JOIN customers c ON c.id = cl.customer_id

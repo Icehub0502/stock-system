@@ -389,6 +389,29 @@ describe('bot 3 webhook', () => {
         expect((await billState(bill.quotationId)).closed_at).not.toBeNull();
       });
 
+      test('a deposit-day message whose number is another car\'s card today closes the car in it, not that card', async () => {
+        // deposited yesterday as number 62 (that card went home), back today on the same bill as number 7
+        const bill = await seedBill(shopA, { queueNo: '62', date: yesterday, jobQueueNo: '62', status: 'approved' });
+        await pool.query("UPDATE jobs SET status = 'carout' WHERE quotation_id = ?", [bill.quotationId]);
+        await pool.query(
+          `INSERT INTO jobs (shop_id, job_no, queue_no, job_date, customer_id, vehicle_id, quotation_id, status)
+           VALUES (?, ?, '7', ?, ?, ?, ?, 'repairing')`,
+          [shopA.shopId, `JB-B-${bill.quotationId}`, isoDate(today), bill.customerId, bill.vehicleId, bill.quotationId]
+        );
+        // another car holds number 62 on today's board
+        const other = await seedBill(shopA, { queueNo: '62', jobQueueNo: '62', status: 'approved' });
+        // a plate that is neither car: nothing closes
+        expect(await say(groupA, closeText('62', { date: today, plate: 'ZZ9999' }))).not.toContain('ปิดบิลเรียบร้อย');
+        expect((await billState(other.quotationId)).closed_at).toBeNull();
+        // the deposit-day message with today's date and its own plate (province after it): its own bill, not the card's
+        expect(await say(groupA, closeText('62', { date: today, plate: `${bill.plate} กรุงเทพมหานคร` }))).toContain('ปิดบิล');
+        expect((await billState(bill.quotationId)).closed_at).not.toBeNull();
+        expect((await billState(other.quotationId)).closed_at).toBeNull();
+        // the car on the card still closes with its own plate
+        expect(await say(groupA, closeText('62', { date: today, plate: other.plate }))).toContain('ปิดบิล');
+        expect((await billState(other.quotationId)).closed_at).not.toBeNull();
+      });
+
       test('a car that went home to wait for its appointment and came back on the same job closes too', async () => {
         const bill = await seedBill(shopB, { queueNo: '45', jobQueueNo: '45', status: 'scheduled' });
         await pool.query("UPDATE jobs SET status = 'received' WHERE quotation_id = ?", [bill.quotationId]);
@@ -480,7 +503,10 @@ describe('bot 3 webhook', () => {
         // by phone
         const other = await seedClaimJob(shopB, { queueNo: '37', parts: [['แร็ค OEM', 1500]] });
         await pool.query("UPDATE jobs SET job_date = ?, queue_no = '4' WHERE claim_id = ?", [isoDate(tomorrow), other.claimId]);
-        await say(groupB, closeText('37', { date: today, paid: 1500, phone: '082-222-2222' }));
+        // its own phone: open cases of other tests on today's board share the seeded one, and a phone that fits several
+        // cars is not guessed
+        await pool.query("UPDATE customers c JOIN claims cl ON cl.customer_id = c.id SET c.phone = '0833333333' WHERE cl.id = ?", [other.claimId]);
+        await say(groupB, closeText('37', { date: today, paid: 1500, phone: '083-333-3333' }));
         expect((await claimState(other.claimId)).paid_at).not.toBeNull();
       });
     });
