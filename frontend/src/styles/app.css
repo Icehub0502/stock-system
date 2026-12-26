@@ -6704,6 +6704,20 @@ td.stock-all-actions button { padding: 8px 14px; font-size: 0.85em; min-height: 
 .ds-table tbody tr.ds-claim-row td { background: #fef3c7; }
 .ds-table tbody tr.ds-claim-row:hover td { background: #fde68a; }
 .ds-table tbody tr.is-selected-row td { background: #eef2ff; }
+/* rows still to fill in (owner 2026-12-26): no payment = red, no technician = blue; both = red row, blue technician cell */
+.ds-table tbody tr.ds-row-notech td { background: #dbeafe; }
+.ds-table tbody tr.ds-row-unpaid td { background: #fee2e2; }
+.ds-table tbody tr.ds-row-unpaid.ds-row-notech td.ds-col-tech { background: #dbeafe; }
+.ds-col-queue { width: 52px; font-weight: 700; color: #111827; }
+.ds-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; color: #374151; }
+.ds-sort select { padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; font-size: 0.88rem; }
+.ds-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.ds-legend-item { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 0.82rem; font-weight: 600; color: #1f2937; }
+.ds-legend-item::before { content: ''; width: 12px; height: 12px; border-radius: 3px; }
+.ds-legend-unpaid { background: #fee2e2; }
+.ds-legend-unpaid::before { background: #ef4444; }
+.ds-legend-notech { background: #dbeafe; }
+.ds-legend-notech::before { background: #3b82f6; }
 .ds-claim-tag { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 999px; background: #f59e0b; color: #fff; font-size: 0.72rem; font-weight: 700; }
 .ds-col-check { width: 44px; text-align: center !important; }
 .ds-col-check input { width: 17px; height: 17px; cursor: pointer; }
@@ -6740,6 +6754,9 @@ td.stock-all-actions button { padding: 8px 14px; font-size: 0.85em; min-height: 
   .ds-table tbody { display: grid; gap: 12px; }
   .ds-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; padding: 14px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; }
   .ds-table tr.ds-claim-row { background: #fef3c7; border-color: #f59e0b; }
+  .ds-table tr.ds-row-notech { background: #dbeafe; border-color: #3b82f6; }
+  .ds-table tr.ds-row-unpaid { background: #fee2e2; border-color: #ef4444; }
+  .ds-table tr.ds-row-unpaid.ds-row-notech td.ds-col-tech { background: #dbeafe !important; border-radius: 8px; padding: 6px; }
   .ds-table td { display: block; padding: 0; border: none; background: transparent !important; }
   .ds-table td::before { content: attr(data-label); display: block; font-size: 0.72rem; font-weight: 700; color: #9ca3af; margin-bottom: 3px; }
   .ds-table td.ds-col-check, .ds-table td.ds-col-no { display: none; }
