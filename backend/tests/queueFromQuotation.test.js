@@ -100,6 +100,24 @@ describe('สร้างคิวจากใบเสนอราคาที�
     expect(second.status).toBe(400);
   });
 
+  test('ใบที่ออกใบเสร็จแล้ว (งานจบ ส่งรถแล้ว แม้ยังไม่ได้กดปิดบิล) ไม่ขึ้นให้ดึงเข้าคิวใหม่ — รถกลับมาแก้งานต้องเป็นงานแก้', async () => {
+    const approve = await request(app).patch(`/api/quotations/${quotationId}/approve`).set(auth()).send({});
+    expect(approve.status).toBe(200);
+    await pool.execute(
+      `INSERT INTO jobs (shop_id, job_no, job_date, customer_id, vehicle_id, quotation_id, status, closed_at)
+       VALUES (1, ?, '2026-07-10', ?, ?, ?, 'delivered', NOW())`,
+      [`TESTDONE-${Date.now()}`, fixture.customerId, fixture.vehicleId, quotationId]
+    );
+    const [[q]] = await pool.query('SELECT converted_receipt_id, closed_at FROM quotations WHERE id = ?', [quotationId]);
+    expect(q.converted_receipt_id).not.toBeNull();
+    expect(q.closed_at).toBeNull();
+
+    const many = await request(app).get(`/api/vehicles/${fixture.vehicleId}/open-quotations`).set(auth());
+    expect(many.body.data.map((row) => row.id)).not.toContain(quotationId);
+    const one = await request(app).get(`/api/vehicles/${fixture.vehicleId}/open-quotation`).set(auth());
+    expect(one.body.data).toBeNull();
+  });
+
   describe('รถที่กด "นัดวันมาทำ" จากหน้างาน (รถกลับไปก่อน) พอถึงวันนัด', () => {
     let waitingJobId;
     const linkedJobId = async () => (await request(app).get('/api/quotations').set(auth())).body.data

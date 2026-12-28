@@ -86,12 +86,14 @@ router.get('/:id/history', requireRole('office'), async (req, res) => {
 // ผิดๆ) หรือพิมพ์ไลน์ซ้ำ (เสี่ยงไปโดน isUpdate ทับรายการเดิมถ้าข้อความใหม่ไม่มี
 // รายการ — เจอปัญหานี้จริงมาแล้ว) เกณฑ์ "ยังเปิดอยู่" เดียวกับที่ POST /jobs ใช้เช็ค
 // ก่อนผูก: ยังไม่ปิดบิล และไม่มีงานอื่นที่ยัง active ผูกอยู่แล้ว
+// A bill that already has a receipt is finished work, even when nobody pressed ปิดบิล (waiting bills - scheduled,
+// no date, not done - have their receipt undone): a car that comes back about it is a come-back job, not this bill.
 router.get('/:id/open-quotation', requireRole('office'), async (req, res) => {
   try {
     const [[quotation]] = await pool.query(
       `SELECT id, quotation_no, quotation_date, status, total_amount, deposit_amount, deposit_date, symptom
        FROM quotations
-       WHERE vehicle_id = ? AND shop_id = ? AND closed_at IS NULL
+       WHERE vehicle_id = ? AND shop_id = ? AND closed_at IS NULL AND converted_receipt_id IS NULL
          AND id NOT IN (
            SELECT quotation_id FROM jobs
            WHERE quotation_id IS NOT NULL AND shop_id = ? AND status NOT IN (${[...CLOSED_STATUSES, 'scheduled'].map(() => '?').join(',')})
@@ -116,7 +118,7 @@ router.get('/:id/open-quotations', requireRole('office'), async (req, res) => {
       `SELECT id, quotation_no, quotation_date, status, total_amount, deposit_amount, deposit_date,
               symptom, decline_reason, product_summary
        FROM quotations
-       WHERE vehicle_id = ? AND shop_id = ? AND closed_at IS NULL
+       WHERE vehicle_id = ? AND shop_id = ? AND closed_at IS NULL AND converted_receipt_id IS NULL
          AND id NOT IN (
            SELECT quotation_id FROM jobs
            WHERE quotation_id IS NOT NULL AND shop_id = ? AND status NOT IN (${QUOTATION_RELEASED_STATUSES.map(() => '?').join(',')})
