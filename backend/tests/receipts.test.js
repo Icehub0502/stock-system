@@ -1,7 +1,7 @@
 const request = require('supertest');
 const { createApp } = require('../src/app');
 const pool = require('../src/db/pool');
-const { getOfficeToken, createCustomerWithVehicle, cleanupCustomer } = require('./helpers');
+const { getOfficeToken, getManagerToken, createCustomerWithVehicle, cleanupCustomer } = require('./helpers');
 
 const app = createApp();
 
@@ -118,5 +118,31 @@ describe('POST /api/receipts — total calculation', () => {
       const res = await request(app).get('/api/receipts/customers/by-phone').query({ phone }).set('Authorization', `Bearer ${token}`);
       expect(res.status).toBe(400);
     }
+  });
+
+  test('PATCH /:id/date moves a bill to the picked day and refuses a date that does not exist', async () => {
+    const created = await request(app)
+      .post('/api/receipts')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        customer_id: fixture.customerId,
+        vehicle_id: fixture.vehicleId,
+        receipt_date: '2026-07-10',
+        mileage: 0,
+        items: [{ product_name_snapshot: 'ค่าแรง', qty: 1, price: 500 }],
+      });
+    expect(created.status).toBe(201);
+    const id = created.body.receipt_id;
+    const managerToken = await getManagerToken(); // moving a bill to another day is a manager action
+
+    for (const bad of ['2026-02-31', '10/07/2026', 'abc']) {
+      const res = await request(app).patch(`/api/receipts/${id}/date`).set('Authorization', `Bearer ${managerToken}`).send({ receipt_date: bad });
+      expect(res.status).toBe(400);
+    }
+
+    const moved = await request(app).patch(`/api/receipts/${id}/date`).set('Authorization', `Bearer ${managerToken}`).send({ receipt_date: '2026-06-05' });
+    expect(moved.status).toBe(200);
+    const [[row]] = await pool.query("SELECT DATE_FORMAT(receipt_date, '%Y-%m-%d') AS d FROM receipts WHERE id = ?", [id]);
+    expect(row.d).toBe('2026-06-05');
   });
 });

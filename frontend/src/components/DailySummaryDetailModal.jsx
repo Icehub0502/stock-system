@@ -52,6 +52,9 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
   const [exportingImage, setExportingImage] = useState(false);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [moving, setMoving] = useState(false);
+  // Date picked in the toolbar to move the selected bills to
+  const [moveTargetDate, setMoveTargetDate] = useState('');
+  const moveDateRef = useRef(null);
   // บิลที่กำลังแก้ช่องทางชำระ + ค่าที่เลือกในหน้าต่างแก้ไข
   const [payEditing, setPayEditing] = useState(null);
   const [paySelection, setPaySelection] = useState({});
@@ -219,9 +222,24 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
     }
   };
 
-  const handleMoveByDays = async (amount) => {
+  // One row's "ย้ายวัน" button: select only that bill and jump to the date box in the toolbar.
+  const startMoveOne = (receiptId) => {
+    setSelectedIds(new Set([receiptId]));
+    setTimeout(() => moveDateRef.current?.focus(), 0);
+  };
+
+  const handleMoveByDays = (amount) => moveSelectedTo(addDays(date, amount));
+
+  const moveSelectedTo = async (targetDate) => {
     if (selectedIds.size === 0) return;
-    const targetDate = addDays(date, amount);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate || '')) {
+      alert('กรุณาเลือกวันที่ที่จะย้ายไป');
+      return;
+    }
+    if (targetDate === date) {
+      alert('บิลอยู่ในวันนี้อยู่แล้ว เลือกวันอื่น');
+      return;
+    }
     if (!window.confirm(`ย้าย ${selectedIds.size} รายการที่เลือกไปวันที่ ${formatDateTh(targetDate)} ใช่หรือไม่?`)) return;
 
     setMoving(true);
@@ -383,6 +401,24 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                     <button className="btn btn-primary" onClick={() => handleMoveByDays(1)} disabled={moving}>
                       {moving ? 'กำลังย้าย...' : 'ย้ายไปวันถัดไป ➡️'}
                     </button>
+                    <span className="ds-move-to">
+                      <input
+                        ref={moveDateRef}
+                        type="date"
+                        className="ds-move-date"
+                        value={moveTargetDate}
+                        onChange={(e) => setMoveTargetDate(e.target.value)}
+                        aria-label="วันที่ที่จะย้ายบิลไป"
+                        disabled={moving}
+                      />
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => moveSelectedTo(moveTargetDate)}
+                        disabled={moving || !moveTargetDate}
+                      >
+                        📅 ย้ายไปวันที่นี้
+                      </button>
+                    </span>
                   </>
                 )}
               </div>
@@ -437,7 +473,7 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                       <th className="daily-summary-checkbox-cell ds-col-check">
                         <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} title="เลือกทั้งหมด" />
                       </th>
-                      <th className="ds-col-no">#</th>
+                      <th className="ds-col-no">No.</th>
                       <th className="ds-col-queue">คิว</th>
                       <th>บิล</th>
                       <th>ลูกค้า</th>
@@ -543,6 +579,14 @@ export default function DailySummaryDetailModal({ date, onClose, onReceiptsMoved
                             />
                           </td>
                           <td className="daily-summary-actions-cell ds-col-actions" data-label="">
+                            <button
+                              type="button"
+                              className="ds-move-btn"
+                              onClick={() => startMoveOne(r.id)}
+                              title="ย้ายบิลนี้ไปวันอื่น"
+                            >
+                              ย้ายวัน
+                            </button>
                             <button
                               type="button"
                               className="ds-delete-btn"

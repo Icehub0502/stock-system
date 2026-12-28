@@ -6727,7 +6727,9 @@ td.stock-all-actions button { padding: 8px 14px; font-size: 0.85em; min-height: 
 .ds-col-amount { min-width: 150px; text-align: right; }
 .ds-col-tech { min-width: 150px; }
 .ds-col-remark { min-width: 190px; }
-.ds-col-actions { width: 56px; }
+.ds-col-actions { width: 72px; }
+.ds-table td.ds-col-actions button { display: block; width: 100%; }
+.ds-col-actions .ds-move-btn + .ds-delete-btn { margin-top: 6px; }
 .ds-main { font-weight: 700; color: #111827; line-height: 1.35; }
 .ds-subtext { font-size: 0.78rem; color: #9ca3af; margin-top: 3px; }
 .ds-detail-text { line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -6739,6 +6741,10 @@ td.stock-all-actions button { padding: 8px 14px; font-size: 0.85em; min-height: 
 .ds-pay-chip em { font-style: normal; font-weight: 600; opacity: 0.85; }
 .ds-delete-btn { padding: 6px 12px; background: #fff; border: 1px solid #fecaca; color: #dc2626; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
 .ds-delete-btn:hover { background: #fef2f2; }
+.ds-move-btn { padding: 6px 10px; background: #fff; border: 1px solid #c7d2fe; color: #4f46e5; border-radius: 8px; font-size: 0.8rem; cursor: pointer; white-space: nowrap; }
+.ds-move-btn:hover { background: #eef2ff; }
+.ds-move-to { display: inline-flex; align-items: center; gap: 6px; }
+.ds-move-date { min-height: 38px; padding: 4px 8px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 0.9rem; }
 .ds-table .daily-summary-amount-input { width: 120px; }
 .ds-table .daily-summary-remark-input { min-height: 56px; }
 .ds-pay-backdrop { z-index: 1100; }
@@ -6763,6 +6769,7 @@ td.stock-all-actions button { padding: 8px 14px; font-size: 0.85em; min-height: 
   .ds-table td.ds-col-detail, .ds-table td.ds-col-pay, .ds-table td.ds-col-remark, .ds-table td.ds-col-actions, .ds-table td.ds-col-amount, .ds-table td.ds-col-tech { grid-column: 1 / -1; max-width: none; text-align: left; }
   .ds-table td.ds-col-check { display: block; grid-column: 1 / -1; }
   .ds-table td.ds-col-actions::before { display: none; }
+  .ds-table td.ds-col-actions button { display: inline-block; width: auto; margin: 0 6px 0 0; }
   .ds-table .daily-summary-amount-edit { justify-content: flex-start; }
 }
 

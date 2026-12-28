@@ -323,6 +323,12 @@ router.patch('/:id/date', requireManager, async (req, res) => {
     if (!receipt_date) {
       return res.status(400).json({ error: 'กรุณาระบุวันที่' });
     }
+    // Only a real calendar day (YYYY-MM-DD) — a typo like 2026-02-31 must not be stored as some other day
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(receipt_date));
+    const asDate = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null;
+    if (!asDate || asDate.toISOString().slice(0, 10) !== receipt_date) {
+      return res.status(400).json({ error: 'วันที่ไม่ถูกต้อง' });
+    }
     const [result] = await pool.execute(
       'UPDATE receipts SET receipt_date = ? WHERE id = ? AND shop_id = ?',
       [receipt_date, id, req.shopId]
