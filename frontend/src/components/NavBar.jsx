@@ -8,6 +8,7 @@ import { BranchSwitcher } from "./BranchSwitcher";
 import { useBranchIdentity } from "../hooks/useDocHeader";
 import { PARTS_FLOW } from "../utils/features";
 import useStockDeduction from "../hooks/useStockDeduction";
+import client from "../api/client";
 
 // the stockman sees only the stock pages of their work (the server refuses the rest)
 const STOCKMAN_PAGES = ["/stock-all", "/receipts", "/stock-count"];
@@ -96,6 +97,20 @@ export default function NavBar() {
   const [openCategory, setOpenCategory] = useState(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const navRef = useRef(null);
+  // POs waiting for this manager's signature (supply orders, routes/supplyOrders.routes.js)
+  const [poToSign, setPoToSign] = useState(0);
+  const signsPo = hasRole(user, "manager") && !isReadOnly(user);
+
+  useEffect(() => {
+    if (!signsPo) return undefined;
+    let alive = true;
+    const refresh = () => client.get("/supply-orders/pending-count")
+      .then((res) => { if (alive) setPoToSign(res.data.data.count); })
+      .catch(() => {});
+    refresh();
+    window.addEventListener("supply-orders-changed", refresh);
+    return () => { alive = false; window.removeEventListener("supply-orders-changed", refresh); };
+  }, [signsPo, location.pathname]);
 
   useEffect(() => {
     function handleClickOutside(e) {
@@ -174,6 +189,16 @@ export default function NavBar() {
             onClick={close}
           >
             แดชบอร์ด
+          </Link>
+        )}
+        {hasRole(user, "office") && (
+          <Link
+            to="/supply-orders"
+            className={`navbar-standalone-link ${location.pathname === "/supply-orders" ? "active" : ""}`}
+            onClick={close}
+          >
+            สั่งของใช้ (PO)
+            {poToSign > 0 && <span className="navbar-count-badge" aria-label={`รอคุณเซ็น ${poToSign} ใบ`}>{poToSign}</span>}
           </Link>
         )}
         {hasRole(user, "office") && !isOwnerView(user) &&

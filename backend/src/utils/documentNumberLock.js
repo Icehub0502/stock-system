@@ -15,7 +15,7 @@
 // Lock order, the same everywhere, so these locks can never deadlock each other:
 //   1. lockJobDay (utils/jobDayLock.js)   2. quotation numbers   3. receipt numbers   4. any other row
 // A transaction that needs several takes them all at the top, in this order; 2 and 3 are ordered here.
-const DOC_TYPES = ['quotation', 'receipt']; // in lock order
+const DOC_TYPES = ['quotation', 'receipt', 'supply_order']; // in lock order (supply_order: PO numbers, routes/supplyOrders)
 
 async function lockDocumentNumbers(conn, shopId, ...types) {
   const unknown = types.filter((t) => !DOC_TYPES.includes(t));

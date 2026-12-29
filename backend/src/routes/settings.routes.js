@@ -10,6 +10,7 @@ const { authenticate, requireManager, DEFAULT_SHOP_ID } = require('../middleware
 const { getSetting, setSetting, getMessageTemplate } = require('./lineWebhook.routes');
 const { LINE_MESSAGE_DEFAULTS } = require('../utils/lineMessageDefaults');
 const { groupOfShop, createBindCode, unbindGroup } = require('../utils/lineBot3Groups');
+const bot4Groups = require('../utils/lineBot4Groups');
 const {
   getShopPaymentMethods, setShopPaymentMethods, validatePaymentMethods, fillPaymentMethods,
 } = require('../utils/paymentMethods');
@@ -95,6 +96,7 @@ router.get('/line', requireManager, async (req, res) => {
           bot1: Boolean(process.env.LINE_CHANNEL_SECRET && process.env.LINE_CHANNEL_ACCESS_TOKEN),
           bot2: Boolean(process.env.LINE_BOT2_CHANNEL_SECRET && process.env.LINE_BOT2_CHANNEL_ACCESS_TOKEN),
           bot3: Boolean(process.env.LINE_BOT3_CHANNEL_SECRET && process.env.LINE_BOT3_CHANNEL_ACCESS_TOKEN),
+          bot4: Boolean(process.env.LINE_BOT4_CHANNEL_SECRET && process.env.LINE_BOT4_CHANNEL_ACCESS_TOKEN),
         },
         group_ids,
         bot3_group: bot3GroupStatus(bot3Group),
@@ -155,6 +157,35 @@ router.delete('/line/bot3-group', requireManager, async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     console.error('Error unbinding bot3 group:', err);
+    res.status(500).json({ error: 'ยกเลิกการผูกกลุ่มไม่สำเร็จ' });
+  }
+});
+
+// Bot 4 "สั่งของใช้": same binding as bot 3, its own group per branch — typed "ผูกกลุ่มสั่งของ <code>" (utils/lineBot4Groups.js)
+router.get('/line/bot4-group', requireManager, async (req, res) => {
+  try {
+    res.json({ success: true, data: bot3GroupStatus(await bot4Groups.groupOfShop(req.shopId)) });
+  } catch (err) {
+    console.error('Error loading bot4 group:', err);
+    res.status(500).json({ error: 'โหลดสถานะกลุ่มไม่สำเร็จ' });
+  }
+});
+
+router.post('/line/bot4-bind-code', requireManager, async (req, res) => {
+  try {
+    res.json({ success: true, data: await bot4Groups.createBindCode(req.shopId) });
+  } catch (err) {
+    console.error('Error creating bot4 bind code:', err);
+    res.status(500).json({ error: 'สร้างรหัสไม่สำเร็จ' });
+  }
+});
+
+router.delete('/line/bot4-group', requireManager, async (req, res) => {
+  try {
+    await bot4Groups.unbindGroup(req.shopId);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Error unbinding bot4 group:', err);
     res.status(500).json({ error: 'ยกเลิกการผูกกลุ่มไม่สำเร็จ' });
   }
 });

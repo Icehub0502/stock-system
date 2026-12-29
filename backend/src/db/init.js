@@ -1263,6 +1263,9 @@ async function initDatabase() {
   // quotation / receipt numbers handed out one transaction per shop (see documentNumberLockSchema.js)
   await require('./documentNumberLockSchema').migrateDocumentNumberLocks(conn);
 
+  // orders for things the shop itself uses, signed by 2 managers (see supplyOrderSchema.js)
+  await require('./supplyOrderSchema').migrateSupplyOrders(conn);
+
   // Manager page starts from zero on 2026-10-30: only cars / quotations / deposits from that day on are counted
   // (INSERT IGNORE: a cutoff that is already stored is never moved)
   await conn.query("INSERT IGNORE INTO app_settings (shop_id, `key`, value) SELECT id, 'manager_page_since', '2026-10-30' FROM shops");

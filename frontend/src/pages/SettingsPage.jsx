@@ -582,10 +582,37 @@ const BOT_LABELS = {
 
 const BIND_POLL_MS = 5000;
 
-// One bot 3 serves every branch: the group a closing message comes from decides the branch. A code made here and typed
+// Bots 3 and 4 each serve every branch: the group a message comes from decides the branch. A code made here and typed
 // in the group binds it to this branch.
-function Bot3GroupBinding({ initial }) {
-  const [status, setStatus] = useState(initial);
+const GROUP_BOTS = {
+  bot3: {
+    label: 'กลุ่มไลน์ปิดบิลของสาขานี้ (บอท 3)',
+    command: 'ผูกกลุ่มปิดบิล',
+    invite: 'เชิญบอท 3 เข้ากลุ่มปิดบิลของสาขานี้',
+    oldGroup: 'เมื่อผูกแล้ว กลุ่มเดิมจะปิดบิลไม่ได้อีก',
+    unbindWarning: 'ยกเลิกการผูกกลุ่มนี้หรือไม่? ระหว่างนี้จะปิดบิลจากกลุ่มไลน์ของสาขานี้ไม่ได้ จนกว่าจะผูกใหม่',
+  },
+  bot4: {
+    label: 'กลุ่มไลน์สั่งของใช้ในร้านของสาขานี้ (บอท 4)',
+    command: 'ผูกกลุ่มสั่งของ',
+    invite: 'เชิญบอท 4 เข้ากลุ่มสั่งของของสาขานี้',
+    oldGroup: 'เมื่อผูกแล้ว กลุ่มเดิมจะสั่งของไม่ได้อีก',
+    unbindWarning: 'ยกเลิกการผูกกลุ่มนี้หรือไม่? ระหว่างนี้จะสั่งของจากกลุ่มไลน์ของสาขานี้ไม่ได้ จนกว่าจะผูกใหม่',
+  },
+};
+
+function BotGroupBinding({ bot, initial }) {
+  const text = GROUP_BOTS[bot];
+  const [status, setStatus] = useState(initial || { bound: false, group_tail: '' });
+
+  // bot 4's status is not part of the LINE settings payload: read it on its own
+  useEffect(() => {
+    if (initial) return;
+    client.get(`/settings/line/${bot}-group`)
+      .then((res) => setStatus(res.data.data))
+      .catch((err) => console.error(`Error loading ${bot} group:`, err));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot]);
   const [bindCode, setBindCode] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -597,14 +624,14 @@ function Bot3GroupBinding({ initial }) {
     const startTail = status.group_tail;
     const timer = setInterval(async () => {
       try {
-        const res = await client.get('/settings/line/bot3-group');
+        const res = await client.get(`/settings/line/${bot}-group`);
         if (res.data.data.bound && res.data.data.group_tail !== startTail) {
           setStatus(res.data.data);
           setBindCode(null);
           setNotice('ผูกกลุ่มกับสาขานี้แล้ว');
         }
       } catch (err) {
-        console.error('Error checking bot3 group:', err);
+        console.error(`Error checking ${bot} group:`, err);
       }
     }, BIND_POLL_MS);
     const expiry = setTimeout(() => setBindCode(null), bindCode.minutes * 60 * 1000);
@@ -617,7 +644,7 @@ function Bot3GroupBinding({ initial }) {
     setError('');
     setNotice('');
     try {
-      const res = await client.post('/settings/line/bot3-bind-code');
+      const res = await client.post(`/settings/line/${bot}-bind-code`);
       setBindCode(res.data.data);
     } catch (err) {
       setError(err.response?.data?.error || 'สร้างรหัสไม่สำเร็จ');
@@ -627,12 +654,12 @@ function Bot3GroupBinding({ initial }) {
   };
 
   const unbind = async () => {
-    if (!window.confirm('ยกเลิกการผูกกลุ่มนี้หรือไม่? ระหว่างนี้จะปิดบิลจากกลุ่มไลน์ของสาขานี้ไม่ได้ จนกว่าจะผูกใหม่')) return;
+    if (!window.confirm(text.unbindWarning)) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await client.delete('/settings/line/bot3-group');
+      await client.delete(`/settings/line/${bot}-group`);
       setStatus({ bound: false, group_tail: '' });
       setBindCode(null);
       setNotice('ยกเลิกการผูกกลุ่มแล้ว');
@@ -645,7 +672,7 @@ function Bot3GroupBinding({ initial }) {
 
   return (
     <div className="form-group">
-      <label>กลุ่มไลน์ปิดบิลของสาขานี้ (บอท 3)</label>
+      <label>{text.label}</label>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <span className={`status-badge ${status.bound ? 'status-badge-success' : 'status-badge-danger'}`}>
           {status.bound ? `ผูกกลุ่มแล้ว (…${status.group_tail})` : 'ยังไม่ได้ผูกกลุ่ม'}
@@ -657,8 +684,8 @@ function Bot3GroupBinding({ initial }) {
       </div>
       {bindCode && (
         <div className="info-message" role="status" style={{ marginTop: 8 }}>
-          เชิญบอท 3 เข้ากลุ่มปิดบิลของสาขานี้ แล้วพิมพ์ในกลุ่มว่า <strong style={{ userSelect: 'all' }}>ผูกกลุ่มปิดบิล {bindCode.code}</strong> (รหัสใช้ได้ {bindCode.minutes} นาที)
-          {status.bound && <div>เมื่อผูกแล้ว กลุ่มเดิมจะปิดบิลไม่ได้อีก</div>}
+          {text.invite} แล้วพิมพ์ในกลุ่มว่า <strong style={{ userSelect: 'all' }}>{text.command} {bindCode.code}</strong> (รหัสใช้ได้ {bindCode.minutes} นาที)
+          {status.bound && <div>{text.oldGroup}</div>}
         </div>
       )}
       {error && <div className="error-message" role="alert" style={{ marginTop: 8 }}>{error}</div>}
@@ -751,6 +778,9 @@ function LineBotSection() {
         <span className={`status-badge ${data?.bots.bot3 ? 'status-badge-success' : 'status-badge-danger'}`}>
           บอท 3 (ปิดบิล): {data?.bots.bot3 ? 'ตั้งค่าแล้ว ✅' : 'ยังไม่ได้ตั้งค่า ❌'}
         </span>
+        <span className={`status-badge ${data?.bots.bot4 ? 'status-badge-success' : 'status-badge-danger'}`}>
+          บอท 4 (สั่งของใช้): {data?.bots.bot4 ? 'ตั้งค่าแล้ว ✅' : 'ยังไม่ได้ตั้งค่า ❌'}
+        </span>
       </div>
 
       {data?.is_main_shop && (
@@ -765,7 +795,8 @@ function LineBotSection() {
           </div>
         </>
       )}
-      <Bot3GroupBinding initial={data.bot3_group} />
+      <BotGroupBinding bot="bot3" initial={data.bot3_group} />
+      <BotGroupBinding bot="bot4" />
 
       {/* ข้อความตอบกลับของแต่ละบอท — พับ/กางได้ทีละบอท กันหน้ายาวเกินไป (รวมกัน
           หลายสิบข้อความ) แต่ละอันแก้แยกอิสระ มีปุ่ม "คืนค่าเริ่มต้น" ต่ออัน */}

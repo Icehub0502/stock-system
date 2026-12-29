@@ -20,6 +20,7 @@ const SHOP_TABLES = [
   'stock_categories', 'stock_items', 'warranty_numbers', 'receipt_reissues', 'job_parts', 'stock_takes', 'pick_slips',
   'release_acknowledgements', 'job_valuables_signoffs', 'job_valuables_signoff_history',
   'fb_conversations', 'fb_messages', 'fb_booking_drafts', 'appointment_log', 'job_photo_uploads', 'stock_imports', 'shop_holidays',
+  'supply_orders', 'supply_order_items', 'supply_order_approvals',
 ];
 
 // single/multi-column UNIQUE constraints that must become per-shop

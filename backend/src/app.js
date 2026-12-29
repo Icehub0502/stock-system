@@ -43,6 +43,7 @@ const priceListRoutes = require('./routes/priceList.routes');
 const lineWebhookRoutes = require('./routes/lineWebhook.routes');
 const lineWebhookBot2Routes = require('./routes/lineWebhookBot2.routes');
 const lineWebhookBot3Routes = require('./routes/lineWebhookBot3.routes');
+const lineWebhookBot4Routes = require('./routes/lineWebhookBot4.routes');
 const fbWebhookRoutes = require('./routes/fbWebhook.routes');
 const fbInboxRoutes = require('./routes/fbInbox.routes');
 const modelPricesRoutes = require('./routes/modelPrices.routes');
@@ -70,6 +71,7 @@ const pickSlipsRoutes = require('./routes/pickSlips.routes');
 const exportsRoutes = require('./routes/exports.routes');
 const reportsRoutes = require('./routes/reports.routes');
 const releasesRoutes = require('./routes/releases.routes');
+const supplyOrdersRoutes = require('./routes/supplyOrders.routes');
 const { activityLogger } = require('./middleware/activityLogger');
 
 const { UPLOADS_DIR } = require('./utils/photoStorage');
@@ -176,6 +178,7 @@ function createApp() {
   // Secret ของตัวเอง (ดู routes/lineWebhookBot2.routes.js, lineWebhookBot3.routes.js)
   app.use('/api/line/bot2', lineWebhookBot2Routes);
   app.use('/api/line/bot3', lineWebhookBot3Routes);
+  app.use('/api/line/bot4', lineWebhookBot4Routes); // supply orders (shop's own things), routes/lineWebhookBot4.routes.js
   // Facebook page inbox (Beta): Meta's webhook is public (signature-checked), the inbox itself is dev only
   app.use('/api/webhooks/facebook', fbWebhookRoutes);
   app.use('/api/model-prices', modelPricesRoutes);
@@ -209,6 +212,7 @@ function createApp() {
   app.use('/api/exports', exportsRoutes);
   // release notes after a deploy: pending / acknowledge / who has read them
   app.use('/api/releases', releasesRoutes);
+  app.use('/api/supply-orders', supplyOrdersRoutes);
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.get('/api/landing-images', (req, res) => {

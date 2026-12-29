@@ -11,8 +11,12 @@ const READ_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 // every staff role confirms it has read a release note (routes/releases.routes.js)
 const RELEASE_ACK = /^\/api\/releases\/[^/]+\/acknowledge$/;
 
+// anyone may order things the shop uses (owner 2026-12-29); signing it stays a manager's (routes/supplyOrders.routes.js)
+const SUPPLY_ORDER = /^\/api\/supply-orders\/items$/;
+
 const ACCOUNTANT_MAY_WRITE = [
   RELEASE_ACK,
+  SUPPLY_ORDER,
   /^\/api\/auth\/change-password$/,
   /^\/api\/(receipts|quotations)\/\d+\/mark-printed$/, // printing a document only records that it was printed
 ];
@@ -38,6 +42,7 @@ const SALES_MAY_NOT_READ = [
 //   the stock pages; sees nothing of sales, customers, costs or reports, and changes nothing but the stock flow.
 const STOCKMAN_MAY_WRITE = [
   RELEASE_ACK,
+  SUPPLY_ORDER,
   /^\/api\/auth\//,
   /^\/api\/stock-receive(\/|$)/,
   /^\/api\/stock-deductions(\/|$)/,
